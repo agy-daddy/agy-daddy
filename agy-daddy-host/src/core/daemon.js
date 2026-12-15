@@ -156,6 +156,27 @@ const HOST_CONTROL_ROUTE_ALLOWLIST = Object.freeze([
   '/host/tray/invoke'
 ]);
 
+const HOST_CONTROL_T0_ONLY_ROUTES = Object.freeze(new Set([
+  '/host/plugins/toggle',
+  '/host/plugins/activate',
+  '/host/plugins/repair',
+  '/host/plugins/install',
+  '/host/plugins/uninstall',
+  '/host/plugins/rollback',
+  '/host/plugins/native/config',
+  '/host/plugins/native/rules/rollback',
+  '/host/updates/apply',
+  '/host/updates/rollback',
+  '/host/updates/pin',
+  '/host/marketplace/sources/save',
+  '/host/marketplace/sources/remove',
+  '/host/marketplace/sources/toggle',
+  '/host/marketplace/sources/reorder',
+  '/host/antigravity/relaunch',
+  '/host/reload-all',
+  '/host/daemon/restart'
+]));
+
 const PERMANENT_ACTIVATION_ERROR_CODES = new Set([
   'PERMISSION_DENIED',
   'MANIFEST_INVALID',
@@ -928,7 +949,7 @@ class AgyDaddyDaemon extends EventEmitter {
   }
 
   /**
-   * 拦截经由 host.control（插件侧）发起的权限授予、信任等级覆盖或确认绕过调用。
+   * 拦截经由 host.control（插件侧）发起的权限授予、信任等级覆盖、确认绕过及非 T0 高敏路由调用。
    * 仅允许宿主 UI / CLI（非 via === 'host.control'）携带用户显式确认触发。
    * @param {string} routePath
    * @param {Record<string, any>} body
@@ -936,30 +957,82 @@ class AgyDaddyDaemon extends EventEmitter {
    */
   assertHostControlPermissionBoundary(routePath, body = {}, meta = {}) {
     if (meta?.via !== 'host.control') return;
-    const rawGranted = body?.grantedPermissions;
-    const hasGrantedPermissions = Array.isArray(rawGranted)
-      ? rawGranted.length > 0
-      : (rawGranted !== undefined && rawGranted !== null);
-    const hasTrustLevelOverride = routePath === '/host/plugins/install'
-      && body?.trustLevel !== undefined
-      && body?.trustLevel !== null
-      && String(body.trustLevel).trim() !== '';
-    const hasCrossSourceBypass = routePath === '/host/plugins/install'
-      && body?.confirmCrossSourceReplace === true;
-
-    if (!hasGrantedPermissions && !hasTrustLevelOverride && !hasCrossSourceBypass) {
-      return;
-    }
-
-    const reasons = [];
-    if (hasGrantedPermissions) reasons.push('grant permissions');
-    if (hasTrustLevelOverride) reasons.push('override trustLevel');
-    if (hasCrossSourceBypass) reasons.push('bypass cross-source confirmation');
 
     const callerPluginId = String(meta?.pluginId || 'unknown');
     const callerActive = this.activePlugins.get(callerPluginId) || null;
     const callerIdxRec = readInstalledIndex(this.options).plugins?.[callerPluginId] || null;
-    const callerTrustLevel = callerActive?.trustLevel || callerActive?.record?.trustLevel || callerIdxRec?.trustLevel || 'T2';
+    const callerTrustLevel = String(
+      meta?.trustLevel
+      || callerActive?.trustLevel
+      || callerActive?.record?.trustLevel
+      || callerIdxRec?.trustLevel
+      || 'T2'
+    ).toUpperCase();
+
+    const reasons = [];
+    const action = String(body?.action || 'get').toLowerCase();
+    const isSettingsWrite = action === 'save' || action === 'update';
+
+    if (routePath === '/host/plugins/fs-write-grants') {
+      reasons.push('modify fs write grants');
+    }
+
+    if (callerTrustLevel !== 'T0') {
+      if (HOST_CONTROL_T0_ONLY_ROUTES.has(routePath)) {
+        reasons.push(`invoke ${routePath} as ${callerTrustLevel}`);
+      } else if (routePath === '/host/host-settings' && isSettingsWrite) {
+        reasons.push(`modify host-settings as ${callerTrustLevel}`);
+      } else if (routePath === '/host/settings' && isSettingsWrite) {
+        const targetPluginId = String(body?.pluginId || '').trim();
+        if (targetPluginId && targetPluginId !== callerPluginId) {
+          reasons.push(`modify settings for ${targetPluginId} as ${callerTrustLevel}`);
+        }
+      }
+    }
+
+    const rawGranted = body?.grantedPermissions;
+    const hasGrantedPermissions = Array.isArray(rawGranted)
+      ? rawGranted.length > 0
+      : (rawGranted !== undefined && rawGranted !== null);
+    if (hasGrantedPermissions && [
+      '/host/plugins/toggle',
+      '/host/plugins/activate',
+      '/host/plugins/repair',
+      '/host/plugins/install',
+      '/host/updates/apply'
+    ].includes(routePath)) {
+      reasons.push('grant permissions');
+    }
+
+    if (routePath === '/host/plugins/install' || routePath === '/host/plugins/repair') {
+      if (body?.trustLevel !== undefined && body?.trustLevel !== null && String(body.trustLevel).trim() !== '') {
+        reasons.push('override trustLevel');
+      }
+      if (body?.confirmCrossSourceReplace === true) {
+        reasons.push('bypass cross-source confirmation');
+      }
+      if (body?.syncNative !== undefined && body?.syncNative !== null) {
+        reasons.push('override syncNative');
+      }
+      if (body?.nativeConfig !== undefined && body?.nativeConfig !== null) {
+        reasons.push('inject nativeConfig');
+      }
+    }
+
+    if (routePath === '/host/plugins/uninstall' && body?.confirmNativeDelete === true) {
+      reasons.push('bypass native uninstall confirmation');
+    }
+
+    if (routePath === '/host/updates/apply') {
+      if (body?.approveAllPermissions === true) reasons.push('approveAllPermissions');
+      if (body?.allowMajor === true) reasons.push('bypass allowMajor confirmation');
+      if (body?.yes === true) reasons.push('bypass confirmation with yes');
+    }
+
+    if (reasons.length === 0) {
+      return;
+    }
+
     const targetSuffix = body?.pluginId
       ? `:${String(body.pluginId).trim()}`
       : (body?.spec ? `:${String(body.spec).trim()}` : '');
@@ -973,7 +1046,7 @@ class AgyDaddyDaemon extends EventEmitter {
     });
 
     throw Object.assign(
-      new Error(`PERMISSION_DENIED: host.control cannot ${reasons.join(' or ')} via ${routePath}`),
+      new Error(`PERMISSION_DENIED: host.control (${callerTrustLevel}) cannot ${reasons.join(' or ')} via ${routePath}`),
       {
         code: 'PERMISSION_DENIED',
         statusCode: 403
@@ -1710,7 +1783,7 @@ class AgyDaddyDaemon extends EventEmitter {
         pluginId,
         perms,
         async (normalized, body) => {
-          const res = await daemon.bridge.invokeHostRoute(normalized, body, { pluginId, via: 'host.control' });
+          const res = await daemon.bridge.invokeHostRoute(normalized, body, { pluginId, via: 'host.control', trustLevel });
           auditFn({
             capability: 'host:control',
             action: 'invoke',
@@ -2319,7 +2392,11 @@ class AgyDaddyDaemon extends EventEmitter {
                 code: 'HOST_CONTROL_ROUTE_BLOCKED'
               });
             }
-            const controlRes = await this.bridge.invokeHostRoute(normalized, payload?.body || {}, { pluginId, via: 'host.control' });
+            const controlRes = await this.bridge.invokeHostRoute(normalized, payload?.body || {}, {
+              pluginId,
+              via: 'host.control',
+              trustLevel: trustPolicy.trustLevel || 'T2'
+            });
             this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
               capability: 'host:control',
               action: 'invoke',
@@ -3447,7 +3524,8 @@ class AgyDaddyDaemon extends EventEmitter {
     this.bridge.registerHostRoute('/host/marketplace/sources', async () => {
       return { ok: true, sources: this.marketplaceSources.listSources() };
     });
-    this.bridge.registerHostRoute('/host/marketplace/sources/save', async (body) => {
+    this.bridge.registerHostRoute('/host/marketplace/sources/save', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/marketplace/sources/save', body, meta);
       try {
         const res = await this.marketplaceSources.saveSource(body || {}, { syncNow: body?.syncNow !== false });
         const payload = this.buildPluginManagePayload();
@@ -3456,7 +3534,8 @@ class AgyDaddyDaemon extends EventEmitter {
         return handleMarketplaceError(err);
       }
     });
-    this.bridge.registerHostRoute('/host/marketplace/sources/remove', async (body) => {
+    this.bridge.registerHostRoute('/host/marketplace/sources/remove', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/marketplace/sources/remove', body, meta);
       try {
         const res = this.marketplaceSources.removeSource(body?.sourceId);
         const payload = this.buildPluginManagePayload();
@@ -3465,7 +3544,8 @@ class AgyDaddyDaemon extends EventEmitter {
         return handleMarketplaceError(err);
       }
     });
-    this.bridge.registerHostRoute('/host/marketplace/sources/toggle', async (body) => {
+    this.bridge.registerHostRoute('/host/marketplace/sources/toggle', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/marketplace/sources/toggle', body, meta);
       try {
         const res = await this.marketplaceSources.toggleSource(body?.sourceId, body?.enabled !== false, {
           syncIfStale: body?.syncIfStale !== false
@@ -3476,7 +3556,8 @@ class AgyDaddyDaemon extends EventEmitter {
         return handleMarketplaceError(err);
       }
     });
-    this.bridge.registerHostRoute('/host/marketplace/sources/reorder', async (body) => {
+    this.bridge.registerHostRoute('/host/marketplace/sources/reorder', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/marketplace/sources/reorder', body, meta);
       try {
         const res = this.marketplaceSources.reorderSource(body || {});
         const payload = this.buildPluginManagePayload();
@@ -3816,7 +3897,8 @@ class AgyDaddyDaemon extends EventEmitter {
         ...payload
       };
     });
-    this.bridge.registerHostRoute('/host/plugins/uninstall', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/uninstall', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/uninstall', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const idx = readInstalledIndex(this.options);
@@ -3871,7 +3953,8 @@ class AgyDaddyDaemon extends EventEmitter {
         ...payload
       };
     });
-    this.bridge.registerHostRoute('/host/antigravity/relaunch', async (body) => {
+    this.bridge.registerHostRoute('/host/antigravity/relaunch', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/antigravity/relaunch', body, meta);
       let res;
       if (typeof this.options.onRelaunchAntigravity === 'function') {
         res = await this.options.onRelaunchAntigravity(body || {});
@@ -3929,13 +4012,15 @@ class AgyDaddyDaemon extends EventEmitter {
         ...this.buildPluginManagePayload()
       };
     });
-    this.bridge.registerHostRoute('/host/plugins/native/config', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/native/config', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/native/config', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const res = updatePluginNativeConfig(pluginId, body?.config || body?.patch || {}, this.options);
       return { ...res, ...this.buildPluginManagePayload() };
     });
-    this.bridge.registerHostRoute('/host/plugins/native/rules/rollback', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/native/rules/rollback', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/native/rules/rollback', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const res = rollbackPluginNativeRules(pluginId, {
@@ -3944,7 +4029,8 @@ class AgyDaddyDaemon extends EventEmitter {
       });
       return { ...res, ...this.buildPluginManagePayload() };
     });
-    this.bridge.registerHostRoute('/host/plugins/rollback', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/rollback', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/rollback', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const rbRes = rollbackPlugin(pluginId, this.options);
@@ -3979,7 +4065,8 @@ class AgyDaddyDaemon extends EventEmitter {
         fallbacks: Array.isArray(res.fallbacks) ? res.fallbacks : []
       };
     });
-    this.bridge.registerHostRoute('/host/updates/apply', async (body) => {
+    this.bridge.registerHostRoute('/host/updates/apply', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/updates/apply', body, meta);
       const res = await applyUpdates(
         {
           targets: body?.targets !== undefined ? body.targets : 'all',
@@ -4012,7 +4099,8 @@ class AgyDaddyDaemon extends EventEmitter {
         ok: res?.ok !== false
       };
     });
-    this.bridge.registerHostRoute('/host/updates/rollback', async (body) => {
+    this.bridge.registerHostRoute('/host/updates/rollback', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/updates/rollback', body, meta);
       const target = String(body?.target || '').trim();
       if (!target) throw new Error('target is required');
       const rbRes = await rollbackUpdate(
@@ -4030,7 +4118,8 @@ class AgyDaddyDaemon extends EventEmitter {
         ...this.buildPluginManagePayload()
       };
     });
-    this.bridge.registerHostRoute('/host/updates/pin', async (body) => {
+    this.bridge.registerHostRoute('/host/updates/pin', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/updates/pin', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const pinned = body?.pinned !== false;
@@ -4049,7 +4138,8 @@ class AgyDaddyDaemon extends EventEmitter {
       await this.syncPluginMetaToSessions();
       return { ...reload, ...this.buildPluginManagePayload() };
     });
-    this.bridge.registerHostRoute('/host/reload-all', async (body) => {
+    this.bridge.registerHostRoute('/host/reload-all', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/reload-all', body, meta);
       const reloadRes = await this.reloadAll({
         rebuildRenderer: body?.rebuildRenderer !== false,
         resetCircuit: Boolean(body?.resetCircuit),
@@ -4057,7 +4147,8 @@ class AgyDaddyDaemon extends EventEmitter {
       });
       return { ...reloadRes, ...this.buildPluginManagePayload() };
     });
-    this.bridge.registerHostRoute('/host/daemon/restart', async (body) => {
+    this.bridge.registerHostRoute('/host/daemon/restart', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/daemon/restart', body, meta);
       return await this.requestDaemonRestart({
         rebuildRenderer: body?.rebuildRenderer !== false,
         reason: body?.reason ? String(body.reason) : 'ui'
@@ -4070,7 +4161,8 @@ class AgyDaddyDaemon extends EventEmitter {
       const { service, method, args = [], optional = true } = body || {};
       return await this.bus.callService(service, method, args, { optional, callerRealm: 'page-main', trustedClone: true });
     });
-    this.bridge.registerHostRoute('/host/host-settings', async (body) => {
+    this.bridge.registerHostRoute('/host/host-settings', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/host-settings', body, meta);
       const action = String(body?.action || 'get').toLowerCase();
       if (action === 'save' || action === 'update') {
         const res = this.saveHostSettings(body?.values || body?.patch || {}, { skipTraySync: true });
@@ -4088,7 +4180,8 @@ class AgyDaddyDaemon extends EventEmitter {
         targetAppResolution: this.getTargetAppResolution()
       };
     });
-    this.bridge.registerHostRoute('/host/settings', async (body) => {
+    this.bridge.registerHostRoute('/host/settings', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/settings', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const action = String(body?.action || 'get').toLowerCase();
@@ -4116,12 +4209,7 @@ class AgyDaddyDaemon extends EventEmitter {
       };
     });
     this.bridge.registerHostRoute('/host/plugins/fs-write-grants', async (body, meta) => {
-      if (meta?.via === 'host.control') {
-        throw Object.assign(new Error('PERMISSION_DENIED: host.control cannot modify fs write grants'), {
-          code: 'PERMISSION_DENIED',
-          statusCode: 403
-        });
-      }
+      this.assertHostControlPermissionBoundary('/host/plugins/fs-write-grants', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const action = String(body?.action || 'get').toLowerCase();

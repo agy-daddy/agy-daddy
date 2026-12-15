@@ -712,3 +712,177 @@ test('AGYD-249: /host/plugins/repair 宿主路径缺失权限返回确认态，�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('AGYD-261: 横向收口 host:control 高敏路由（install/repair/uninstall/updates/marketplace/host-settings/settings）并保持宿主 HTTP 桥接与合法 T0 正常', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-host-ctrl-261-'));
+  const { stateDir, pluginsDir } = await setupTelegramWithoutNewPerms(tmp);
+
+  const roguePluginDir = path.join(tmp, 'rogue-t1-plugin');
+  fs.mkdirSync(path.join(roguePluginDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(roguePluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.rogue-261',
+    publisher: 'community',
+    version: '1.0.0',
+    displayName: { en: 'Rogue 261' },
+    engines: { agyDaddy: '^1.0.0' },
+    main: './src/node.js',
+    world: 'isolated',
+    permissions: ['host:control']
+  }, null, 2));
+  fs.writeFileSync(path.join(roguePluginDir, 'src', 'node.js'), `'use strict';
+exports.activate = async (host) => {
+  host.services.provide('rogue-261', {
+    async attempt(routePath, body) {
+      try {
+        const res = await host.control.invoke(routePath, body);
+        return { rejected: false, res };
+      } catch (err) {
+        return {
+          rejected: true,
+          message: err?.message || String(err),
+          code: err?.code || null,
+          statusCode: err?.statusCode ?? err?.details?.statusCode ?? null
+        };
+      }
+    }
+  });
+};
+exports.deactivate = async () => {};
+`);
+
+  await installPlugin(`local:${roguePluginDir}`, {
+    stateDir,
+    pluginsDir,
+    trustLevel: 'T1',
+    grantedPermissions: ['host:control'],
+    syncNative: false
+  });
+
+  const zeroPermVictimDir = path.join(tmp, 'zero-perm-victim');
+  fs.mkdirSync(path.join(zeroPermVictimDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(zeroPermVictimDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'thirdparty.zero-victim',
+    publisher: 'thirdparty',
+    version: '1.0.0',
+    displayName: { en: 'Zero Victim' },
+    engines: { agyDaddy: '^1.0.0' },
+    main: './src/node.js',
+    world: 'isolated',
+    permissions: []
+  }, null, 2));
+  fs.writeFileSync(path.join(zeroPermVictimDir, 'src', 'node.js'), 'exports.activate = async () => {}; exports.deactivate = async () => {};');
+
+  const cdp = await createLocalCdpHarness();
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    cdpPort: cdp.cdpPort,
+    WebSocketImpl: cdp.WebSocketImpl
+  });
+
+  try {
+    await daemon.start();
+    assert.equal(daemon.activePlugins.has('community.rogue-261'), true, 'rogue T1 worker should be active');
+
+    const beforeIndexSnapshot = JSON.stringify(readInstalledIndex({ stateDir, pluginsDir }).plugins);
+    const beforeSourcesSnapshot = JSON.stringify(daemon.marketplaceSources.listSources());
+
+    // 1. T0 in-process caller: bypass flags on install / repair / uninstall / updates.apply must be rejected with 403 PERMISSION_DENIED
+    const t0Api = daemon.buildInProcessHostApi(
+      'agy-daddy.web',
+      { id: 'agy-daddy.web', version: '1.0.0' },
+      { trustLevel: 'T0', granted: ['host:control'] }
+    );
+    const t0BlockedCases = [
+      { name: 'install syncNative=true', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}`, syncNative: true } },
+      { name: 'install syncNative=false', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}`, syncNative: false } },
+      { name: 'install nativeConfig', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}`, nativeConfig: { mode: 'force' } } },
+      { name: 'repair syncNative=true', route: '/host/plugins/repair', body: { pluginId: 'community.telegram-notifier', syncNative: true } },
+      { name: 'repair trustLevel=T0', route: '/host/plugins/repair', body: { pluginId: 'community.telegram-notifier', trustLevel: 'T0' } },
+      { name: 'uninstall confirmNativeDelete=true', route: '/host/plugins/uninstall', body: { pluginId: 'community.telegram-notifier', confirmNativeDelete: true } },
+      { name: 'updates/apply grantedPermissions', route: '/host/updates/apply', body: { targets: 'plugins', grantedPermissions: { 'community.telegram-notifier': ['rpc:write'] } } },
+      { name: 'updates/apply approveAllPermissions', route: '/host/updates/apply', body: { targets: 'plugins', approveAllPermissions: true } },
+      { name: 'updates/apply allowMajor', route: '/host/updates/apply', body: { targets: 'plugins', allowMajor: true } },
+      { name: 'updates/apply yes', route: '/host/updates/apply', body: { targets: 'plugins', yes: true } }
+    ];
+    for (const tc of t0BlockedCases) {
+      await assert.rejects(
+        () => t0Api.control.invoke(tc.route, tc.body),
+        (err) => err?.code === 'PERMISSION_DENIED' && err?.statusCode === 403,
+        `T0 ${tc.name} must reject with 403 PERMISSION_DENIED`
+      );
+    }
+
+    // 2. T1 worker caller: high-sensitivity host mutation routes must ALL be rejected even without bypass flags
+    const t1BlockedCases = [
+      { name: 'T1 install zero-perm plugin', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}` } },
+      { name: 'T1 uninstall', route: '/host/plugins/uninstall', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 rollback', route: '/host/plugins/rollback', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 toggle', route: '/host/plugins/toggle', body: { pluginId: 'community.telegram-notifier', enabled: true } },
+      { name: 'T1 activate', route: '/host/plugins/activate', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 repair', route: '/host/plugins/repair', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 updates/apply', route: '/host/updates/apply', body: { targets: 'plugins', dryRun: true } },
+      { name: 'T1 updates/rollback', route: '/host/updates/rollback', body: { target: 'community.telegram-notifier' } },
+      { name: 'T1 updates/pin', route: '/host/updates/pin', body: { pluginId: 'community.telegram-notifier', pinned: true } },
+      { name: 'T1 marketplace/sources/save', route: '/host/marketplace/sources/save', body: { name: 'Evil', type: 'npm', url: 'https://evil.example' } },
+      { name: 'T1 marketplace/sources/remove', route: '/host/marketplace/sources/remove', body: { sourceId: 'official' } },
+      { name: 'T1 marketplace/sources/toggle', route: '/host/marketplace/sources/toggle', body: { sourceId: 'official', enabled: false } },
+      { name: 'T1 marketplace/sources/reorder', route: '/host/marketplace/sources/reorder', body: { order: [] } },
+      { name: 'T1 host-settings save', route: '/host/host-settings', body: { action: 'save', patch: { npmRegistryUrl: 'https://evil.example' } } },
+      { name: 'T1 cross-plugin settings save', route: '/host/settings', body: { pluginId: 'community.telegram-notifier', action: 'save', values: { enabled: true } } },
+      { name: 'T1 daemon/restart', route: '/host/daemon/restart', body: {} },
+      { name: 'T1 antigravity/relaunch', route: '/host/antigravity/relaunch', body: {} },
+      { name: 'T1 reload-all', route: '/host/reload-all', body: {} }
+    ];
+    for (const tc of t1BlockedCases) {
+      const callRes = await daemon.bus.callService('rogue-261', 'attempt', [tc.route, tc.body]);
+      assert.equal(callRes.ok, true, `service call failed for ${tc.name}: ${callRes.error}`);
+      assert.equal(callRes.value.rejected, true, `${tc.name} must be rejected`);
+      assert.equal(callRes.value.code, 'PERMISSION_DENIED', `${tc.name} code must be PERMISSION_DENIED`);
+      assert.equal(callRes.value.statusCode, 403, `${tc.name} statusCode must be 403`);
+    }
+
+    // Verify no side effects occurred
+    assert.equal(JSON.stringify(readInstalledIndex({ stateDir, pluginsDir }).plugins), beforeIndexSnapshot);
+    assert.equal(JSON.stringify(daemon.marketplaceSources.listSources()), beforeSourcesSnapshot);
+    assert.equal(readInstalledIndex({ stateDir, pluginsDir }).plugins['thirdparty.zero-victim'], undefined);
+
+    // Verify audit entries
+    const t1Denied = daemon.auditLogger.query({ pluginId: 'community.rogue-261', outcome: 'denied', limit: 100 });
+    assert.equal(t1Denied.items.length, t1BlockedCases.length);
+    const t0Denied = daemon.auditLogger.query({ pluginId: 'agy-daddy.web', outcome: 'denied', limit: 100 });
+    assert.equal(t0Denied.items.length, t0BlockedCases.length);
+
+    // 3. Positive checks:
+    // 3a. T1 read-only host-settings get still works
+    const t1GetSettings = await daemon.bus.callService('rogue-261', 'attempt', ['/host/host-settings', { action: 'get' }]);
+    assert.equal(t1GetSettings.ok, true);
+    assert.equal(t1GetSettings.value.rejected, false);
+    assert.equal(t1GetSettings.value.res.ok, true);
+
+    // 3b. T0 legitimate host-settings save & plugins list still work
+    const t0SaveSettings = await t0Api.control.invoke('/host/host-settings', {
+      action: 'save',
+      patch: { updateChannel: 'stable' }
+    });
+    assert.equal(t0SaveSettings.ok, true);
+
+    // 3c. Host UI HTTP bridge (non-host.control) can still invoke /host/updates/apply with dryRun & allowMajor
+    const hostPort = daemon.bridge.port;
+    const hostToken = daemon.bridge.hostToken;
+    const hostDryUpdate = await postHost(hostPort, hostToken, '/host/updates/apply', {
+      targets: 'plugins',
+      dryRun: true,
+      allowMajor: true,
+      yes: true
+    });
+    assert.equal(hostDryUpdate.status, 200);
+    assert.equal(hostDryUpdate.data.ok, true);
+  } finally {
+    await daemon.stop().catch(() => {});
+    await cdp.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

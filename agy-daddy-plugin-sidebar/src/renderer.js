@@ -700,6 +700,7 @@ async function mount(ctx) {
   let lastCopiedProjectName = null;
   let lastCopiedText = null;
   let showShortcutBadges = false;
+  let cmdHoldConvBadgesEnabled = true;
   let activeSessionId = ctx?.hostDom?.getSessionId?.() || null;
   let lastDomSessionId = activeSessionId;
 
@@ -10923,6 +10924,29 @@ async function mount(ctx) {
     }));
   }
 
+  const applyChatNavSettings = (next) => {
+    if (next && typeof next.enableCmdHoldConvBadges === 'boolean') {
+      cmdHoldConvBadgesEnabled = next.enableCmdHoldConvBadges;
+      if (!cmdHoldConvBadgesEnabled && showShortcutBadges) {
+        showShortcutBadges = false;
+        render();
+      }
+    }
+  };
+  if (typeof ctx?.events?.on === 'function') {
+    disposers.push(ctx.events.on('chat-nav:settings-changed@1', applyChatNavSettings));
+  }
+  if (typeof ctx?.services?.call === 'function') {
+    try {
+      const maybeRes = ctx.services.call('chat-nav', 'getSettings', []);
+      if (maybeRes && typeof maybeRes.then === 'function') {
+        maybeRes.then(applyChatNavSettings).catch(() => {});
+      } else {
+        applyChatNavSettings(maybeRes);
+      }
+    } catch {}
+  }
+
   // Coexist with agy-daddy-plugin-chat-nav Meta / ⌘1~⌘9 badges without intercepting keydown
   const onKeyDown = (e) => {
     if (!e || disposed) return;
@@ -10943,6 +10967,7 @@ async function mount(ctx) {
       return;
     }
     if ((e.key === 'Meta' || (e.metaKey && !e.key)) && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+      if (!cmdHoldConvBadgesEnabled) return;
       if (!showShortcutBadges && settings.viewMode === 'enhanced' && healthStatus !== 'degraded') {
         showShortcutBadges = true;
         render();

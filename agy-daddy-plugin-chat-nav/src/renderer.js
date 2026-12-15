@@ -25,6 +25,12 @@ const DEFAULT_SETTINGS = Object.freeze({
   keepThinkingExpanded: false,
   enableInlineFileEditor: true,
   enableCmdClickLinks: true,
+  enableCmdHoldConvBadges: true,
+  enableCmdNumberSwitch: true,
+  enableConversationCycleShortcuts: true,
+  enableInlineEditorSaveShortcut: true,
+  enableBatchShiftRangeSelect: true,
+  enableSearchShiftEnterPrev: true,
   enableCodeBlockSticky: true,
   enableCodeBlockFold: true,
   codeFoldMinLines: 48,
@@ -76,6 +82,13 @@ function normalizeRendererSettings(raw = {}) {
   merged.enableCodeBlockFold = merged.enableCodeBlockFold !== false;
   merged.showOutlineRail = merged.showOutlineRail !== false;
   merged.enableTurnShortcuts = merged.enableTurnShortcuts !== false;
+  merged.enableCmdClickLinks = merged.enableCmdClickLinks !== false;
+  merged.enableCmdHoldConvBadges = merged.enableCmdHoldConvBadges !== false;
+  merged.enableCmdNumberSwitch = merged.enableCmdNumberSwitch !== false;
+  merged.enableConversationCycleShortcuts = merged.enableConversationCycleShortcuts !== false;
+  merged.enableInlineEditorSaveShortcut = merged.enableInlineEditorSaveShortcut !== false;
+  merged.enableBatchShiftRangeSelect = merged.enableBatchShiftRangeSelect !== false;
+  merged.enableSearchShiftEnterPrev = merged.enableSearchShiftEnterPrev !== false;
   merged.exportSaveBehavior = merged.exportSaveBehavior === 'direct' ? 'direct' : 'dialog';
   merged.exportSaveDir = typeof merged.exportSaveDir === 'string' ? merged.exportSaveDir.trim() : '';
   merged.exportFormats = normalizeExportFormats(merged.exportFormats);
@@ -255,6 +268,7 @@ async function mount(ctx, options = {}) {
   let editorControlEl = null;
   let editorPanelEl = null;
   let editorTextareaEl = null;
+  let editorSaveBtnEl = null;
   let activeEditorPath = '';
   let activeConvIndex = 0;
   let codeBlockEnhancer = null;
@@ -978,7 +992,7 @@ async function mount(ctx, options = {}) {
       chk.setAttribute?.('data-cascade-id', sess.cascadeId);
 
       const toggleRow = (shiftKey) => {
-        if (shiftKey && batchLastClickedIdx >= 0 && batchLastClickedIdx < visible.length) {
+        if (settings.enableBatchShiftRangeSelect && shiftKey && batchLastClickedIdx >= 0 && batchLastClickedIdx < visible.length) {
           const lo = Math.min(batchLastClickedIdx, idx);
           const hi = Math.max(batchLastClickedIdx, idx);
           const shouldSelect = !batchSelectedIds.has(sess.cascadeId);
@@ -1753,6 +1767,9 @@ async function mount(ctx, options = {}) {
     inp.addEventListener('keydown', (e) => {
       if (!e) return;
       if (e.key === 'Enter') {
+        if (e.shiftKey && !settings.enableSearchShiftEnterPrev) {
+          return;
+        }
         e.preventDefault?.();
         if (searchMatches.length > 0) {
           focusMatch(e.shiftKey ? searchActiveIdx - 1 : searchActiveIdx + 1);
@@ -1774,7 +1791,7 @@ async function mount(ctx, options = {}) {
     prevBtn.id = 'agy-chat-search-prev';
     prevBtn.disabled = true;
     prevBtn.setAttribute('aria-label', '上一条匹配');
-    prevBtn.setAttribute('title', '上一条匹配 (Shift+Enter)');
+    prevBtn.setAttribute('title', settings.enableSearchShiftEnterPrev ? '上一条匹配 (Shift+Enter)' : '上一条匹配');
     prevBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>';
     prevBtn.addEventListener('click', () => focusMatch(searchActiveIdx - 1));
     box.appendChild(prevBtn);
@@ -2275,6 +2292,9 @@ async function mount(ctx, options = {}) {
       });
       navSheetSearchInputEl.addEventListener('keydown', (e) => {
         if (e?.key === 'Enter') {
+          if (e.shiftKey && !settings.enableSearchShiftEnterPrev) {
+            return;
+          }
           e.preventDefault?.();
           if (searchMatches.length > 0) focusMatch(e.shiftKey ? searchActiveIdx - 1 : searchActiveIdx + 1);
           else if (navSheetSearchInputEl.value) runSearch(navSheetSearchInputEl.value);
@@ -2735,10 +2755,23 @@ async function mount(ctx, options = {}) {
     }
   }
 
+  function syncInlineEditorSaveBtnText() {
+    if (editorSaveBtnEl) {
+      editorSaveBtnEl.textContent = settings.enableInlineEditorSaveShortcut ? '保存 (⌘S)' : '保存';
+    }
+  }
+
+  function syncSearchPrevBtnTitle() {
+    if (searchPrevBtn) {
+      searchPrevBtn.setAttribute?.('title', settings.enableSearchShiftEnterPrev ? '上一条匹配 (Shift+Enter)' : '上一条匹配');
+    }
+  }
+
   function closeInlineEditor(refreshPreview = false) {
     if (editorPanelEl?.remove) editorPanelEl.remove();
     editorPanelEl = null;
     editorTextareaEl = null;
+    editorSaveBtnEl = null;
     if (refreshPreview && typeof options.onEditorExit === 'function') {
       options.onEditorExit(activeEditorPath);
     }
@@ -2790,7 +2823,8 @@ async function mount(ctx, options = {}) {
     const saveBtn = doc.createElement('button');
     saveBtn.type = 'button';
     saveBtn.id = 'agy-inline-file-save';
-    saveBtn.textContent = '保存 (⌘S)';
+    editorSaveBtnEl = saveBtn;
+    syncInlineEditorSaveBtnText();
     saveBtn.addEventListener('click', () => { void saveInlineFile(); });
     editorPanelEl.appendChild(saveBtn);
 
@@ -3056,7 +3090,9 @@ async function mount(ctx, options = {}) {
     }
     // 按住 ⌘（无其他修饰键）浮现左侧 1~9 序号角标
     if ((e.key === 'Meta' || (e.metaKey && !e.key)) && !e.shiftKey && !e.ctrlKey && !e.altKey) {
-      showConvBadges();
+      if (settings.enableCmdHoldConvBadges) {
+        showConvBadges();
+      }
       return;
     }
 
@@ -3065,7 +3101,7 @@ async function mount(ctx, options = {}) {
       const mCode = typeof e.code === 'string' && /^Digit([1-9])$/.exec(e.code);
       const digit = mCode ? Number(mCode[1]) : (/^[1-9]$/.test(String(e.key || '')) ? Number(e.key) : 0);
       if (digit >= 1 && digit <= 9) {
-        if (switchConversation(digit - 1)) {
+        if (settings.enableCmdNumberSwitch && switchConversation(digit - 1)) {
           e.preventDefault?.();
           e.stopPropagation?.();
           e.stopImmediatePropagation?.();
@@ -3074,15 +3110,17 @@ async function mount(ctx, options = {}) {
         return;
       }
       if (String(e.key || '').toLowerCase() === 's' && editorPanelEl) {
-        e.preventDefault?.();
-        e.stopPropagation?.();
-        void saveInlineFile();
+        if (settings.enableInlineEditorSaveShortcut) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          void saveInlineFile();
+        }
         return;
       }
     }
 
     // ⌘⇧[ / ⌘⇧] 与 ⌃Tab / ⌃⇧Tab 循环切换对话
-    if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) {
+    if (settings.enableConversationCycleShortcuts && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) {
       if (e.key === '[' || e.key === '{' || e.code === 'BracketLeft') {
         if (cycleConversation(-1)) {
           e.preventDefault?.();
@@ -3101,7 +3139,7 @@ async function mount(ctx, options = {}) {
       }
     }
 
-    if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') {
+    if (settings.enableConversationCycleShortcuts && e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') {
       if (cycleConversation(e.shiftKey ? -1 : 1)) {
         e.preventDefault?.();
         e.stopPropagation?.();
@@ -3397,8 +3435,16 @@ async function mount(ctx, options = {}) {
     }
   });
 
+  ctx.events?.emit?.('chat-nav:settings-changed@1', { ...settings });
+
   const stopSettingsChange = ctx.settings?.onChange?.((nextValues) => {
     settings = normalizeRendererSettings(nextValues || {});
+    if (!settings.enableCmdHoldConvBadges) {
+      hideConvBadges();
+    }
+    syncInlineEditorSaveBtnText();
+    syncSearchPrevBtnTitle();
+    ctx.events?.emit?.('chat-nav:settings-changed@1', { ...settings });
     ensureDock();
     codeBlockEnhancer?.refresh?.();
     outlineRail?.refresh?.();

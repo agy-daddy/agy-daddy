@@ -50,13 +50,20 @@ agy-daddy plugin install npm:@agy-daddy/plugin-chat-nav
 |---|---|---|---|
 | `showFloatDock` | `boolean` | `true` | 右侧悬浮导航条：在对话区右下侧显示浮动操作栏（直达顶部/底部、思考块开关与全文搜索） |
 | `showOutlineRail` | `boolean` | `true` | 左侧会话导轨与悬停大纲：展示章节刻度导轨，悬停展开大纲并支持关键提问筛选 |
-| `enableTurnShortcuts` | `boolean` | `true` | Alt+↑/↓ 快捷轮次跳转：非编辑焦点下按 Alt+↑ / Alt+↓ 切换上下轮对话 |
+| `enableTurnShortcuts` | `boolean` | `true` | Alt+↑/↓ 快捷轮次跳转：非编辑焦点下按 Alt+↑ / Alt+↓ 切换上下轮对话；关闭后不拦截 |
+| `enableCmdClickLinks` | `boolean` | `true` | Cmd/Ctrl+点击安全打开外链：按住 Cmd/Ctrl 键点击对话中的 http/https 链接直接调用外部浏览器打开 |
+| `enableCmdHoldConvBadges` | `boolean` | `true` | 按住 `⌘` 显示会话 1~9 序号角标：按住 ⌘ 时在左侧会话栏与增强侧边栏显示 1~9 角标 |
+| `enableCmdNumberSwitch` | `boolean` | `true` | `⌘1~⌘9` 快速切换对话：按 ⌘1~⌘9 快速切换到对应序号对话；关闭后透传事件 |
+| `enableConversationCycleShortcuts` | `boolean` | `true` | `⌘⇧[/]` 与 `⌃Tab` 循环切换对话：按 ⌘⇧[/] 或 ⌃Tab/⌃⇧Tab 循环切换会话；关闭后透传事件 |
+| `enableInlineEditorSaveShortcut` | `boolean` | `true` | `⌘S` 保存内联产物文件：内联文件编辑器打开时按 ⌘S 保存；关闭后透传 ⌘S |
+| `enableBatchShiftRangeSelect` | `boolean` | `true` | 批量管理 `Shift+点击` 连续区间多选：在批量管理面板按住 Shift 点击行或复选框进行区间连选 |
+| `enableSearchShiftEnterPrev` | `boolean` | `true` | 搜索框 `Shift+Enter` 跳转上一条匹配：搜索框按 Shift+Enter 跳转上一条；关闭后透传 Shift+Enter |
 | `enableCodeBlockSticky` | `boolean` | `true` | 代码块顶栏 Sticky 吸顶：Markdown 与 Artifacts 代码块滚动时保持顶栏可见 |
 | `enableCodeBlockFold` | `boolean` | `true` | 长代码块折叠/展开开关：已完成长代码块支持折叠展开并自动补偿滚动视口 |
 | `codeFoldMinLines` | `number` | `48` | 触发折叠的最小行数：达到或超过该行数显示手动折叠按钮 |
 | `keepThinkingExpanded` | `boolean` | `false` | 锁定思考块保持展开：开启后新进入会话或加载新轮次时，思考内容默认自动展开 |
 | `enableInlineFileEditor` | `boolean` | `true` | 产物文件头内联编辑：在产物卡片与代码块头部提供直接查看与保存原文件的内联编辑器 |
-| `enableCmdClickLinks` | `boolean` | `true` | Cmd/Ctrl+点击安全打开外链：按住 Cmd/Ctrl 键点击对话中的 http/https 链接直接调用外部浏览器打开 |
+
 | `searchRegexMode` | `boolean` | `false` | 全文检索默认启用正则：会话内快速检索时默认启用正则表达式匹配 |
 | `searchCaseSensitive` | `boolean` | `false` | 全文检索区分大小写：检索消息内容时是否严格匹配大小写 |
 | `exportSaveBehavior` | `enum` | `"dialog"` | 默认保存行为：`dialog`（每次弹出系统保存文件对话框）或 `auto`（静默自动保存至下方默认文件夹） |

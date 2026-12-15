@@ -2840,3 +2840,325 @@ test('AGYD-44: 回滚到此轮次参数传递、取消确认不调用、host 拒
     await deactivateNode();
   }
 });
+
+test('AGYD-248: 全部 8 项修饰键开关、零拦截透传、热更新同步与右键/修饰键防回归守卫', async () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
+  const readme = fs.readFileSync(path.join(PLUGIN_ROOT, 'README.md'), 'utf8');
+  const modifierKeys = [
+    'enableTurnShortcuts',
+    'enableCmdClickLinks',
+    'enableCmdHoldConvBadges',
+    'enableCmdNumberSwitch',
+    'enableConversationCycleShortcuts',
+    'enableInlineEditorSaveShortcut',
+    'enableBatchShiftRangeSelect',
+    'enableSearchShiftEnterPrev'
+  ];
+  for (const key of modifierKeys) {
+    const field = schema.fields.find((f) => f.key === key);
+    assert.ok(field, `settings.schema.json missing ${key}`);
+    assert.equal(field.type, 'boolean');
+    assert.equal(field.default, true);
+    assert.deepEqual(field.group, { 'zh-CN': '快捷键与修饰键', en: 'Shortcuts & Modifier Keys' });
+    assert.ok(field.label?.['zh-CN'] && field.label?.en, `${key} must have bilingual label`);
+    assert.ok(field.description?.['zh-CN'] && field.description?.en, `${key} must have bilingual description`);
+    assert.ok(readme.includes(`\`${key}\``), `README.md must document ${key}`);
+  }
+
+  // 防回归守卫：src/ 下不得存在未受开关控制的右键监听或新增未受控修饰键监听
+  for (const file of fs.readdirSync(path.join(PLUGIN_ROOT, 'src'))) {
+    if (!file.endsWith('.js')) continue;
+    const src = fs.readFileSync(path.join(PLUGIN_ROOT, 'src', file), 'utf8');
+    assert.equal(/\bcontextmenu\b|\bauxclick\b|button\s*===\s*2/.test(src), false, `${file} must not add unguarded right-click listener`);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cnav-mod-'));
+  const editFilePath = path.join(tmpDir, 'notes.md');
+  fs.writeFileSync(editFilePath, '# initial', 'utf8');
+
+  const rowClicks = [];
+  const openedUrls = [];
+  const harness = createMockHostHarness({
+    seedAnchors: [
+      { tag: 'div', attr: 'data-testid', val: 'autoscroll-viewport' },
+      { tag: 'div', attr: 'data-testid', val: 'turn-cards-container' },
+      { tag: 'div', attr: 'aria-label', val: '文件查看器标题栏' }
+    ]
+  });
+
+  const viewport = harness.mockDoc.querySelector('[data-testid="autoscroll-viewport"]');
+  viewport.scrollTop = 0;
+  viewport.scrollHeight = 2000;
+  viewport.clientHeight = 500;
+  viewport.getBoundingClientRect = () => ({ top: 0, left: 0, bottom: 500, right: 800, width: 800, height: 500 });
+  const turnList = harness.mockDoc.querySelector('[data-testid="turn-cards-container"]');
+  ['Turn 1 alpha', 'Turn 2 alpha', 'Turn 3 alpha'].forEach((label, idx) => {
+    const card = createMockElement('div', harness.mockDoc);
+    card.setAttribute('data-testid', 'turn-card');
+    card.textContent = label;
+    card.getBoundingClientRect = () => ({ top: idx * 600 - viewport.scrollTop, left: 0, bottom: idx * 600 + 200 - viewport.scrollTop, right: 800, width: 800, height: 200 });
+    turnList.appendChild(card);
+  });
+
+  const rows = [0, 1, 2].map((idx) => {
+    const row = createMockElement('div', harness.mockDoc);
+    row.setAttribute('data-testid', 'conversation-row-sidebar');
+    row.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+    row.addEventListener('click', () => rowClicks.push(idx));
+    harness.mockDoc.body.appendChild(row);
+    return row;
+  });
+
+  const headerEl = harness.mockDoc.querySelector('[aria-label="文件查看器标题栏"]');
+  headerEl.setAttribute('data-file-path', editFilePath);
+
+  const linkEl = createMockElement('a', harness.mockDoc);
+  linkEl.setAttribute('href', 'https://example.com/docs');
+  harness.mockDoc.body.appendChild(linkEl);
+
+  const prevOpen = globalThis.open;
+  globalThis.open = (url) => { openedUrls.push(url); };
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+
+    // Mock RPC for batch sessions panel
+    const origRpc = harness.bridge;
+    assert.ok(origRpc);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const trackKeyEvent = (ev) => {
+      const calls = { prevented: 0, stopped: 0, immStopped: 0 };
+      harness.mockDoc.dispatchEvent({
+        ...ev,
+        preventDefault() { calls.prevented += 1; },
+        stopPropagation() { calls.stopped += 1; },
+        stopImmediatePropagation() { calls.immStopped += 1; }
+      });
+      return calls;
+    };
+
+    // 1. enableTurnShortcuts
+    const turnOn = trackKeyEvent({ type: 'keydown', key: 'ArrowDown', code: 'ArrowDown', altKey: true, metaKey: false, ctrlKey: false, shiftKey: false });
+    assert.equal(turnOn.prevented, 1);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableTurnShortcuts: false });
+    const turnOff = trackKeyEvent({ type: 'keydown', key: 'ArrowUp', code: 'ArrowUp', altKey: true, metaKey: false, ctrlKey: false, shiftKey: false });
+    assert.deepEqual(turnOff, { prevented: 0, stopped: 0, immStopped: 0 });
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableTurnShortcuts: true });
+    const turnBackOn = trackKeyEvent({ type: 'keydown', key: 'ArrowUp', code: 'ArrowUp', altKey: true, metaKey: false, ctrlKey: false, shiftKey: false });
+    assert.equal(turnBackOn.prevented, 1);
+
+    // 2. enableCmdClickLinks
+    let linkPrevented = 0;
+    harness.mockDoc.dispatchEvent({ type: 'click', target: linkEl, metaKey: true, ctrlKey: false, preventDefault() { linkPrevented += 1; } });
+    assert.equal(linkPrevented, 1);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdClickLinks: false });
+    linkPrevented = 0;
+    harness.mockDoc.dispatchEvent({ type: 'click', target: linkEl, metaKey: true, ctrlKey: false, preventDefault() { linkPrevented += 1; } });
+    assert.equal(linkPrevented, 0);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdClickLinks: true });
+    linkPrevented = 0;
+    harness.mockDoc.dispatchEvent({ type: 'click', target: linkEl, metaKey: true, ctrlKey: false, preventDefault() { linkPrevented += 1; } });
+    assert.equal(linkPrevented, 1);
+
+    // 3. enableCmdHoldConvBadges（含按住时关闭开关立刻清除）
+    harness.mockDoc.dispatchEvent({ type: 'keydown', key: 'Meta', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.equal(rows[0].children.some((c) => c.getAttribute('data-agy-conv-badge') === '1'), true);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdHoldConvBadges: false });
+    assert.equal(rows[0].children.some((c) => c.getAttribute('data-agy-conv-badge') === '1'), false);
+    const metaOff = trackKeyEvent({ type: 'keydown', key: 'Meta', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.equal(rows[0].children.some((c) => c.getAttribute('data-agy-conv-badge') === '1'), false);
+    assert.deepEqual(metaOff, { prevented: 0, stopped: 0, immStopped: 0 });
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdHoldConvBadges: true });
+    harness.mockDoc.dispatchEvent({ type: 'keydown', key: 'Meta', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.equal(rows[0].children.some((c) => c.getAttribute('data-agy-conv-badge') === '1'), true);
+    harness.mockDoc.dispatchEvent({ type: 'keyup', key: 'Meta', metaKey: false });
+
+    // 4. enableCmdNumberSwitch
+    const numOn = trackKeyEvent({ type: 'keydown', key: '2', code: 'Digit2', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.equal(numOn.prevented, 1);
+    assert.deepEqual(rowClicks, [1]);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdNumberSwitch: false });
+    const numOff = trackKeyEvent({ type: 'keydown', key: '3', code: 'Digit3', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.deepEqual(numOff, { prevented: 0, stopped: 0, immStopped: 0 });
+    assert.deepEqual(rowClicks, [1]);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdNumberSwitch: true });
+
+    // 5. enableConversationCycleShortcuts
+    const cycOn = trackKeyEvent({ type: 'keydown', key: 'Tab', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false });
+    assert.equal(cycOn.prevented, 1);
+    assert.deepEqual(rowClicks, [1, 2]);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableConversationCycleShortcuts: false });
+    const cycOff1 = trackKeyEvent({ type: 'keydown', key: '[', code: 'BracketLeft', metaKey: true, shiftKey: true, ctrlKey: false, altKey: false });
+    const cycOff2 = trackKeyEvent({ type: 'keydown', key: 'Tab', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false });
+    assert.deepEqual(cycOff1, { prevented: 0, stopped: 0, immStopped: 0 });
+    assert.deepEqual(cycOff2, { prevented: 0, stopped: 0, immStopped: 0 });
+    assert.deepEqual(rowClicks, [1, 2]);
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableConversationCycleShortcuts: true });
+    const cycBackOn = trackKeyEvent({ type: 'keydown', key: '[', code: 'BracketLeft', metaKey: true, shiftKey: true, ctrlKey: false, altKey: false });
+    assert.equal(cycBackOn.prevented, 1);
+    assert.deepEqual(rowClicks, [1, 2, 1]);
+
+    // 6. enableInlineEditorSaveShortcut（含保存按钮文案实时同步）
+    const editBtn = harness.mockDoc.getElementById('agy-file-editor-controls');
+    editBtn.click();
+    await new Promise((r) => setTimeout(r, 25));
+    const saveBtn = harness.mockDoc.getElementById('agy-inline-file-save');
+    const ta = harness.mockDoc.getElementById('agy-inline-file-textarea');
+    assert.equal(saveBtn.textContent, '保存 (⌘S)');
+    ta.value = '# v1';
+    const saveOn = trackKeyEvent({ type: 'keydown', key: 's', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.equal(saveOn.prevented, 1);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(fs.readFileSync(editFilePath, 'utf8'), '# v1');
+
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableInlineEditorSaveShortcut: false });
+    assert.equal(saveBtn.textContent, '保存');
+    ta.value = '# v2-ignored';
+    const saveOff = trackKeyEvent({ type: 'keydown', key: 's', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.deepEqual(saveOff, { prevented: 0, stopped: 0, immStopped: 0 });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(fs.readFileSync(editFilePath, 'utf8'), '# v1');
+
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableInlineEditorSaveShortcut: true });
+    assert.equal(saveBtn.textContent, '保存 (⌘S)');
+    ta.value = '# v3';
+    const saveBackOn = trackKeyEvent({ type: 'keydown', key: 's', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    assert.equal(saveBackOn.prevented, 1);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(fs.readFileSync(editFilePath, 'utf8'), '# v3');
+    harness.mockDoc.getElementById('agy-inline-file-done').click();
+
+    // 7. enableSearchShiftEnterPrev（桌面搜索框 + 窄屏抽屉搜索框 + prevBtn title 同步）
+    const searchToggle = harness.mockDoc.getElementById('agy-nav-search-toggle');
+    searchToggle.click();
+    const searchInp = harness.mockDoc.getElementById('agy-chat-search-input');
+    const prevBtn = harness.mockDoc.getElementById('agy-chat-search-prev');
+    const countEl = harness.mockDoc.getElementById('agy-chat-search-count');
+    assert.equal(prevBtn.getAttribute('title'), '上一条匹配 (Shift+Enter)');
+    searchInp.value = 'alpha';
+    searchInp.dispatchEvent({ type: 'input' });
+    assert.equal(countEl.textContent, '1/3');
+
+    let shiftEnterPrevented = 0;
+    searchInp.dispatchEvent({ type: 'keydown', key: 'Enter', shiftKey: true, preventDefault() { shiftEnterPrevented += 1; } });
+    assert.equal(shiftEnterPrevented, 1);
+    assert.equal(countEl.textContent, '3/3');
+
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableSearchShiftEnterPrev: false });
+    assert.equal(prevBtn.getAttribute('title'), '上一条匹配');
+    assert.equal(countEl.textContent, '1/3');
+    shiftEnterPrevented = 0;
+    searchInp.dispatchEvent({ type: 'keydown', key: 'Enter', shiftKey: true, preventDefault() { shiftEnterPrevented += 1; } });
+    assert.equal(shiftEnterPrevented, 0);
+    assert.equal(countEl.textContent, '1/3');
+    // 普通 Enter 仍跳转下一条
+    let enterPrevented = 0;
+    searchInp.dispatchEvent({ type: 'keydown', key: 'Enter', shiftKey: false, preventDefault() { enterPrevented += 1; } });
+    assert.equal(enterPrevented, 1);
+    assert.equal(countEl.textContent, '2/3');
+
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableSearchShiftEnterPrev: true });
+    assert.equal(prevBtn.getAttribute('title'), '上一条匹配 (Shift+Enter)');
+
+    // 窄屏抽屉搜索框 Shift+Enter
+    const sheetBtn = harness.mockDoc.getElementById('agy-nav-compact-trigger');
+    if (sheetBtn) {
+      sheetBtn.click();
+      const sheetInp = harness.mockDoc.getElementById('agy-sheet-search-input');
+      if (sheetInp) {
+        await harness.updatePluginSettings('agy-daddy.chat-nav', { enableSearchShiftEnterPrev: false });
+        let sheetShiftPrevented = 0;
+        sheetInp.dispatchEvent({ type: 'keydown', key: 'Enter', shiftKey: true, preventDefault() { sheetShiftPrevented += 1; } });
+        assert.equal(sheetShiftPrevented, 0);
+        await harness.updatePluginSettings('agy-daddy.chat-nav', { enableSearchShiftEnterPrev: true });
+        sheetInp.dispatchEvent({ type: 'keydown', key: 'Enter', shiftKey: true, preventDefault() { sheetShiftPrevented += 1; } });
+        assert.equal(sheetShiftPrevented, 1);
+      }
+    }
+  } finally {
+    globalThis.open = prevOpen;
+    await harness.cleanup();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('AGYD-248: 批量会话面板 enableBatchShiftRangeSelect 正反与热更新测试', async () => {
+  const waitUntil = async (fn, timeoutMs = 1500) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (fn()) return;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    throw new Error('waitUntil timeout');
+  };
+  const sessionMap = new Map([
+    ['sess-1', { conversationId: 'sess-1', annotations: { title: '测试会话 A', archived: false }, lastModifiedTime: '2026-12-03T05:00:00Z' }],
+    ['sess-2', { conversationId: 'sess-2', annotations: { title: '测试会话 B', archived: false }, lastModifiedTime: '2026-12-03T04:00:00Z' }],
+    ['sess-3', { conversationId: 'sess-3', annotations: { title: '测试会话 C', archived: false }, lastModifiedTime: '2026-12-03T03:00:00Z' }],
+    ['sess-4', { conversationId: 'sess-4', annotations: { title: '保留会话 D', archived: false }, lastModifiedTime: '2026-12-03T02:00:00Z' }]
+  ]);
+  const harness = createMockHostHarness({
+    pageUrl: 'https://127.0.0.1:51410/cascade/sess-1',
+    seedAnchors: [
+      { tag: 'div', attr: 'data-testid', val: 'autoscroll-viewport' },
+      { tag: 'div', attr: 'data-testid', val: 'turn-cards-container' },
+      { tag: 'button', attr: 'data-testid', val: 'thinking-collapsible-trigger' }
+    ],
+    onRpc(method) {
+      if (method === 'GetAllCascadeTrajectories') {
+        const trajectorySummaries = {};
+        for (const [id, rec] of sessionMap.entries()) {
+          trajectorySummaries[id] = {
+            summary: rec.annotations.title,
+            archived: rec.annotations.archived,
+            lastModifiedTime: rec.lastModifiedTime
+          };
+        }
+        return { trajectorySummaries };
+      }
+      return { ok: true };
+    }
+  });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const batchBtn = harness.mockDoc.getElementById('agy-nav-batch-manage');
+    assert.ok(batchBtn);
+    batchBtn.click();
+    await waitUntil(() => harness.mockDoc.querySelectorAll('.agy-batch-row').length === 4);
+
+    // 默认开启：点击 row 0 后 Shift+点击 row 2 -> 0,1,2 全选
+    let updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    updatedRows[0].click();
+    updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    updatedRows[2].dispatchEvent({ type: 'click', shiftKey: true });
+    updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    assert.deepEqual(updatedRows.map((r) => r.getAttribute('data-selected')), ['true', 'true', 'true', 'false']);
+
+    // 清空选择并关闭 enableBatchShiftRangeSelect
+    for (let i = 0; i < 3; i++) {
+      harness.mockDoc.querySelectorAll('.agy-batch-row')[i].click();
+    }
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableBatchShiftRangeSelect: false });
+    updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    updatedRows[0].click();
+    updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    updatedRows[2].dispatchEvent({ type: 'click', shiftKey: true });
+    updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    assert.deepEqual(updatedRows.map((r) => r.getAttribute('data-selected')), ['true', 'false', 'true', 'false']);
+
+    // 重新开启：Shift+点击 row 3 -> 2,3 区间选中
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableBatchShiftRangeSelect: true });
+    updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    updatedRows[3].dispatchEvent({ type: 'click', shiftKey: true });
+    updatedRows = harness.mockDoc.querySelectorAll('.agy-batch-row');
+    assert.deepEqual(updatedRows.map((r) => r.getAttribute('data-selected')), ['true', 'false', 'true', 'true']);
+  } finally {
+    await harness.cleanup();
+  }
+});

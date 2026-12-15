@@ -19,8 +19,65 @@
       "key": "enableTurnShortcuts",
       "type": "boolean",
       "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
       "label": { "zh-CN": "Alt+↑/↓ 快捷轮次跳转", "en": "Alt+Up/Down turn navigation shortcuts" },
-      "description": { "zh-CN": "非编辑焦点下按 Alt+↑ / Alt+↓ 快速定位上一轮或下一轮对话", "en": "Press Alt+Up / Alt+Down outside editable inputs to jump between conversation turns" }
+      "description": { "zh-CN": "非编辑焦点下按 Alt+↑ / Alt+↓ 快速定位上一轮或下一轮对话；关闭后不拦截该按键事件", "en": "Press Alt+Up / Alt+Down outside editable inputs to jump between turns; passes key events through when disabled" }
+    },
+    {
+      "key": "enableCmdClickLinks",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
+      "label": { "zh-CN": "Cmd/Ctrl+点击安全打开外链", "en": "Cmd/Ctrl+click external links" },
+      "description": { "zh-CN": "按住 Cmd 或 Ctrl 点击安全链接时在默认应用打开；关闭后保留原生点击行为不拦截", "en": "Open safe external links when clicked with Cmd or Ctrl; preserves native click behavior when disabled" }
+    },
+    {
+      "key": "enableCmdHoldConvBadges",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
+      "label": { "zh-CN": "按住 ⌘ 显示会话 1~9 序号角标", "en": "Hold Cmd to show conversation 1-9 badges" },
+      "description": { "zh-CN": "按住 ⌘ 键时在左侧会话栏与增强侧边栏浮现 1~9 序号角标；关闭后不显示角标", "en": "Show 1-9 shortcut badges on conversation items while holding Cmd; hides badges when disabled" }
+    },
+    {
+      "key": "enableCmdNumberSwitch",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
+      "label": { "zh-CN": "⌘1~⌘9 快速切换对话", "en": "Cmd+1~9 quick conversation switch" },
+      "description": { "zh-CN": "按 ⌘1~⌘9 快速切换到对应序号对话；关闭后完全透传按键事件给宿主与系统", "en": "Press Cmd+1~9 to switch conversations; passes key events through to host/OS when disabled" }
+    },
+    {
+      "key": "enableConversationCycleShortcuts",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
+      "label": { "zh-CN": "⌘⇧[/] 与 ⌃Tab 循环切换对话", "en": "Cmd+Shift+[/] & Ctrl+Tab cycle conversations" },
+      "description": { "zh-CN": "按 ⌘⇧[ / ⌘⇧] 或 ⌃Tab / ⌃⇧Tab 在会话间循环切换；关闭后完全透传给宿主与系统", "en": "Cycle conversations with Cmd+Shift+[/] or Ctrl+(Shift)+Tab; passes key events through when disabled" }
+    },
+    {
+      "key": "enableInlineEditorSaveShortcut",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
+      "label": { "zh-CN": "⌘S 保存内联产物文件", "en": "Cmd+S save inline file editor" },
+      "description": { "zh-CN": "打开产物文件内联编辑器时按 ⌘S 立即保存；关闭后保留普通保存按钮并透传 ⌘S", "en": "Press Cmd+S to save when the inline file editor is open; passes Cmd+S through when disabled" }
+    },
+    {
+      "key": "enableBatchShiftRangeSelect",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
+      "label": { "zh-CN": "批量管理 Shift+点击连续区间多选", "en": "Batch Shift+click range selection" },
+      "description": { "zh-CN": "在批量会话管理面板按住 Shift 点击行或复选框时连续选中区间；关闭后仅切换当前行", "en": "Shift+click rows or checkboxes in batch panel to select a range; toggles single row when disabled" }
+    },
+    {
+      "key": "enableSearchShiftEnterPrev",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
+      "label": { "zh-CN": "搜索框 Shift+Enter 跳转上一条匹配", "en": "Search Shift+Enter previous match" },
+      "description": { "zh-CN": "在对话搜索框按 Shift+Enter 跳转上一条匹配；关闭后不拦截 Shift+Enter，普通 Enter 仍跳转下一条", "en": "Press Shift+Enter in search input to jump to previous match; passes Shift+Enter through when disabled" }
     },
     {
       "key": "enableCodeBlockSticky",
@@ -64,13 +121,7 @@
       "label": { "zh-CN": "产物文件头内联编辑", "en": "Inline file editor" },
       "description": { "zh-CN": "在对话内联文件卡片标题栏注入即时编辑与 ⌘S 保存按钮", "en": "Inject inline edit and Cmd+S save buttons on conversation file headers" }
     },
-    {
-      "key": "enableCmdClickLinks",
-      "type": "boolean",
-      "default": true,
-      "label": { "zh-CN": "Cmd/Ctrl+点击安全打开外链", "en": "Cmd/Ctrl+click external links" },
-      "description": { "zh-CN": "按住 Cmd 或 Ctrl 点击文件路径或安全链接时直接在默认应用打开", "en": "Open safe external links when clicked with Cmd or Ctrl" }
-    },
+
     {
       "key": "searchRegexMode",
       "type": "boolean",

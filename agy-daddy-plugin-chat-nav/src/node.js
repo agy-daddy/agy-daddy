@@ -36,6 +36,12 @@ const DEFAULT_SETTINGS = Object.freeze({
   keepThinkingExpanded: false,
   enableInlineFileEditor: true,
   enableCmdClickLinks: true,
+  enableCmdHoldConvBadges: true,
+  enableCmdNumberSwitch: true,
+  enableConversationCycleShortcuts: true,
+  enableInlineEditorSaveShortcut: true,
+  enableBatchShiftRangeSelect: true,
+  enableSearchShiftEnterPrev: true,
   enableCodeBlockSticky: true,
   enableCodeBlockFold: true,
   codeFoldMinLines: 48,
@@ -96,16 +102,29 @@ function matchMessages(messages = [], query = '', options = {}) {
 
 /** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
-  function readSettings() {
+  /** @param {Record<string, any>} [raw] */
+  function normalizeNodeSettings(raw = {}) {
     /** @type {Record<string, any>} */
     const merged = {
       ...DEFAULT_SETTINGS,
-      ...(host.settings?.get?.() || {})
+      ...(raw && typeof raw === 'object' ? raw : {})
     };
+    merged.enableTurnShortcuts = merged.enableTurnShortcuts !== false;
+    merged.enableCmdClickLinks = merged.enableCmdClickLinks !== false;
+    merged.enableCmdHoldConvBadges = merged.enableCmdHoldConvBadges !== false;
+    merged.enableCmdNumberSwitch = merged.enableCmdNumberSwitch !== false;
+    merged.enableConversationCycleShortcuts = merged.enableConversationCycleShortcuts !== false;
+    merged.enableInlineEditorSaveShortcut = merged.enableInlineEditorSaveShortcut !== false;
+    merged.enableBatchShiftRangeSelect = merged.enableBatchShiftRangeSelect !== false;
+    merged.enableSearchShiftEnterPrev = merged.enableSearchShiftEnterPrev !== false;
     merged.exportSaveBehavior = merged.exportSaveBehavior === 'direct' ? 'direct' : 'dialog';
     merged.exportSaveDir = typeof merged.exportSaveDir === 'string' ? merged.exportSaveDir.trim() : '';
     merged.exportFormats = normalizeExportFormats(merged.exportFormats);
     return merged;
+  }
+
+  function readSettings() {
+    return normalizeNodeSettings(host.settings?.get?.() || {});
   }
 
   function resolveDefaultExportDir(overrideDir, currentSettings) {
@@ -117,13 +136,7 @@ async function activate(host) {
   let settings = readSettings();
 
   const stopSettings = host.settings?.onChange?.((/** @type {Record<string, any>} */ nextValues) => {
-    settings = {
-      ...DEFAULT_SETTINGS,
-      ...(nextValues || {}),
-      exportSaveBehavior: nextValues?.exportSaveBehavior === 'direct' ? 'direct' : 'dialog',
-      exportSaveDir: typeof nextValues?.exportSaveDir === 'string' ? nextValues.exportSaveDir.trim() : '',
-      exportFormats: normalizeExportFormats(nextValues?.exportFormats)
-    };
+    settings = normalizeNodeSettings(nextValues || {});
   });
 
   const stopReadRoute = await host.bridge.registerRoute('/file/read', async (/** @type {any} */ body) => {

@@ -7955,3 +7955,101 @@ test('cliTrustedProjectsAllowlist/Blocklist filter includeCliSessions (RPC + DB)
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('AGYD-248: sidebar Meta shortcut badges sync with chat-nav enableCmdHoldConvBadges and stay intact when chat-nav is absent', async () => {
+  // Part A: chat-nav + sidebar loaded together
+  const { doc, aside } = seedSidebarDocument([
+    { cascadeId: 'ses-a', title: 'Chat Alpha' },
+    { cascadeId: 'ses-b', title: 'Chat Beta' }
+  ]);
+  const harness = createMockHostHarness({
+    document: doc,
+    onRpc: (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'ses-a': { summary: 'Chat Alpha', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-11-26T12:00:00Z' },
+            'ses-b': { summary: 'Chat Beta', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-11-26T11:00:00Z' }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  });
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(CHAT_NAV_DIR);
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    await waitFor(() => sr.querySelectorAll('[data-node-type="session"]').length >= 2);
+
+    // 1. Hold Meta -> badges show; disable enableCmdHoldConvBadges while held -> immediately hidden
+    doc.dispatchEvent({ type: 'keydown', key: 'Meta', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    await waitFor(() => sr.querySelectorAll('.agy-sidebar-shortcut-badge').length >= 2);
+
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdHoldConvBadges: false });
+    await waitFor(() => sr.querySelectorAll('.agy-sidebar-shortcut-badge').length === 0);
+
+    // 2. Release & hold Meta again while disabled -> badges do NOT appear
+    doc.dispatchEvent({ type: 'keyup', key: 'Meta', metaKey: false });
+    doc.dispatchEvent({ type: 'keydown', key: 'Meta', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(sr.querySelectorAll('.agy-sidebar-shortcut-badge').length, 0);
+
+    // 3. Re-enable -> hold Meta shows badges again
+    doc.dispatchEvent({ type: 'keyup', key: 'Meta', metaKey: false });
+    await harness.updatePluginSettings('agy-daddy.chat-nav', { enableCmdHoldConvBadges: true });
+    doc.dispatchEvent({ type: 'keydown', key: 'Meta', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    await waitFor(() => sr.querySelectorAll('.agy-sidebar-shortcut-badge').length >= 2);
+    doc.dispatchEvent({ type: 'keyup', key: 'Meta', metaKey: false });
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    await harness.cleanup();
+  }
+
+  // Part B: sidebar alone without chat-nav -> Meta badges still work normally
+  const { doc: docSolo, aside: asideSolo } = seedSidebarDocument([
+    { cascadeId: 'ses-solo-1', title: 'Solo Alpha' },
+    { cascadeId: 'ses-solo-2', title: 'Solo Beta' }
+  ]);
+  const harnessSolo = createMockHostHarness({
+    document: docSolo,
+    onRpc: (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'ses-solo-1': { summary: 'Solo Alpha', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-11-26T12:00:00Z' },
+            'ses-solo-2': { summary: 'Solo Beta', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-11-26T11:00:00Z' }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  });
+  process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harnessSolo.tempRoot, 'session-org.json');
+  try {
+    const { port } = await harnessSolo.bridge.start(0);
+    harnessSolo.rendererHost.configure({ bridgePort: port });
+    await harnessSolo.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => asideSolo.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    await waitFor(() => sr.querySelectorAll('[data-node-type="session"]').length >= 2);
+
+    docSolo.dispatchEvent({ type: 'keydown', key: 'Meta', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
+    await waitFor(() => sr.querySelectorAll('.agy-sidebar-shortcut-badge').length >= 2);
+    docSolo.dispatchEvent({ type: 'keyup', key: 'Meta', metaKey: false });
+    await waitFor(() => sr.querySelectorAll('.agy-sidebar-shortcut-badge').length === 0);
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    await harnessSolo.cleanup();
+  }
+});

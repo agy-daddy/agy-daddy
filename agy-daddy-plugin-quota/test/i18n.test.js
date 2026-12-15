@@ -2,18 +2,27 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const MONOREPO_ROOT = path.resolve(PLUGIN_ROOT, '..');
 const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
   ? path.resolve(process.env.AGY_DADDY_HOST_DIR)
-  : path.resolve(PLUGIN_ROOT, '..', 'agy-daddy-host');
+  : path.resolve(MONOREPO_ROOT, 'agy-daddy-host');
 
 const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
-const zhCN = require('../locales/zh-CN.json');
-const enUS = require('../locales/en.json');
+const manifest = require('../agy-plugin.json');
 const schema = require('../settings.schema.json');
+const registry = require(path.join(MONOREPO_ROOT, 'agy-daddy-registry', 'registry.json'));
 const renderer = require('../src/renderer');
+const quotaEngine = require('../src/quota-engine');
+const quotaCycle = require('../src/quota-cycle');
+const { createSidebarQuotaCard } = require('../src/sidebar-quota-card');
+const { SUPPORTED_LOCALES, normalizeQuotaLocale, t } = require('../src/quota-i18n');
+
+const EXPECTED_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+const SIMPLIFIED_OR_CJK_ONLY_RE = /[\u4e00-\u9fa5]/;
 
 function extractPlaceholders(str) {
   return Array.from(String(str || '').matchAll(/\{([a-zA-Z0-9_]+)\}/g))
@@ -33,38 +42,149 @@ function collectText(node) {
   return parts.join(' ').trim();
 }
 
-test('plugin-quota locales have 100% key parity, non-empty values, and matching placeholders', () => {
-  const zhKeys = Object.keys(zhCN).sort();
-  const enKeys = Object.keys(enUS).sort();
-  assert.deepEqual(enKeys, zhKeys);
-  for (const key of zhKeys) {
-    assert.equal(typeof zhCN[key], 'string', `zh-CN.${key} must be string`);
-    assert.equal(typeof enUS[key], 'string', `en.${key} must be string`);
-    assert.ok(zhCN[key].trim().length > 0, `zh-CN.${key} must not be empty`);
-    assert.ok(enUS[key].trim().length > 0, `en.${key} must not be empty`);
-    assert.deepEqual(extractPlaceholders(enUS[key]), extractPlaceholders(zhCN[key]), `placeholder mismatch for ${key}`);
+function assertHasAll10Locales(obj, label) {
+  assert.ok(obj && typeof obj === 'object', `${label} must be an object`);
+  for (const loc of EXPECTED_LOCALES) {
+    assert.equal(typeof obj[loc], 'string', `${label}.${loc} must be a string`);
+    assert.ok(obj[loc].trim().length > 0, `${label}.${loc} must not be empty`);
+  }
+}
+
+test('plugin-quota locales cover all 10 languages with 100% key parity, non-empty values, and matching placeholders', () => {
+  assert.deepEqual([...SUPPORTED_LOCALES].sort(), [...EXPECTED_LOCALES].sort());
+  const zhCN = require('../locales/zh-CN.json');
+  const baseKeys = Object.keys(zhCN).sort();
+  assert.ok(baseKeys.length > 0);
+
+  for (const loc of EXPECTED_LOCALES) {
+    const filePath = path.join(PLUGIN_ROOT, 'locales', `${loc}.json`);
+    assert.ok(fs.existsSync(filePath), `Missing locales/${loc}.json`);
+    const dict = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    assert.deepEqual(Object.keys(dict).sort(), baseKeys, `Key parity mismatch in ${loc}.json`);
+    for (const key of baseKeys) {
+      assert.equal(typeof dict[key], 'string', `${loc}.${key} must be string`);
+      assert.ok(dict[key].trim().length > 0, `${loc}.${key} must not be empty`);
+      assert.deepEqual(
+        extractPlaceholders(dict[key]),
+        extractPlaceholders(zhCN[key]),
+        `Placeholder mismatch for ${loc}.${key}`
+      );
+    }
   }
 });
 
-test('plugin-quota settings.schema.json has complete zh-CN/en labels', () => {
-  assert.ok(schema.title['zh-CN'] && schema.title.en);
+test('plugin-quota agy-plugin.json, registry.json, and settings.schema.json cover all 10 languages', () => {
+  assertHasAll10Locales(manifest.displayName, 'agy-plugin.json displayName');
+  assertHasAll10Locales(manifest.description, 'agy-plugin.json description');
+
+  const regEntry = (registry.plugins || []).find((p) => p.id === 'agy-daddy.quota');
+  assert.ok(regEntry, 'agy-daddy.quota must exist in registry.json');
+  assertHasAll10Locales(regEntry.displayName, 'registry.json agy-daddy.quota.displayName');
+  assertHasAll10Locales(regEntry.description, 'registry.json agy-daddy.quota.description');
+
+  assertHasAll10Locales(schema.title, 'settings.schema.json title');
   for (const field of schema.fields || []) {
-    if (field.group) assert.ok(field.group['zh-CN'] && field.group.en, `${field.key}.group`);
-    if (field.label) assert.ok(field.label['zh-CN'] && field.label.en, `${field.key}.label`);
-    if (field.description) assert.ok(field.description['zh-CN'] && field.description.en, `${field.key}.description`);
-    if (field.unit) assert.ok(field.unit['zh-CN'] && field.unit.en, `${field.key}.unit`);
+    if (field.group) assertHasAll10Locales(field.group, `${field.key}.group`);
+    if (field.label) assertHasAll10Locales(field.label, `${field.key}.label`);
+    if (field.description) assertHasAll10Locales(field.description, `${field.key}.description`);
+    if (field.unit && typeof field.unit === 'object') assertHasAll10Locales(field.unit, `${field.key}.unit`);
     for (const opt of field.options || []) {
       if (opt.label && typeof opt.label === 'object') {
-        assert.ok(opt.label['zh-CN'] && opt.label.en, `${field.key}.options.${opt.value}`);
+        assertHasAll10Locales(opt.label, `${field.key}.options.${opt.value}`);
+      }
+    }
+    if (field.itemEditor) {
+      for (const item of field.itemEditor.targets || []) {
+        assertHasAll10Locales(item.label, `${field.key}.itemEditor.targets.${item.value}`);
+      }
+      for (const item of field.itemEditor.metrics || []) {
+        assertHasAll10Locales(item.label, `${field.key}.itemEditor.metrics.${item.value}`);
+      }
+      for (const item of field.itemEditor.colors || []) {
+        assertHasAll10Locales(item.label, `${field.key}.itemEditor.colors.${item.value}`);
       }
     }
   }
 });
 
-test('plugin-quota live-switches panel, shortcuts overlay, local share & sidebar card via state:host.locale@1', async () => {
+test('normalizeQuotaLocale and fallback chain align with host-i18n.js', () => {
+  assert.equal(normalizeQuotaLocale('zh-TW'), 'zh-TW');
+  assert.equal(normalizeQuotaLocale('zh-HK'), 'zh-TW');
+  assert.equal(normalizeQuotaLocale('zh_Hant_TW'), 'zh-TW');
+  assert.equal(normalizeQuotaLocale('zh-CN'), 'zh-CN');
+  assert.equal(normalizeQuotaLocale('zh-Hans'), 'zh-CN');
+  assert.equal(normalizeQuotaLocale('en-US'), 'en');
+  assert.equal(normalizeQuotaLocale('ja-JP'), 'ja');
+  assert.equal(normalizeQuotaLocale('ko-KR'), 'ko');
+  assert.equal(normalizeQuotaLocale('es-ES'), 'es');
+  assert.equal(normalizeQuotaLocale('pt-BR'), 'pt');
+  assert.equal(normalizeQuotaLocale('fr-FR'), 'fr');
+  assert.equal(normalizeQuotaLocale('ru-RU'), 'ru');
+  assert.equal(normalizeQuotaLocale('it-IT'), 'it');
+  assert.equal(normalizeQuotaLocale('xx-YY', 'en'), 'en');
+  assert.equal(t('ja', 'panel.title'), 'クォータモニター');
+  assert.equal(t('zh-TW', 'panel.title'), '額度監控');
+});
+
+test('quota-engine and quota-cycle emit zero Simplified Chinese in en, ja, and other non-zh-CN locales', () => {
+  const nowMs = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const reset5h = new Date(nowMs + 2 * 3600 * 1000 + 15 * 60 * 1000).toISOString();
+  const resetWk = new Date(nowMs + 3 * 86400 * 1000 + 4 * 3600 * 1000).toISOString();
+
+  const rawInput = {
+    nowMs,
+    quotaSummaryRes: {
+      groups: [
+        {
+          groupId: 'shared_gemini_main',
+          displayName: 'Gemini 主配额池',
+          buckets: [
+            { bucketId: '5h', remainingFraction: 0.12, resetTime: reset5h },
+            { bucketId: 'weekly', remainingFraction: 0.78, resetTime: resetWk }
+          ]
+        }
+      ]
+    }
+  };
+
+  const leakedZhCnRe = /(剩余最少|已用最多|天\d+小时|小时\d+分|7天周期配额|5小时滚动配额|任意限额|本机占比|主配额池|共享池|无访问权限|已到重置时间)/;
+  for (const loc of ['en', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']) {
+    const noCjk = !['ja', 'ko'].includes(loc);
+    const checkRe = noCjk ? SIMPLIFIED_OR_CJK_ONLY_RE : leakedZhCnRe;
+    const snap = quotaEngine.buildModelQuotaSnapshot({ ...rawInput, locale: loc });
+    assert.doesNotMatch(snap.tightestPercentText, checkRe, `tightestPercentText leaked Chinese in ${loc}`);
+    assert.doesNotMatch(snap.highestUsedPercentText, checkRe, `highestUsedPercentText leaked Chinese in ${loc}`);
+    assert.doesNotMatch(snap.pools[0].fiveHourBucket.countdownText, checkRe, `5h countdown leaked in ${loc}`);
+    assert.doesNotMatch(snap.pools[0].weeklyBucket.countdownText, checkRe, `weekly countdown leaked in ${loc}`);
+    assert.doesNotMatch(snap.pools[0].weeklyBucket.windowLabel, checkRe, `windowLabel leaked in ${loc}`);
+
+    const ruleRes = quotaEngine.evaluateCapsuleColorRules(snap, ['any:remaining<=20:#ef4444'], loc);
+    assert.equal(ruleRes.matched, true);
+    assert.doesNotMatch(ruleRes.rule.summary, checkRe, `rule summary leaked in ${loc}`);
+
+    const copyText = quotaCycle.formatShareCopyText({
+      poolId: 'shared_gemini_main',
+      poolTitle: 'Gemini 主配额池',
+      sharedGroupKey: 'shared_gemini_main',
+      localUsedPercent: 25,
+      lastTotalUsedPercent: 40
+    }, loc);
+    assert.doesNotMatch(copyText, checkRe, `share copy text leaked in ${loc}`);
+  }
+});
+
+test('plugin-quota live-switches panel, topbar capsule & sidebar card across zh-CN, en, ja, and zh-TW via state:host.locale@1', async () => {
   const doc = createMockDocument();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
+
+  // Build mock sidebar with settings button so sidebarCard mounts cleanly
+  const sidebar = doc.createElement('aside');
+  sidebar.setAttribute('data-testid', 'sidebar-panel');
+  const settingsBtn = doc.createElement('button');
+  settingsBtn.setAttribute('data-testid', 'settings-button');
+  sidebar.appendChild(settingsBtn);
+  doc.body.appendChild(sidebar);
 
   const localeListeners = new Set();
   let currentLocaleState = { locale: 'zh-CN' };
@@ -72,41 +192,39 @@ test('plugin-quota live-switches panel, shortcuts overlay, local share & sidebar
   const panelBody = doc.createElement('div');
   const topbarUnits = new Map();
 
-  const snapshot = {
-    ok: true,
-    source: 'rpc',
-    fetchedAt: Date.now(),
-    tightestFraction: 0.72,
-    tightestPercentText: '72%',
-    highestUsedPercentText: '28%',
-    gemini: { remainingFraction: 0.72, percentText: '72%', usedPercentText: '28%' },
-    claude: { remainingFraction: 0.80, percentText: '80%', usedPercentText: '20%' },
-    pools: [
-      {
-        id: 'gemini',
-        title: 'Gemini',
-        tightestFraction: 0.72,
-        tightestPercentText: '72%',
-        highestUsedPercentText: '28%',
-        fiveHourBucket: { remainingFraction: 0.72, percentText: '72%', usedPercentText: '28%', countdownText: '3h 10m' },
-        weeklyBucket: { remainingFraction: 0.85, percentText: '85%', usedPercentText: '15%', countdownText: '4d 2h' },
-        models: [{ id: 'gemini-3-pro', label: 'Gemini 3 Pro' }]
-      }
-    ],
-    localShare: {
-      hasCycle: true,
-      localSharePct: 18,
-      otherDevicesPct: 10,
-      totalUsedPct: 28,
-      alertTriggered: false,
-      weights: { input: 1, output: 3, cacheRead: 0.1 }
+  const nowMs = Date.now();
+  const reset5h = new Date(nowMs + 3 * 3600 * 1000 + 10 * 60 * 1000).toISOString();
+  const resetWk = new Date(nowMs + 4 * 86400 * 1000 + 2 * 3600 * 1000).toISOString();
+
+  const snapshot = quotaEngine.buildModelQuotaSnapshot({
+    nowMs,
+    locale: 'zh-CN',
+    quotaSummaryRes: {
+      groups: [
+        {
+          groupId: 'shared_gemini_main',
+          displayName: 'Gemini 主配额池',
+          buckets: [
+            { bucketId: '5h', remainingFraction: 0.12, resetTime: reset5h },
+            { bucketId: 'weekly', remainingFraction: 0.85, resetTime: resetWk }
+          ]
+        }
+      ]
     }
+  });
+  snapshot.localShare = {
+    hasCycle: true,
+    localSharePct: 18,
+    otherDevicesPct: 10,
+    totalUsedPct: 28,
+    alertTriggered: false,
+    weights: { input: 1, output: 3, cacheRead: 0.1 }
   };
 
   const ctx = {
     settings: {
       get: () => ({
-        quotaDisplayLocation: 'topbar',
+        quotaDisplayLocation: 'both',
         quotaDisplayMode: 'remaining',
         enableLocalQuotaShare: true,
         pollIntervalMs: 60000
@@ -148,7 +266,7 @@ test('plugin-quota live-switches panel, shortcuts overlay, local share & sidebar
         spec.render(panelBody);
         return {
           toggle: () => {},
-          setTitle: (t) => { popoverSpec.title = t; },
+          setTitle: (nextTitle) => { popoverSpec.title = nextTitle; },
           dispose: () => {}
         };
       }
@@ -172,11 +290,33 @@ test('plugin-quota live-switches panel, shortcuts overlay, local share & sidebar
 
     assert.equal(popoverSpec.title, 'Quota Monitor');
     const enPanelText = collectText(panelBody);
-    assert.doesNotMatch(enPanelText, /[\u4e00-\u9fa5]/);
+    assert.doesNotMatch(enPanelText, SIMPLIFIED_OR_CJK_ONLY_RE);
     assert.match(enPanelText, /Lowest avail:/);
+    assert.match(enPanelText, /Gemini Main Pool/);
     assert.match(enPanelText, /Local Cycle Quota Share/);
     assert.match(enPanelText, /Model Settings/);
-    assert.doesNotMatch(String(topbarUnits.get('quota')?.title || ''), /[\u4e00-\u9fa5]/);
+    const enUnit = topbarUnits.get('quota');
+    assert.doesNotMatch(String(enUnit?.title || ''), SIMPLIFIED_OR_CJK_ONLY_RE);
+    assert.doesNotMatch(String(enUnit?.label || ''), SIMPLIFIED_OR_CJK_ONLY_RE);
+
+    // Switch to ja via state:host.locale@1
+    currentLocaleState = { locale: 'ja' };
+    for (const fn of localeListeners) fn(currentLocaleState);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(popoverSpec.title, 'クォータモニター');
+    const jaPanelText = collectText(panelBody);
+    assert.match(jaPanelText, /最小残量:/);
+    assert.match(jaPanelText, /Gemini メインプール/);
+    assert.match(jaPanelText, /モデル設定/);
+    assert.doesNotMatch(jaPanelText, /剩余最少|已用最多|Gemini 主配额池|模型设置|天\d+小时/);
+
+    // Switch to zh-TW via zh-HK alias
+    currentLocaleState = { locale: 'zh-HK' };
+    for (const fn of localeListeners) fn(currentLocaleState);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(popoverSpec.title, '額度監控');
+    assert.match(collectText(panelBody), /重新整理/);
 
     // Switch back to zh-CN
     currentLocaleState = { locale: 'zh-CN' };
@@ -187,5 +327,42 @@ test('plugin-quota live-switches panel, shortcuts overlay, local share & sidebar
   } finally {
     renderer.dispose();
     globalThis.document = prevDoc;
+  }
+});
+
+test('sidebar-quota-card formats countdowns in target locale', () => {
+  const doc = createMockDocument();
+  const sidebar = doc.createElement('aside');
+  sidebar.setAttribute('data-testid', 'sidebar-panel');
+  const settingsBtn = doc.createElement('button');
+  settingsBtn.setAttribute('data-testid', 'settings-button');
+  sidebar.appendChild(settingsBtn);
+  doc.body.appendChild(sidebar);
+
+  const nowMs = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const resetWk = new Date(nowMs + 2 * 86400 * 1000 + 3 * 3600 * 1000).toISOString();
+  const card = createSidebarQuotaCard({
+    document: doc,
+    t: (k, fb) => t('en', k, fb),
+    formatCountdown: (b) => quotaEngine.formatQuotaResetMeta(b.resetTimeIso, nowMs, 'en').countdownText
+  });
+  try {
+    const res = card.render({
+      location: 'sidebar-bottom',
+      quotaDisplayMode: 'remaining',
+      snapshot: {
+        pools: [{
+          id: 'gemini',
+          weeklyBucket: { remainingFraction: 0.7, resetTimeIso: resetWk, countdownText: '2天3小时' }
+        }]
+      }
+    });
+    assert.equal(res.mounted, true);
+    const dock = sidebar.querySelector('#agy-quota-sidebar-dock');
+    const txt = collectText(dock?.shadowRoot || dock);
+    assert.match(txt, /2d 3h/);
+    assert.doesNotMatch(txt, /2天3小时/);
+  } finally {
+    card.dispose();
   }
 });

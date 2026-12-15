@@ -14,7 +14,12 @@ const SETTINGS_BUTTON_SELECTORS = [
   'button[aria-label="设置"]',
   'button[aria-label="打开设置"]',
   'button[aria-label="設定"]',
-  'button[aria-label="설정"]'
+  'button[aria-label="설정"]',
+  'button[aria-label="Configuración"]',
+  'button[aria-label="Configurações"]',
+  'button[aria-label="Paramètres"]',
+  'button[aria-label="Настройки"]',
+  'button[aria-label="Impostazioni"]'
 ];
 
 const SIDEBAR_DOCK_ID = 'agy-quota-sidebar-dock';
@@ -210,7 +215,7 @@ function findSidebarMountPoint(doc) {
       const buttons = Array.from(sidebarRoot.querySelectorAll('button'));
       settingsBtn = buttons.find((btn) => {
         const label = String(btn.getAttribute?.('aria-label') || btn.textContent || '').trim();
-        return /^(设置|Settings|設定|설정)$/i.test(label);
+        return /^(设置|Settings|設定|설정|Configuración|Configurações|Paramètres|Настройки|Impostazioni)$/i.test(label);
       }) || null;
     } catch {}
   }
@@ -313,6 +318,7 @@ function createSidebarQuotaCard(options = {}) {
   const onToggleDisplayMode = typeof options.onToggleDisplayMode === 'function' ? options.onToggleDisplayMode : null;
   const onOpenDetails = typeof options.onOpenDetails === 'function' ? options.onOpenDetails : null;
   const tFn = typeof options.t === 'function' ? options.t : (_k, fb) => fb;
+  const formatCountdownFn = typeof options.formatCountdown === 'function' ? options.formatCountdown : null;
   const fractionToneFn = typeof options.fractionTone === 'function'
     ? options.fractionTone
     : (f) => (f <= 0.15 ? 'danger' : (f <= 0.35 ? 'warn' : 'ok'));
@@ -432,11 +438,12 @@ function createSidebarQuotaCard(options = {}) {
     const rem = Math.max(0, Math.min(1, bucket.remainingFraction));
     const frac = mode === 'used' ? (1 - rem) : rem;
     const pctNum = Math.max(0, Math.min(100, Math.round(frac * 100)));
+    const countdown = (formatCountdownFn ? formatCountdownFn(bucket) : '') || bucket.countdownText || bucket.resetTimeText || '';
     return {
       pctNum,
       text: `${pctNum}%`,
       tone: fractionToneFn(rem),
-      countdown: bucket.countdownText || bucket.resetTimeText || ''
+      countdown
     };
   }
 

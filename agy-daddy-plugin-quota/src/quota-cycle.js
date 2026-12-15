@@ -1,6 +1,9 @@
 // @ts-check
 'use strict';
 
+const { t } = require('./quota-i18n');
+const { getLocalizedPoolTitle } = require('./quota-engine');
+
 const DEFAULT_SHARE_ALERT_THRESHOLD = 50;
 const MIN_SHARE_ALERT_THRESHOLD = 1;
 const MAX_SHARE_ALERT_THRESHOLD = 100;
@@ -121,11 +124,8 @@ function formatShareCopyText(record, locale = 'zh-CN') {
   if (!record || typeof record !== 'object') return '';
   const localPct = roundPercent(Number(record.localUsedPercent) || 0);
   const totalPct = roundPercent(Number(record.lastTotalUsedPercent) || 0);
-  const title = record.poolTitle || record.poolId || 'Quota';
-  if (String(locale).toLowerCase().startsWith('en')) {
-    return `${title} Local Share ${localPct}% (Total Used ${totalPct}%)`;
-  }
-  return `${title} 本机占比 ${localPct}% (总已用 ${totalPct}%)`;
+  const title = getLocalizedPoolTitle({ id: record.poolId, title: record.poolTitle, sharedGroupKey: record.sharedGroupKey }, locale) || record.poolId || 'Quota';
+  return t(locale, 'share.copyText', { title, localPct, totalPct });
 }
 
 function createQuotaCycleTracker(initialState = null) {
@@ -149,7 +149,7 @@ function createQuotaCycleTracker(initialState = null) {
           poolId: String(rec.poolId),
           poolTitle: String(rec.poolTitle || rec.poolId),
           windowKey: String(rec.windowKey || 'weekly'),
-          windowLabel: String(rec.windowLabel || '7天周期配额'),
+          windowLabel: String(rec.windowLabel || t('zh-CN', 'quota.window.weeklyLabel', '7-day cycle quota')),
           cycleStartedAt: Number(rec.cycleStartedAt) || 0,
           lastUpdatedAt: Number(rec.lastUpdatedAt) || 0,
           lastResetAtMs: Number(rec.lastResetAtMs) || 0,
@@ -261,7 +261,7 @@ function createQuotaCycleTracker(initialState = null) {
           poolId,
           poolTitle,
           windowKey: String(bucket.windowKey || 'weekly'),
-          windowLabel: String(bucket.windowLabel || '7天周期配额'),
+          windowLabel: String(bucket.windowLabel || t(opts.locale || 'zh-CN', 'quota.window.weeklyLabel', '7-day cycle quota')),
           cycleStartedAt: nowMs,
           lastUpdatedAt: nowMs,
           lastResetAtMs: curResetAtMs,

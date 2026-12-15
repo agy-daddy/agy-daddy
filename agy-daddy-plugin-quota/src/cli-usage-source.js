@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const ANTIGRAVITY_SUBCOMMAND_USAGE_ARGS = Object.freeze(['usage', '--json']);
+
 const ANTIGRAVITY_USAGE_ARGS = Object.freeze([
   '-p',
   '/usage',
@@ -733,12 +735,154 @@ function formatAgyErrorForDisplay(text) {
   return `${chars.slice(0, AGY_MESSAGE_MAX_LENGTH - 1).join('').trimEnd()}…`;
 }
 
+function validateProfileHomePath(rawPath, options = {}) {
+  if (typeof rawPath !== 'string') {
+    return { ok: false, error: 'Profile path must be a string.' };
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Profile path cannot be empty.' };
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
+    return { ok: false, error: 'Profile path contains invalid control characters.' };
+  }
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmed)) {
+    return { ok: false, error: 'Profile path cannot contain parent directory traversal.' };
+  }
+  const platform = options.platform || process.platform;
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix;
+  const baseHome = resolveHomeDir(options.env || process.env, platform);
+  let expanded = trimmed;
+  if (trimmed === '~' || trimmed.startsWith('~/') || (platform === 'win32' && trimmed.startsWith('~\\'))) {
+    if (!baseHome) {
+      return { ok: false, error: 'Unable to resolve home directory for profile path.' };
+    }
+    expanded = trimmed === '~' ? baseHome : pathImpl.join(baseHome, trimmed.slice(2));
+  }
+  if (!pathImpl.isAbsolute(expanded)) {
+    return { ok: false, error: 'Profile path must be absolute or start with ~/.' };
+  }
+  const normalized = pathImpl.normalize(expanded);
+  return { ok: true, path: normalized };
+}
+
+function normalizeProfileRootsInput(roots) {
+  if (Array.isArray(roots)) {
+    return roots.map((r) => String(r || '').trim()).filter(Boolean);
+  }
+  if (typeof roots === 'string') {
+    return roots
+      .split(/[\n,]/)
+      .map((r) => r.trim())
+      .filter(Boolean);
+  }
+  return ['~/.agy-profiles'];
+}
+
+function inferEmailFromProfileName(name) {
+  const trimmed = String(name || '').trim().toLowerCase();
+  if (!trimmed || trimmed.length > 160) return null;
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(trimmed) ? trimmed : null;
+}
+
+async function discoverAgyProfiles(roots = ['~/.agy-profiles'], options = {}) {
+  const platform = options.platform || process.platform;
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix;
+  const readdirFn = options.readdirFn || fs.promises.readdir;
+  const statFn = options.statFn || fs.promises.stat;
+  const env = options.env || process.env;
+
+  const rootList = normalizeProfileRootsInput(roots);
+  const discovered = [];
+  const seenPaths = new Set();
+
+  for (const rawRoot of rootList) {
+    const validatedRoot = validateProfileHomePath(rawRoot, { env, platform });
+    if (!validatedRoot.ok) continue;
+    let entries;
+    try {
+      entries = await readdirFn(validatedRoot.path, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const entryName = typeof entry === 'string' ? entry : entry?.name;
+      if (!entryName || entryName.startsWith('.')) continue;
+      if (typeof entry === 'object' && entry !== null && typeof entry.isDirectory === 'function' && !entry.isDirectory()) {
+        continue;
+      }
+      const candidatePath = pathImpl.join(validatedRoot.path, entryName);
+      const validatedProfile = validateProfileHomePath(candidatePath, { env, platform });
+      if (!validatedProfile.ok || seenPaths.has(validatedProfile.path)) continue;
+      seenPaths.add(validatedProfile.path);
+
+      const tokenPath = pathImpl.join(validatedProfile.path, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+      let hasCredentials = false;
+      try {
+        const info = await statFn(tokenPath);
+        hasCredentials = Boolean(info && (typeof info.isFile !== 'function' || info.isFile()));
+      } catch {
+        hasCredentials = false;
+      }
+
+      discovered.push({
+        name: entryName,
+        path: validatedProfile.path,
+        hasCredentials,
+        inferredEmail: inferEmailFromProfileName(entryName)
+      });
+    }
+  }
+
+  discovered.sort((a, b) => a.name.localeCompare(b.name));
+  return discovered;
+}
+
+function shouldFallbackToLegacyUsage(result) {
+  if (!result || result.aborted || result.timedOut || result.outputTruncated || result.error) {
+    return false;
+  }
+  const combined = `${result.stdout || ''}\n${result.stderr || ''}`.toLowerCase();
+  if (!combined.trim() && result.code && result.code !== 0) return true;
+  return (
+    combined.includes('unknown command') ||
+    combined.includes('unknown flag') ||
+    combined.includes('unrecognized') ||
+    combined.includes('invalid flag')
+  );
+}
+
 async function fetchAgyUsage(options = {}) {
   const platform = options.platform || process.platform;
   const runtimeKey = options.runtimeKey || 'host';
   const circuitSet = options.unsupportedRuntimes || unsupportedUsageRuntimes;
   const baseEnv = options.env || process.env;
-  const probeEnv = buildAgyProbeEnv(baseEnv, {
+
+  let isolatedProfilePath = null;
+  if (options.profileHome !== undefined && options.profileHome !== null && options.profileHome !== '') {
+    const validated = validateProfileHomePath(options.profileHome, { env: baseEnv, platform });
+    if (!validated.ok) {
+      return {
+        ok: false,
+        status: 'error',
+        failureKind: 'invalid-profile-path',
+        error: validated.error
+      };
+    }
+    isolatedProfilePath = validated.path;
+  }
+
+  const envWithProfile = isolatedProfilePath
+    ? {
+        ...baseEnv,
+        HOME: isolatedProfilePath,
+        ...(platform === 'win32' ? { USERPROFILE: isolatedProfilePath } : {})
+      }
+    : baseEnv;
+
+  const probeEnv = buildAgyProbeEnv(envWithProfile, {
     platform,
     proxyEnv: options.proxyEnv,
     fallbackEnv: options.fallbackEnv !== undefined ? options.fallbackEnv : process.env
@@ -756,7 +900,7 @@ async function fetchAgyUsage(options = {}) {
   const program = options.program || (await resolveAgyBinary({
     command: options.command || 'agy',
     platform,
-    env: probeEnv,
+    env: baseEnv,
     signal: options.signal,
     probeLoginShell: options.probeLoginShell,
     resolveLoginShellPath: options.resolveLoginShellPath,
@@ -809,15 +953,39 @@ async function fetchAgyUsage(options = {}) {
     };
   }
 
-  const result = await runCommand({
+  let usedSubcommand = !options.useLegacyPrintOnly;
+  let result = await runCommand({
     program,
-    args: ANTIGRAVITY_USAGE_ARGS,
+    args: usedSubcommand ? ANTIGRAVITY_SUBCOMMAND_USAGE_ARGS : ANTIGRAVITY_USAGE_ARGS,
     env: probeEnv,
     timeoutMs: options.timeoutMs || ANTIGRAVITY_USAGE_TIMEOUT_MS,
     maxOutputBytes: options.maxOutputBytes || ANTIGRAVITY_USAGE_MAX_OUTPUT_BYTES,
     signal: options.signal,
     spawnFn: options.spawnFn
   });
+
+  if (usedSubcommand && !result.aborted && !result.timedOut && !result.outputTruncated) {
+    const subReading = parseAgyUsageStdout(result.stdout);
+    const subFailure = subReading ? null : classifyAgyFailure(`${result.stdout || ''}\n${result.stderr || ''}`);
+    if (
+      !subReading &&
+      !subFailure &&
+      !stderrShowsInteractiveSignIn(result.stderr) &&
+      !stdoutShowsModelTurn(result.stdout) &&
+      shouldFallbackToLegacyUsage(result)
+    ) {
+      usedSubcommand = false;
+      result = await runCommand({
+        program,
+        args: ANTIGRAVITY_USAGE_ARGS,
+        env: probeEnv,
+        timeoutMs: options.timeoutMs || ANTIGRAVITY_USAGE_TIMEOUT_MS,
+        maxOutputBytes: options.maxOutputBytes || ANTIGRAVITY_USAGE_MAX_OUTPUT_BYTES,
+        signal: options.signal,
+        spawnFn: options.spawnFn
+      });
+    }
+  }
 
   if (result.aborted || options.signal?.aborted) {
     return {
@@ -934,6 +1102,7 @@ async function fetchAgyUsage(options = {}) {
 }
 
 module.exports = {
+  ANTIGRAVITY_SUBCOMMAND_USAGE_ARGS,
   ANTIGRAVITY_USAGE_ARGS,
   ANTIGRAVITY_VERSION_ARGS,
   ANTIGRAVITY_MIN_USAGE_VERSION,
@@ -948,6 +1117,9 @@ module.exports = {
   resetUnsupportedUsageRuntimes,
   getAgyInstallDirectories,
   buildAgyProbeEnv,
+  validateProfileHomePath,
+  normalizeProfileRootsInput,
+  discoverAgyProfiles,
   runProcessAsync,
   resolveLoginShellPath,
   resolveAgyBinary,

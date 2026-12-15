@@ -1351,4 +1351,11 @@ export const fr: I18nMessages = {
   'worktree.statusDone': 'Terminé',
   'worktree.statusIdle': 'Inactif',
   'worktree.externalAgentTag': 'Externe',
+  'popover.quotaAccounts': 'Comptes',
+  'popover.quotaAccountActive': 'Actif',
+  'popover.quotaAccountCli': 'CLI en direct',
+  'popover.quotaAccountCached': 'En cache',
+  'popover.quotaAccountNone': 'Aucune donnée',
+  'popover.quotaAccountResetPassed': 'Réinitialisation passée ; changez de compte ou liez un profil CLI',
+  'popover.quotaAccountNoSnapshot': 'Aucun instantané de quota pour ce compte'
 };

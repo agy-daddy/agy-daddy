@@ -1351,4 +1351,11 @@ export const ja: I18nMessages = {
   'worktree.statusDone': '完了',
   'worktree.statusIdle': '待機中',
   'worktree.externalAgentTag': '外部',
+  'popover.quotaAccounts': 'アカウント',
+  'popover.quotaAccountActive': '現在',
+  'popover.quotaAccountCli': 'CLI ライブ',
+  'popover.quotaAccountCached': 'キャッシュ',
+  'popover.quotaAccountNone': 'データなし',
+  'popover.quotaAccountResetPassed': 'リセット時刻経過。切替または CLI プロファイル連携で更新',
+  'popover.quotaAccountNoSnapshot': 'このアカウントのクォータデータはありません'
 };

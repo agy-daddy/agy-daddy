@@ -1407,4 +1407,11 @@ export const zhCN: I18nMessages = {
   'worktree.statusDone': '已完成',
   'worktree.statusIdle': '空闲',
   'worktree.externalAgentTag': '外部',
+  'popover.quotaAccounts': '账号切换',
+  'popover.quotaAccountActive': '当前',
+  'popover.quotaAccountCli': 'CLI 实时',
+  'popover.quotaAccountCached': '缓存',
+  'popover.quotaAccountNone': '无快照',
+  'popover.quotaAccountResetPassed': '已过重置时间，切号或绑定 CLI Profile 刷新',
+  'popover.quotaAccountNoSnapshot': '该账号暂无配额快照'
 };

@@ -128,5 +128,20 @@
   "quota.rule.color.blue": "青",
   "quota.rule.color.purple": "紫",
   "quota.rule.color.pink": "ピンク",
-  "quota.rule.color.gray": "グレー"
+  "quota.rule.color.gray": "グレー",
+  "accounts.title": "マルチアカウントクォータ",
+  "accounts.refreshAll": "すべて更新",
+  "accounts.refreshingAll": "更新中...",
+  "accounts.badge.active": "現在",
+  "accounts.badge.cliProfile": "CLI ライブ",
+  "accounts.badge.cached": "キャッシュ",
+  "accounts.badge.none": "データなし",
+  "accounts.resetPassedHint": "リセット時刻を過ぎました。アカウント切替または CLI プロファイル連携で更新してください",
+  "accounts.noSnapshotHint": "スナップショットがありません。HOME=<dir> agy login で分離プロファイルを連携するか、アカウントを切り替えてください。",
+  "accounts.bindProfile": "プロファイル連携",
+  "accounts.unbindProfile": "連携解除",
+  "accounts.selectProfile": "CLI プロファイルを選択...",
+  "accounts.noProfilesFound": "ログイン済みの CLI プロファイルが見つかりません",
+  "accounts.updatedAgo": "更新: {time}",
+  "accounts.rateLimited": "レート制限中 (HTTP {code})"
 }

@@ -128,5 +128,20 @@
   "quota.rule.color.blue": "蓝色",
   "quota.rule.color.purple": "紫色",
   "quota.rule.color.pink": "玫红",
-  "quota.rule.color.gray": "灰色"
+  "quota.rule.color.gray": "灰色",
+  "accounts.title": "多账号配额",
+  "accounts.refreshAll": "刷新全部",
+  "accounts.refreshingAll": "刷新中...",
+  "accounts.badge.active": "当前",
+  "accounts.badge.cliProfile": "CLI 实时",
+  "accounts.badge.cached": "缓存快照",
+  "accounts.badge.none": "暂无快照",
+  "accounts.resetPassedHint": "已过重置时间，切号或绑定 CLI Profile 刷新",
+  "accounts.noSnapshotHint": "尚未采集配额。可执行 HOME=<dir> agy login 绑定隔离 Profile 开启实时查询，或切号后自动采集。",
+  "accounts.bindProfile": "绑定 Profile",
+  "accounts.unbindProfile": "解绑",
+  "accounts.selectProfile": "选择 CLI Profile...",
+  "accounts.noProfilesFound": "未在配置目录发现已登录的 CLI Profile",
+  "accounts.updatedAgo": "更新于 {time}",
+  "accounts.rateLimited": "该账号请求受限 (HTTP {code})"
 }

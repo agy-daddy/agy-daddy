@@ -814,5 +814,12 @@ export const ko: I18nMessages = {
   'push.guideTitle': '작업 완료 및 승인 대기 푸시 알림 켜기',
   'push.guideEnable': '알림 켜기',
   'push.guideEnabling': '켜는 중...',
-  'push.guideDismiss': '닫기'
+  'push.guideDismiss': '닫기',
+  'telemetry.accountsTitle': '계정',
+  'telemetry.accountActive': '현재',
+  'telemetry.accountCli': 'CLI 실시간',
+  'telemetry.accountCached': '캐시됨',
+  'telemetry.accountNone': '데이터 없음',
+  'telemetry.accountResetPassed': '초기화 시간 경과. 계정 전환 또는 CLI 프로필 연결 필요',
+  'telemetry.accountNoSnapshot': '이 계정의 할당량 스냅샷이 없습니다'
 };

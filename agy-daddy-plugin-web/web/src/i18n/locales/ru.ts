@@ -1351,4 +1351,11 @@ export const ru: I18nMessages = {
   'worktree.statusDone': 'Завершено',
   'worktree.statusIdle': 'Ожидание',
   'worktree.externalAgentTag': 'Внешний',
+  'popover.quotaAccounts': 'Аккаунты',
+  'popover.quotaAccountActive': 'Активный',
+  'popover.quotaAccountCli': 'CLI онлайн',
+  'popover.quotaAccountCached': 'Кэш',
+  'popover.quotaAccountNone': 'Нет данных',
+  'popover.quotaAccountResetPassed': 'Время сброса прошло; переключите аккаунт или привяжите CLI-профиль',
+  'popover.quotaAccountNoSnapshot': 'Нет снимка квот для этого аккаунта'
 };

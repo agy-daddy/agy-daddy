@@ -814,5 +814,12 @@ export const ja: I18nMessages = {
   'push.guideTitle': 'タスク完了や承認待ちのプッシュ通知を有効にする',
   'push.guideEnable': '通知を有効化',
   'push.guideEnabling': '有効化中...',
-  'push.guideDismiss': '閉じる'
+  'push.guideDismiss': '閉じる',
+  'telemetry.accountsTitle': 'アカウント',
+  'telemetry.accountActive': '現在',
+  'telemetry.accountCli': 'CLI ライブ',
+  'telemetry.accountCached': 'キャッシュ',
+  'telemetry.accountNone': 'データなし',
+  'telemetry.accountResetPassed': 'リセット時刻経過。切替または CLI プロファイル連携で更新',
+  'telemetry.accountNoSnapshot': 'このアカウントのクォータデータはありません'
 };

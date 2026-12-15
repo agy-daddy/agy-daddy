@@ -8251,11 +8251,34 @@
         const res = await hostBridgePost('/host/plugins/activate', {
           pluginId,
           resetCircuit: opts.resetCircuit !== false,
-          enableIfDisabled: opts.enableIfDisabled !== false
+          enableIfDisabled: opts.enableIfDisabled !== false,
+          ...(Array.isArray(opts.grantedPermissions) ? { grantedPermissions: opts.grantedPermissions } : {})
         });
         if (state.disposed) return;
+        if (res?.needsPermissionConfirm) {
+          const confirmPerms = Array.from(new Set([
+            ...(res.trustPolicy?.denied || []),
+            ...(res.trustPolicy?.needsConfirmation || [])
+          ]));
+          state.managePendingPerm = {
+            mode: 'activate',
+            pluginId,
+            spec: pluginId,
+            trustLevel: res.trustPolicy?.trustLevel || 'T2',
+            denied: confirmPerms,
+            confirmPerms,
+            granted: res.trustPolicy?.granted || [],
+            warnings: res.trustPolicy?.warnings || []
+          };
+          applyManagePayload(res);
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginId }) };
+          return;
+        }
         api.reEnablePlugin(pluginId);
         state.rendererErrors.delete(pluginId);
+        if (res?.ok && res?.active) {
+          state.managePendingPerm = null;
+        }
         applyManagePayload(res);
         if (res?.ok && res?.active) {
           state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.activated', { id: pluginId }) };
@@ -8309,13 +8332,35 @@
           mode: repairOpts.mode || 'auto',
           ...(repairOpts.spec ? { spec: repairOpts.spec } : {}),
           ...(repairOpts.localPath ? { localPath: repairOpts.localPath } : {}),
+          ...(Array.isArray(repairOpts.grantedPermissions) ? { grantedPermissions: repairOpts.grantedPermissions } : {}),
           copy: Boolean(repairOpts.copy)
         });
         if (state.disposed) return;
+        if (res?.needsPermissionConfirm) {
+          const confirmPerms = Array.from(new Set([
+            ...(res.trustPolicy?.denied || []),
+            ...(res.trustPolicy?.needsConfirmation || [])
+          ]));
+          state.managePendingPerm = {
+            mode: 'repair',
+            pluginId,
+            spec: pluginId,
+            trustLevel: res.trustPolicy?.trustLevel || 'T2',
+            denied: confirmPerms,
+            confirmPerms,
+            granted: res.trustPolicy?.granted || [],
+            warnings: res.trustPolicy?.warnings || [],
+            repairOpts
+          };
+          applyManagePayload(res);
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginId }) };
+          return;
+        }
         if (res?.ok && res?.active) {
           api.reEnablePlugin(pluginId);
           state.rendererErrors.delete(pluginId);
           state.repairPathDrafts.delete(pluginId);
+          state.managePendingPerm = null;
         }
         applyManagePayload(res);
         if (res?.ok && res?.active) {
@@ -10018,11 +10063,37 @@
       toastLayer.appendChild(box);
     }
 
-    function togglePluginFromUi(pluginId, want) {
+    function togglePluginFromUi(pluginId, want, opts = {}) {
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
       void runManageAction(pluginId, want ? t('host.toggle.enabling', { id: pluginId }) : t('host.toggle.disabling', { id: pluginId }), async () => {
-        const res = await hostBridgePost('/host/plugins/toggle', { pluginId, enabled: want });
+        const res = await hostBridgePost('/host/plugins/toggle', {
+          pluginId,
+          enabled: want,
+          ...(Array.isArray(opts?.grantedPermissions) ? { grantedPermissions: opts.grantedPermissions } : {})
+        });
+        if (want && res?.needsPermissionConfirm) {
+          const confirmPerms = Array.from(new Set([
+            ...(res.trustPolicy?.denied || []),
+            ...(res.trustPolicy?.needsConfirmation || [])
+          ]));
+          state.managePendingPerm = {
+            mode: 'toggle',
+            pluginId,
+            spec: pluginId,
+            trustLevel: res.trustPolicy?.trustLevel || 'T2',
+            denied: confirmPerms,
+            confirmPerms,
+            granted: res.trustPolicy?.granted || [],
+            warnings: res.trustPolicy?.warnings || []
+          };
+          applyManagePayload(res);
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginId }) };
+          return;
+        }
+        if (want && res?.reload?.active !== false) {
+          state.managePendingPerm = null;
+        }
         applyManagePayload(res);
         if (want && (res?.activationError || res?.reload?.active === false)) {
           state.manageToast = {
@@ -10096,9 +10167,14 @@
       return hay.includes(queryLower);
     }
 
-    function renderPermissionConfirmBox(containerEl, triggerInstall) {
+    function renderPermissionConfirmBox(containerEl, triggerInstall, opts = {}) {
       if (!state.managePendingPerm) return;
       const pInfo = state.managePendingPerm;
+      const pMode = pInfo.mode || 'install';
+      if (Array.isArray(opts.modes) && !opts.modes.includes(pMode)) return;
+      if (opts.mode && pMode !== opts.mode) return;
+      if (opts.pluginId && pInfo.pluginId !== opts.pluginId) return;
+      const isActivateMode = pMode === 'activate' || pMode === 'toggle' || pMode === 'repair';
       const confirmPerms = Array.isArray(pInfo.confirmPerms) && pInfo.confirmPerms.length > 0
         ? pInfo.confirmPerms
         : (Array.isArray(pInfo.denied) ? pInfo.denied : []);
@@ -10106,10 +10182,13 @@
       permBox.id = 'agy-perm-confirm-box';
       permBox.className = 'ag-perm-confirm-box';
       permBox.setAttribute('role', 'alertdialog');
-      permBox.setAttribute('aria-label', t('host.permModal.title', { level: pInfo.trustLevel, spec: pInfo.spec }));
+      const modalTitle = isActivateMode
+        ? t('host.permModal.activateTitle', { level: pInfo.trustLevel, id: pInfo.pluginId || pInfo.spec })
+        : t('host.permModal.title', { level: pInfo.trustLevel, spec: pInfo.spec });
+      permBox.setAttribute('aria-label', modalTitle);
       const permTitle = doc.createElement('div');
       permTitle.className = 'ag-sv-row-title';
-      permTitle.textContent = t('host.permModal.title', { level: pInfo.trustLevel, spec: pInfo.spec });
+      permTitle.textContent = modalTitle;
       permBox.appendChild(permTitle);
 
       if (Array.isArray(pInfo.warnings) && pInfo.warnings.length > 0) {
@@ -10138,15 +10217,23 @@
       confirmBtn.type = 'button';
       confirmBtn.id = 'agy-perm-confirm-btn';
       confirmBtn.className = 'ag-btn ag-btn-primary';
-      confirmBtn.textContent = t('host.permModal.grantInstall');
+      confirmBtn.textContent = isActivateMode ? t('host.permModal.grantActivate') : t('host.permModal.grantInstall');
       confirmBtn.addEventListener('click', () => {
-        triggerInstall(pInfo.spec, {
-          trustLevel: pInfo.trustLevel,
-          grantedPermissions: confirmPerms,
-          copy: pInfo.copy,
-          ...(pInfo.sourceId ? { sourceId: pInfo.sourceId } : {}),
-          ...(pInfo.confirmCrossSourceReplace ? { confirmCrossSourceReplace: true } : {})
-        });
+        if (pMode === 'toggle') {
+          togglePluginFromUi(pInfo.pluginId, true, { grantedPermissions: confirmPerms });
+        } else if (pMode === 'repair') {
+          repairPluginFromUi(pInfo.pluginId, { ...(pInfo.repairOpts || {}), grantedPermissions: confirmPerms });
+        } else if (pMode === 'activate') {
+          activatePluginFromUi(pInfo.pluginId, { resetCircuit: true, grantedPermissions: confirmPerms });
+        } else if (typeof triggerInstall === 'function') {
+          triggerInstall(pInfo.spec, {
+            trustLevel: pInfo.trustLevel,
+            grantedPermissions: confirmPerms,
+            copy: pInfo.copy,
+            ...(pInfo.sourceId ? { sourceId: pInfo.sourceId } : {}),
+            ...(pInfo.confirmCrossSourceReplace ? { confirmCrossSourceReplace: true } : {})
+          });
+        }
       });
       const cancelPermBtn = doc.createElement('button');
       cancelPermBtn.type = 'button';
@@ -10252,7 +10339,7 @@
       installRow.appendChild(installBtn);
       wrap.appendChild(installRow);
 
-      renderPermissionConfirmBox(wrap, triggerInstall);
+      renderPermissionConfirmBox(wrap, triggerInstall, { mode: 'install' });
 
       installCard.appendChild(wrap);
       section.appendChild(installCard);
@@ -11331,7 +11418,7 @@
       }
 
       renderCrossSourceConfirmBox(body, triggerInstall);
-      renderPermissionConfirmBox(body, triggerInstall);
+      renderPermissionConfirmBox(body, triggerInstall, { mode: 'install' });
       renderUpdateConfirmBox(body);
       renderNativeUninstallConfirmBox(body);
 
@@ -12702,6 +12789,7 @@
         item.appendChild(top);
         card.appendChild(item);
       }
+      renderPermissionConfirmBox(installedSection, null, { modes: ['activate', 'toggle', 'repair'] });
       installedSection.appendChild(card);
       body.appendChild(installedSection);
 
@@ -12954,6 +13042,7 @@
 
       // 2. 运行状态与权限分组卡片
       const statusSection = createSectionBlock(t('host.detail.statusSectionTitle'));
+      renderPermissionConfirmBox(statusSection, null, { pluginId: p.id, modes: ['activate', 'toggle', 'repair'] });
       const statusCard = doc.createElement('div');
       statusCard.className = 'settings-card-box';
 

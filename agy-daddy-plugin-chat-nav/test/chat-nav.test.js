@@ -55,6 +55,16 @@ const {
   filterOutlineItems
 } = require('../src/outline-rail');
 
+async function waitUntil(predicate, timeoutMs = 2000, intervalMs = 15) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  if (predicate()) return;
+  throw new Error(`waitUntil timed out after ${timeoutMs}ms`);
+}
+
 test('file-service 安全原子读写与系统黑名单/凭据目录/大小/外链协议守卫', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cnav-file-'));
   try {
@@ -210,7 +220,11 @@ test('微内核契约 v2：isolated 世界、主题门禁、样式自注入、ct
     assert.equal(harness.mockDoc.getElementById('agy-chat-nav-float'), null);
     assert.equal(harness.mockDoc.getElementById('agy-chat-search-box'), null);
     await harness.updatePluginSettings('agy-daddy.chat-nav', { showFloatDock: true });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => Boolean(
+      harness.mockDoc.getElementById('agy-chat-nav-float')
+      && harness.mockDoc.getElementById('agy-chat-search-slot')?.querySelector('#agy-chat-search-box')
+      && harness.mockDoc.getElementById('agy-chat-nav-extra')?.querySelector('#test-navbtn-surface-child')
+    ));
     assert.ok(harness.mockDoc.getElementById('agy-chat-nav-float'));
     assert.ok(harness.mockDoc.getElementById('agy-chat-search-slot').querySelector('#agy-chat-search-box'));
     assert.ok(harness.mockDoc.getElementById('agy-chat-nav-extra').querySelector('#test-navbtn-surface-child'));
@@ -248,13 +262,13 @@ test('微内核契约 v2：isolated 世界、主题门禁、样式自注入、ct
 
     // 行内文件编辑 ✏️ -> 修改 -> ⌘S 保存 -> ↩️ 完成
     editBtn.click();
-    await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => Boolean(harness.mockDoc.getElementById('agy-inline-file-textarea')));
     const ta = harness.mockDoc.getElementById('agy-inline-file-textarea');
     assert.ok(ta);
     assert.equal(ta.value, '# 原内容');
     ta.value = '# 新修订内容';
     harness.mockDoc.dispatchEvent({ type: 'keydown', key: 's', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
-    await new Promise((r) => setTimeout(r, 30));
+    await waitUntil(() => fs.readFileSync(editFilePath, 'utf8') === '# 新修订内容');
     assert.equal(fs.readFileSync(editFilePath, 'utf8'), '# 新修订内容');
     harness.mockDoc.getElementById('agy-inline-file-done').click();
     assert.equal(harness.mockDoc.getElementById('agy-inline-file-editor-panel'), null);
@@ -262,7 +276,7 @@ test('微内核契约 v2：isolated 世界、主题门禁、样式自注入、ct
     // 验证隔离世界跨世界服务调用（expandThinking + 广播事件）
     const expanded = await chatNavApi.expandThinking();
     assert.equal(expanded, 1);
-    await new Promise((r) => setTimeout(r, 15));
+    await waitUntil(() => thinkingEvents.length === 1);
     assert.equal(thinkingEvents.length, 1);
 
     await harness.rendererHost.disposePlugin('test.zh.mock');
@@ -1886,7 +1900,7 @@ test('P1 chat-nav: code-block-enhancer idle stability, mounted alertdialog hidde
     for (const o of subtreeObs) {
       o.trigger([{ type: 'childList', target: docBase.body, addedNodes: [lateWrap], removedNodes: [] }]);
     }
-    await new Promise((r) => setTimeout(r, 90));
+    await waitUntil(() => latePre.getAttribute('data-agy-code-enhanced') === '1');
     assert.equal(latePre.getAttribute('data-agy-code-enhanced'), '1', 'Baseline host fallback must enhance newly inserted code block');
     disposeChatNav();
   } finally {
@@ -2100,7 +2114,7 @@ test('P1 chat-nav: full renderer with default outline rail stops idle refreshes 
       commands: { register: () => () => {} }
     });
 
-    await new Promise((r) => setTimeout(r, 120));
+    await waitUntil(() => Boolean(tracksNode) && trackChildListWrites > 0);
     assert.ok(tracksNode, 'Outline tracks element must be created');
     assert.ok(trackChildListWrites > 0, 'Initial mount renders outline tracks');
 
@@ -2814,7 +2828,7 @@ test('AGYD-44: 回滚到此轮次参数传递、取消确认不调用、host 拒
     assert.match(doc.getElementById('agy-revert-scope-text').textContent, /仅回退对话/);
 
     doc.getElementById('agy-revert-confirm-btn').dispatchEvent({ type: 'click', stopPropagation: () => {} });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => Boolean(rpcCalls.find((c) => c.method === 'RevertToCascadeStep')) && doc.getElementById('agy-revert-confirm-modal') === null);
 
     const revCall = rpcCalls.find((c) => c.method === 'RevertToCascadeStep');
     assert.ok(revCall, 'RevertToCascadeStep must be called on confirm');
@@ -2830,7 +2844,10 @@ test('AGYD-44: 回滚到此轮次参数传递、取消确认不调用、host 拒
     rail.dispatchEvent({ type: 'mouseenter' });
     doc.querySelectorAll('.agy-outline-revert-btn')[0].dispatchEvent({ type: 'click', stopPropagation: () => {} });
     doc.getElementById('agy-revert-confirm-btn').dispatchEvent({ type: 'click', stopPropagation: () => {} });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => {
+      const el = doc.getElementById('agy-revert-error');
+      return Boolean(el && !el.hidden);
+    });
 
     const errEl = doc.getElementById('agy-revert-error');
     assert.ok(errEl && !errEl.hidden, 'error banner must be visible when host rejects');
@@ -3004,14 +3021,14 @@ test('AGYD-248: 全部 8 项修饰键开关、零拦截透传、热更新同步�
     // 6. enableInlineEditorSaveShortcut（含保存按钮文案实时同步）
     const editBtn = harness.mockDoc.getElementById('agy-file-editor-controls');
     editBtn.click();
-    await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => Boolean(harness.mockDoc.getElementById('agy-inline-file-save') && harness.mockDoc.getElementById('agy-inline-file-textarea')));
     const saveBtn = harness.mockDoc.getElementById('agy-inline-file-save');
     const ta = harness.mockDoc.getElementById('agy-inline-file-textarea');
     assert.equal(saveBtn.textContent, '保存 (⌘S)');
     ta.value = '# v1';
     const saveOn = trackKeyEvent({ type: 'keydown', key: 's', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
     assert.equal(saveOn.prevented, 1);
-    await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => fs.readFileSync(editFilePath, 'utf8') === '# v1');
     assert.equal(fs.readFileSync(editFilePath, 'utf8'), '# v1');
 
     await harness.updatePluginSettings('agy-daddy.chat-nav', { enableInlineEditorSaveShortcut: false });
@@ -3027,7 +3044,7 @@ test('AGYD-248: 全部 8 项修饰键开关、零拦截透传、热更新同步�
     ta.value = '# v3';
     const saveBackOn = trackKeyEvent({ type: 'keydown', key: 's', metaKey: true, shiftKey: false, ctrlKey: false, altKey: false });
     assert.equal(saveBackOn.prevented, 1);
-    await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => fs.readFileSync(editFilePath, 'utf8') === '# v3');
     assert.equal(fs.readFileSync(editFilePath, 'utf8'), '# v3');
     harness.mockDoc.getElementById('agy-inline-file-done').click();
 

@@ -208,7 +208,6 @@ test('/host/settings 在 get 与 save 时均返回 plugin 的 settings.schema.js
     // 1. Install and activate first plugin
     const installActive = await api.control.invoke('/host/plugins/install', {
       spec: `local:${activePluginDir}`,
-      trustLevel: 'T0',
       grantedPermissions: []
     });
     assert.equal(installActive.ok, true);
@@ -240,7 +239,6 @@ test('/host/settings 在 get 与 save 时均返回 plugin 的 settings.schema.js
     // 2. Install second plugin and disable it so it is only in installed index (not activePlugins)
     const installDisabled = await api.control.invoke('/host/plugins/install', {
       spec: `local:${disabledPluginDir}`,
-      trustLevel: 'T0',
       grantedPermissions: []
     });
     assert.equal(installDisabled.ok, true);

@@ -44,6 +44,7 @@ const MIN_POLL_JITTER_PERCENT = 0;
 const DEFAULT_POLL_JITTER_PERCENT = 20;
 const MAX_POLL_JITTER_PERCENT = 50;
 const IDLE_TIMEOUT_MS = 180000;
+const INACTIVE_ON_OPEN_COOLDOWN_MS = 60000;
 const STATE_KEY_SNAPSHOT = 'state:quota.snapshot@1';
 const ACTIVITY_THROTTLE_MS = 1000;
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'mousedown', 'wheel', 'touchstart', 'focus'];
@@ -118,8 +119,12 @@ function isSnapshotFresh(snap, nowMs, pollIntervalMs, pollJitterPercent = 0) {
 
 function isSameSnapshotState(a, b) {
   if (!a || !b) return false;
+  const aAccLen = Array.isArray(a.accounts) ? a.accounts.length : 0;
+  const bAccLen = Array.isArray(b.accounts) ? b.accounts.length : 0;
   return (
     Number(a.updatedAt) === Number(b.updatedAt) &&
+    Number(a.accountsUpdatedAt || 0) === Number(b.accountsUpdatedAt || 0) &&
+    aAccLen === bAccLen &&
     Boolean(a.backoff?.active) === Boolean(b.backoff?.active) &&
     Number(a.backoff?.backoffUntilMs || 0) === Number(b.backoff?.backoffUntilMs || 0) &&
     Number(a.backoff?.triggeredAt || 0) === Number(b.backoff?.triggeredAt || 0) &&
@@ -130,6 +135,29 @@ function isSameSnapshotState(a, b) {
     Boolean(a.cliStatus?.holdPolling) === Boolean(b.cliStatus?.holdPolling) &&
     Boolean(a.cliConsent?.pending) === Boolean(b.cliConsent?.pending)
   );
+}
+
+function formatRelativeUpdatedTime(updatedAt, locale = 'zh-CN', nowMs = Date.now()) {
+  const ts = Number(updatedAt);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const diffMs = Math.max(0, Number(nowMs) - ts);
+  const totalSec = Math.floor(diffMs / 1000);
+  const targetLocale = normalizeQuotaLocale(locale, 'en');
+  if (typeof Intl !== 'undefined' && typeof Intl.RelativeTimeFormat === 'function') {
+    try {
+      const rtf = new Intl.RelativeTimeFormat(targetLocale, { numeric: 'auto', style: 'short' });
+      if (totalSec < 30) return rtf.format(0, 'second');
+      if (totalSec < 60) return rtf.format(-totalSec, 'second');
+      const mins = Math.floor(totalSec / 60);
+      if (mins < 60) return rtf.format(-mins, 'minute');
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return rtf.format(-hours, 'hour');
+      const days = Math.floor(hours / 24);
+      return rtf.format(-days, 'day');
+    } catch {}
+  }
+  const d = new Date(ts);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 function isOlderSnapshot(candidate, current) {
@@ -619,6 +647,18 @@ const QUOTA_PANEL_CSS = `
   padding-top: 6px;
   border-top: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.16));
 }
+
+#agy-quota-panel .ag-quota-account-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+
+#agy-quota-panel .ag-quota-account-meta[data-stale="true"] {
+  color: var(--ag-text-warn, #9a5400);
+}
 `.trim();
 
 /** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
@@ -628,6 +668,12 @@ async function mount(ctx, options = {}) {
   const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
   const randomFn = typeof options.random === 'function' ? options.random : Math.random;
   const idleTimeoutMs = Number(options.idleTimeoutMs) > 0 ? Number(options.idleTimeoutMs) : IDLE_TIMEOUT_MS;
+  const inactiveOnOpenCooldownMs =
+    options.inactiveOnOpenCooldownMs !== undefined &&
+    Number.isFinite(Number(options.inactiveOnOpenCooldownMs)) &&
+    Number(options.inactiveOnOpenCooldownMs) >= 0
+      ? Number(options.inactiveOnOpenCooldownMs)
+      : INACTIVE_ON_OPEN_COOLDOWN_MS;
   const docRef = options.document || globalThis.document || null;
   const winRef = options.window || docRef?.defaultView || globalThis.window || null;
 
@@ -665,7 +711,9 @@ async function mount(ctx, options = {}) {
   let accountsRefreshPending = false;
   let bindProfilePending = false;
   let discoveredProfiles = [];
-  let hasAutoRefreshedAccountsOnOpen = false;
+  let profilesLoaded = false;
+  let profilesFetchPending = false;
+  let lastInactiveOnOpenAt = 0;
   const isRemoteSsh = detectRemoteSshEnvironment({
     document: docRef,
     window: winRef,
@@ -1472,20 +1520,7 @@ async function mount(ctx, options = {}) {
       refreshAllBtn.disabled = accountsRefreshPending;
       refreshAllBtn.setAttribute('data-quota-refresh-accounts', 'true');
       refreshAllBtn.addEventListener('click', () => {
-        if (accountsRefreshPending) return;
-        accountsRefreshPending = true;
-        renderPanel();
-        void Promise.resolve(ctx.bridge?.post?.('/refresh-accounts', { force: true, locale: activeLocale }))
-          .then((/** @type {any} */ res) => {
-            if (res?.snapshot && isValidQuotaSnapshot(res.snapshot)) {
-              latestSnapshot = res.snapshot;
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            accountsRefreshPending = false;
-            renderPanel();
-          });
+        void triggerInactiveAccountsRefresh({ force: true, trigger: 'manual' });
       });
       accHead.appendChild(refreshAllBtn);
       accCard.appendChild(accHead);
@@ -1510,7 +1545,9 @@ async function mount(ctx, options = {}) {
         const srcBadge = buildEl(panelDoc, 'span', 'ag-chip', srcBadgeText);
         if (acc.isActive) srcBadge.setAttribute('data-tone', 'ok');
         else if (acc.source === 'cli-profile') srcBadge.setAttribute('data-tone', 'accent');
-        else if (acc.resetPassed || acc.source === 'none') srcBadge.setAttribute('data-tone', 'warn');
+        else if (acc.resetPassed || acc.source === 'none' || (acc.source === 'cached' && acc.stale)) {
+          srcBadge.setAttribute('data-tone', 'warn');
+        }
         pill.appendChild(srcBadge);
 
         if (typeof acc.tightestFraction === 'number' && Number.isFinite(acc.tightestFraction)) {
@@ -1522,16 +1559,7 @@ async function mount(ctx, options = {}) {
 
         pill.addEventListener('click', () => {
           selectedAccountId = acc.accountId;
-          if (!discoveredProfiles.length && typeof ctx.bridge?.post === 'function') {
-            void Promise.resolve(ctx.bridge.post('/profiles', {}))
-              .then((/** @type {any} */ res) => {
-                if (Array.isArray(res?.profiles)) {
-                  discoveredProfiles = res.profiles;
-                  renderPanel();
-                }
-              })
-              .catch(() => {});
-          }
+          ensureProfilesLoaded();
           renderPanel();
         });
         accList.appendChild(pill);
@@ -1539,6 +1567,20 @@ async function mount(ctx, options = {}) {
       accCard.appendChild(accList);
 
       if (activeViewAccount && !activeViewAccount.isActive) {
+        if (Number.isFinite(Number(activeViewAccount.updatedAt)) && Number(activeViewAccount.updatedAt) > 0) {
+          const relTime = formatRelativeUpdatedTime(activeViewAccount.updatedAt, activeLocale, nowFn());
+          if (relTime) {
+            const metaRow = buildEl(
+              panelDoc,
+              'div',
+              'ag-muted ag-quota-account-meta',
+              t(activeLocale, 'accounts.updatedAgo', { time: relTime })
+            );
+            metaRow.setAttribute('data-quota-account-updated-ago', 'true');
+            metaRow.setAttribute('data-stale', activeViewAccount.stale ? 'true' : 'false');
+            accCard.appendChild(metaRow);
+          }
+        }
         if (activeViewAccount.backoff?.active) {
           const code = Number(activeViewAccount.backoff.statusCode || 429);
           accCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'accounts.rateLimited', { code })));
@@ -1546,6 +1588,7 @@ async function mount(ctx, options = {}) {
           accCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'accounts.resetPassedHint')));
         }
         if (!activeViewAccount.unlinkedProfile) {
+          ensureProfilesLoaded();
           const bindRow = buildEl(panelDoc, 'div', 'ag-quota-account-bind-row');
           const selectEl = buildEl(panelDoc, 'select', 'ag-quota-preset-select');
           selectEl.setAttribute('data-quota-bind-select', 'true');
@@ -1601,6 +1644,17 @@ async function mount(ctx, options = {}) {
           });
           bindRow.appendChild(bindBtn);
           accCard.appendChild(bindRow);
+
+          if (profilesLoaded && discoveredProfiles.length === 0 && !activeViewAccount.profileName) {
+            const noProfEl = buildEl(
+              panelDoc,
+              'div',
+              'ag-muted',
+              t(activeLocale, 'accounts.noProfilesFound', '未在配置目录发现已登录的 CLI Profile')
+            );
+            noProfEl.setAttribute('data-quota-no-profiles', 'true');
+            accCard.appendChild(noProfEl);
+          }
         }
       }
 
@@ -2043,6 +2097,47 @@ async function mount(ctx, options = {}) {
     return run;
   }
 
+  function ensureProfilesLoaded() {
+    if (profilesLoaded || profilesFetchPending || typeof ctx.bridge?.post !== 'function') return;
+    profilesFetchPending = true;
+    void Promise.resolve(ctx.bridge.post('/profiles', {}))
+      .then((/** @type {any} */ res) => {
+        if (isDisposed) return;
+        if (Array.isArray(res?.profiles)) {
+          discoveredProfiles = res.profiles;
+        }
+        profilesLoaded = true;
+      })
+      .catch(() => {})
+      .finally(() => {
+        profilesFetchPending = false;
+        if (!isDisposed) renderPanel();
+      });
+  }
+
+  function triggerInactiveAccountsRefresh({ force = false, trigger = 'manual' } = {}) {
+    if (accountsRefreshPending || typeof ctx.bridge?.post !== 'function') return Promise.resolve(null);
+    accountsRefreshPending = true;
+    renderPanel();
+    return Promise.resolve(
+      ctx.bridge.post('/refresh-accounts', { force, trigger, locale: resolveActiveLocale() })
+    )
+      .then((/** @type {any} */ res) => {
+        if (isDisposed) return res;
+        if (res?.snapshot && isValidQuotaSnapshot(res.snapshot)) {
+          latestSnapshot = res.snapshot;
+        } else if (Array.isArray(res?.accounts) && latestSnapshot) {
+          latestSnapshot = { ...latestSnapshot, accounts: res.accounts, accountsUpdatedAt: nowFn() };
+        }
+        return res;
+      })
+      .catch(() => null)
+      .finally(() => {
+        accountsRefreshPending = false;
+        if (!isDisposed) renderPanel();
+      });
+  }
+
   popover = ctx.topbar.registerPopover({
     id: 'quota-panel',
     anchorId: 'quota',
@@ -2064,6 +2159,17 @@ async function mount(ctx, options = {}) {
         const curNow = nowFn();
         if (!isInBackoff(curNow) && (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs, settings.pollJitterPercent))) {
           void refresh(false);
+        }
+        const hasInactiveAccounts = Array.isArray(latestSnapshot?.accounts) &&
+          latestSnapshot.accounts.some((a) => a && !a.isActive);
+        if (settings.showAllVaultAccounts && hasInactiveAccounts && settings.inactiveAccountRefreshMode === 'on_open') {
+          if (!accountsRefreshPending && (!lastInactiveOnOpenAt || curNow - lastInactiveOnOpenAt >= inactiveOnOpenCooldownMs)) {
+            lastInactiveOnOpenAt = curNow;
+            void triggerInactiveAccountsRefresh({ force: false, trigger: 'on_open' });
+          }
+        }
+        if (settings.showAllVaultAccounts && Array.isArray(latestSnapshot?.accounts) && latestSnapshot.accounts.length > 1) {
+          ensureProfilesLoaded();
         }
         syncPollSchedule();
       }
@@ -2091,7 +2197,15 @@ async function mount(ctx, options = {}) {
         const prevPoll = settings.pollIntervalMs;
         const prevJitter = settings.pollJitterPercent;
         const prevCliEnabled = settings.quotaUsageEnabled;
+        const prevShowAllAccounts = settings.showAllVaultAccounts;
+        const prevInactiveMode = settings.inactiveAccountRefreshMode;
         settings = normalizeQuotaSettings(nextValues);
+        if (
+          prevShowAllAccounts !== settings.showAllVaultAccounts ||
+          prevInactiveMode !== settings.inactiveAccountRefreshMode
+        ) {
+          lastInactiveOnOpenAt = 0;
+        }
         visibilityManager.setEnabled(settings.enableModelVisibilityManager);
         visibilityManager.setHiddenModels(settings.hiddenModels);
         switcher.setShortcuts(settings.modelShortcuts);
@@ -2228,11 +2342,13 @@ module.exports = {
   DEFAULT_POLL_JITTER_PERCENT,
   MAX_POLL_JITTER_PERCENT,
   IDLE_TIMEOUT_MS,
+  INACTIVE_ON_OPEN_COOLDOWN_MS,
   normalizePollJitterPercent,
   computeNextPollDelayMs,
   getPassiveFreshWindowMs,
   normalizeQuotaSettings,
   formatQuotaBadgeText,
+  formatRelativeUpdatedTime,
   getLocaleDict,
   t,
   mount,

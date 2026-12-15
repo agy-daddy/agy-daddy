@@ -296,6 +296,20 @@ function startPluginMockServer(targetPlugin, demoData, officialPlugins) {
       if (urlPath === '/plugins/agy-daddy.quota/snapshot' || urlPath === '/plugins/agy-daddy.quota/refresh') {
         return sendJson(quotaSnapshot);
       }
+      if (urlPath === '/plugins/agy-daddy.quota/refresh-accounts') {
+        return sendJson({ ok: true, accounts: quotaSnapshot.accounts || [], snapshot: quotaSnapshot });
+      }
+      if (urlPath === '/plugins/agy-daddy.quota/profiles') {
+        return sendJson({
+          ok: true,
+          profiles: [
+            { name: 'personal@example.com', hasCredentials: true, inferredEmail: 'personal@example.com' },
+          ],
+        });
+      }
+      if (urlPath === '/plugins/agy-daddy.quota/bind-profile') {
+        return sendJson({ ok: true, bindings: {}, accounts: quotaSnapshot.accounts || [] });
+      }
       if (urlPath === '/plugins/agy-daddy.usage/summary') {
         return sendJson(usageSummary);
       }

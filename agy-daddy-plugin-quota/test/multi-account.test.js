@@ -20,7 +20,7 @@ const {
   runWithConcurrency
 } = require('../src/multi-account');
 const { activate, deactivate } = require('../src/node');
-const { mount, dispose } = require('../src/renderer');
+const { mount, dispose, formatRelativeUpdatedTime } = require('../src/renderer');
 
 function makeCliJson({ gemini5h = 0.85, geminiWeekly = 0.7, claude5h = 0.9, resetTime = '2026-12-20T00:00:00Z' } = {}) {
   return JSON.stringify({
@@ -138,22 +138,27 @@ function createFakeHost({
 test('cli-usage-source prefers agy usage --json, falls back to legacy -p /usage, isolates HOME, and blocks invalid paths', async () => {
   clearCliCaches();
 
-  // 1. Path validation rejects traversal and control chars
-  assert.equal(validateProfileHomePath('../etc').ok, false);
-  assert.equal(validateProfileHomePath('/tmp/prof/../other').ok, false);
-  assert.equal(validateProfileHomePath('/tmp/bad\x00dir').ok, false);
-  assert.equal(validateProfileHomePath('relative/dir').ok, false);
-  assert.equal(validateProfileHomePath('/tmp/valid-profile').ok, true);
+  // 1. Path validation rejects traversal and control chars (POSIX & Windows)
+  assert.equal(validateProfileHomePath('../etc', { platform: 'linux' }).ok, false);
+  assert.equal(validateProfileHomePath('/tmp/prof/../other', { platform: 'linux' }).ok, false);
+  assert.equal(validateProfileHomePath('/tmp/bad\x00dir', { platform: 'linux' }).ok, false);
+  assert.equal(validateProfileHomePath('relative/dir', { platform: 'linux' }).ok, false);
+  assert.equal(validateProfileHomePath('/tmp/valid-profile', { platform: 'linux' }).ok, true);
+  assert.equal(validateProfileHomePath('C:\\Users\\demo\\..\\secret', { platform: 'win32' }).ok, false);
+  const winValid = validateProfileHomePath('C:\\Users\\demo\\.agy-profiles\\work', { platform: 'win32' });
+  assert.equal(winValid.ok, true);
+  assert.equal(winValid.path, 'C:\\Users\\demo\\.agy-profiles\\work');
 
-  const invalidRes = await fetchAgyUsage({ profileHome: '/tmp/../escape' });
+  const invalidRes = await fetchAgyUsage({ profileHome: '/tmp/../escape', platform: 'linux' });
   assert.equal(invalidRes.ok, false);
   assert.equal(invalidRes.failureKind, 'invalid-profile-path');
 
-  // 2. Prefers `agy usage --json` with isolated HOME while preserving PATH/proxy
+  // 2. Prefers `agy usage --json` with isolated HOME while preserving PATH/proxy (POSIX)
   const seenInvocations = [];
   const resSub = await fetchAgyUsage({
     program: '/usr/local/bin/agy',
     profileHome: '/tmp/agy-prof-work',
+    platform: 'linux',
     env: { HOME: '/Users/realuser', PATH: '/usr/bin:/bin', HTTPS_PROXY: 'http://127.0.0.1:7890' },
     statFn: async () => ({ isFile: () => true, dev: 1, ino: 1, size: 100, mtimeMs: 1 }),
     runCommand: async ({ args, env }) => {
@@ -168,11 +173,31 @@ test('cli-usage-source prefers agy usage --json, falls back to legacy -p /usage,
   assert.equal(seenInvocations[0].home, '/tmp/agy-prof-work');
   assert.equal(seenInvocations[0].proxy, 'http://127.0.0.1:7890');
 
+  // 2b. Windows isolated profile injects both HOME and USERPROFILE
+  const winInvocations = [];
+  const resWin = await fetchAgyUsage({
+    program: 'C:\\agy\\agy.exe',
+    profileHome: 'C:\\Users\\demo\\.agy-profiles\\work',
+    platform: 'win32',
+    env: { USERPROFILE: 'C:\\Users\\realuser', Path: 'C:\\Windows\\System32' },
+    statFn: async () => ({ isFile: () => true, dev: 1, ino: 10, size: 100, mtimeMs: 1 }),
+    runCommand: async ({ args, env }) => {
+      if (args[0] === '--version') return { code: 0, stdout: '1.5.31\n', stderr: '', timedOut: false };
+      winInvocations.push({ args, home: env.HOME, userProfile: env.USERPROFILE });
+      return { code: 0, stdout: makeCliJson({ gemini5h: 0.66 }), stderr: '', timedOut: false };
+    }
+  });
+  assert.equal(resWin.ok, true);
+  assert.equal(winInvocations.length, 1);
+  assert.equal(winInvocations[0].home, 'C:\\Users\\demo\\.agy-profiles\\work');
+  assert.equal(winInvocations[0].userProfile, 'C:\\Users\\demo\\.agy-profiles\\work');
+
   // 3. Falls back to legacy `-p /usage --output-format json` when `usage` subcommand is unsupported
   const fallbackArgs = [];
   const resFallback = await fetchAgyUsage({
     program: '/usr/local/bin/agy',
     profileHome: '/tmp/agy-prof-legacy',
+    platform: 'linux',
     statFn: async () => ({ isFile: () => true, dev: 1, ino: 2, size: 100, mtimeMs: 1 }),
     runCommand: async ({ args }) => {
       if (args[0] === '--version') return { code: 0, stdout: '1.2.0\n', stderr: '', timedOut: false };
@@ -465,5 +490,225 @@ test('renderer displays multi-account switcher when >1 account and switches deta
   assert.ok(personalPill);
   personalPill.click();
   assert.equal(popoverEl.collectText().includes('42%'), true);
+  dispose();
+});
+
+test('inactiveAccountRefreshMode wires on_open (with cooldown), manual, and low_freq background timer', async () => {
+  await deactivate();
+
+  // 1. node.js low_freq timer fires periodic refresh, skips fresh profiles on non-force, and stops on settings switch
+  let currentNowMs = Date.parse('2026-12-15T10:00:00Z');
+  let settingsChangeCb = null;
+  let cliFetchCount = 0;
+  const vaultState = {
+    accounts: [
+      { id: 'acc-1', email: 'active@example.com', label: 'Active', tier: 'pro', isActive: true },
+      { id: 'acc-2', email: 'cli@example.com', label: 'CLI Live', tier: 'ultra', isActive: false }
+    ],
+    activeSession: { authenticated: true, email: 'active@example.com', tier: 'pro' }
+  };
+  const fake = createFakeHost({
+    vaultState,
+    settings: { showAllVaultAccounts: true, inactiveAccountRefreshMode: 'low_freq' }
+  });
+  fake.host.settings.onChange = (cb) => {
+    settingsChangeCb = cb;
+    return () => { settingsChangeCb = null; };
+  };
+
+  await activate(fake.host, {
+    now: () => currentNowMs,
+    lowFreqRefreshIntervalMs: 25,
+    discoverProfilesFn: async () => [
+      { name: 'cli@example.com', path: '/tmp/profiles/cli@example.com', hasCredentials: true, inferredEmail: 'cli@example.com' }
+    ],
+    cliUsageFetcher: async () => {
+      cliFetchCount++;
+      return {
+        ok: true,
+        status: 'ok',
+        version: '1.5.31',
+        quotaSummaryRes: JSON.parse(makeCliJson({ gemini5h: 0.77 })).command.data
+      };
+    }
+  });
+
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(cliFetchCount, 1, 'low_freq should fetch once while profile stays fresh within INACTIVE_PROFILE_STALE_MS');
+
+  // Advance clock beyond INACTIVE_PROFILE_STALE_MS (10m) so next low_freq tick refreshes again
+  currentNowMs += 11 * 60 * 1000;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(cliFetchCount >= 2, true, 'low_freq should re-fetch once profile snapshot becomes stale');
+
+  // Switching mode to manual stops low_freq timer
+  const countBeforeManual = cliFetchCount;
+  assert.equal(typeof settingsChangeCb, 'function');
+  settingsChangeCb({ showAllVaultAccounts: true, inactiveAccountRefreshMode: 'manual' });
+  currentNowMs += 20 * 60 * 1000;
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(cliFetchCount, countBeforeManual, 'switching to manual must stop low_freq background timer');
+
+  await deactivate();
+
+  // 2. renderer.js on_open triggers /refresh-accounts with cooldown, while manual does not
+  dispose();
+  let mockNow = Date.parse('2026-12-15T12:00:00Z');
+  const refreshCalls = [];
+  let toggleFn = null;
+  let rendererSettingsCb = null;
+  const baseSnap = {
+    ok: true,
+    locale: 'zh-CN',
+    updatedAt: mockNow,
+    source: 'rpc',
+    pools: [{ id: 'p1', title: 'Gemini', tightestFraction: 0.8, fiveHourBucket: { remainingFraction: 0.8 } }],
+    accounts: [
+      { accountId: 'acc-1', email: 'work@example.com', label: 'Work', isActive: true, source: 'rpc', tightestFraction: 0.8, pools: [{ id: 'p1', title: 'Gemini', tightestFraction: 0.8, fiveHourBucket: { remainingFraction: 0.8 } }] },
+      { accountId: 'acc-2', email: 'cached@example.com', label: 'Cached', isActive: false, source: 'cached', updatedAt: mockNow - 2 * 3600_000, stale: true, resetPassed: true, tightestFraction: 0.35, pools: [{ id: 'p1', title: 'Gemini', tightestFraction: 0.35, fiveHourBucket: { remainingFraction: 0.35 } }] },
+      { accountId: 'acc-3', email: 'empty@example.com', label: 'Empty', isActive: false, source: 'none', updatedAt: null, stale: false, resetPassed: false, pools: [] }
+    ]
+  };
+
+  function makeEl(tag) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      textContent: '',
+      children: [],
+      attributes: {},
+      listeners: {},
+      style: { setProperty: () => {}, removeProperty: () => {} },
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      getAttribute(k) { return this.attributes[k] ?? null; },
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      removeEventListener() {},
+      click() { for (const fn of this.listeners.click || []) fn({ target: this }); },
+      querySelector(sel) {
+        const m = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+        if (!m) return null;
+        const [, attr, val] = m;
+        const walk = (node) => {
+          if (node.attributes && attr in node.attributes && (val === undefined || node.attributes[attr] === val)) return node;
+          for (const ch of node.children || []) { const hit = walk(ch); if (hit) return hit; }
+          return null;
+        };
+        return walk(this);
+      },
+      collectText() {
+        return [this.textContent, ...(this.children || []).map((c) => (typeof c.collectText === 'function' ? c.collectText() : ''))].join(' ');
+      }
+    };
+  }
+  const doc = {
+    hidden: false,
+    createElement: (tag) => makeEl(tag),
+    createElementNS: (_ns, tag) => makeEl(tag),
+    getElementById: () => null,
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  };
+  let popoverEl = null;
+
+  await mount({
+    state: {
+      get: (k) => (k === 'state:quota.snapshot@1' ? { value: baseSnap } : null),
+      subscribe: () => () => {}
+    },
+    settings: {
+      get: () => ({ showAllVaultAccounts: true, inactiveAccountRefreshMode: 'on_open' }),
+      onChange: (cb) => {
+        rendererSettingsCb = cb;
+        return () => { rendererSettingsCb = null; };
+      }
+    },
+    bridge: {
+      post: async (route, body) => {
+        if (route === '/refresh-accounts') {
+          refreshCalls.push(body);
+          return { ok: true, snapshot: baseSnap, accounts: baseSnap.accounts };
+        }
+        if (route === '/profiles') {
+          return { ok: true, profiles: [] };
+        }
+        if (route === '/snapshot') return baseSnap;
+        return { ok: true };
+      }
+    },
+    topbar: {
+      registerUnit: () => () => {},
+      updateUnit: async () => {},
+      registerPopover: (opts) => {
+        popoverEl = makeEl('div');
+        toggleFn = opts.onToggle;
+        opts.render(popoverEl);
+        return { open: () => {}, close: () => {}, dispose: () => {} };
+      }
+    },
+    styles: { inject: () => () => {} },
+    schedule: { every: () => () => {} }
+  }, {
+    now: () => mockNow,
+    inactiveOnOpenCooldownMs: 60_000,
+    document: doc,
+    window: { addEventListener: () => {}, removeEventListener: () => {} }
+  });
+
+  // First open triggers on_open refresh
+  toggleFn(true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(refreshCalls[0].force, false);
+  assert.equal(refreshCalls[0].trigger, 'on_open');
+
+  // Reopen within cooldown does NOT spam /refresh-accounts
+  toggleFn(false);
+  mockNow += 10_000;
+  toggleFn(true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(refreshCalls.length, 1);
+
+  // Reopen after cooldown DOES refresh again
+  toggleFn(false);
+  mockNow += 65_000;
+  toggleFn(true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(refreshCalls.length, 2);
+
+  // Switching to manual prevents on_open refresh, while clicking Refresh All forces it
+  rendererSettingsCb({ showAllVaultAccounts: true, inactiveAccountRefreshMode: 'manual' });
+  toggleFn(false);
+  mockNow += 120_000;
+  toggleFn(true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(refreshCalls.length, 2, 'manual mode must not refresh on popover open');
+
+  const refreshAllBtn = popoverEl.querySelector('[data-quota-refresh-accounts="true"]');
+  assert.ok(refreshAllBtn);
+  refreshAllBtn.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(refreshCalls.length, 3);
+  assert.equal(refreshCalls[2].force, true);
+  assert.equal(refreshCalls[2].trigger, 'manual');
+
+  // Cached account displays updatedAgo with data-stale="true" and noProfilesFound when /profiles is empty
+  const cachedPill = popoverEl.querySelector('[data-quota-account-id="acc-2"]');
+  assert.ok(cachedPill);
+  cachedPill.click();
+  await new Promise((r) => setTimeout(r, 15));
+  const updatedAgoEl = popoverEl.querySelector('[data-quota-account-updated-ago="true"]');
+  assert.ok(updatedAgoEl, 'cached account must render updatedAgo element');
+  assert.equal(updatedAgoEl.getAttribute('data-stale'), 'true');
+  assert.equal(updatedAgoEl.textContent.includes('更新于'), true);
+  const noProfEl = popoverEl.querySelector('[data-quota-no-profiles="true"]');
+  assert.ok(noProfEl, 'empty /profiles result must render accounts.noProfilesFound hint');
+
+  // Verify formatRelativeUpdatedTime produces non-empty output across all 10 locales
+  for (const loc of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']) {
+    const text = formatRelativeUpdatedTime(mockNow - 2 * 3600_000, loc, mockNow);
+    assert.equal(typeof text === 'string' && text.length > 0, true, `relative time empty for ${loc}`);
+  }
+
   dispose();
 });

@@ -13,6 +13,7 @@ const {
   STORAGE_ACCOUNT_SNAPSHOTS_FILE,
   DEFAULT_CLI_PROFILE_ROOTS,
   MAX_PROFILE_FETCH_CONCURRENCY,
+  INACTIVE_PROFILE_STALE_MS,
   normalizeVaultState,
   normalizeStoredAccountSnapshots,
   sanitizeArchiveSnapshot,
@@ -39,6 +40,7 @@ const BASE_429_BACKOFF_MS = 120000;
 const BASE_403_BACKOFF_MS = 300000;
 const MAX_BACKOFF_MS = 900000;
 const MAX_RETRY_AFTER_MS = 3600000;
+const LOW_FREQ_INACTIVE_REFRESH_MS = 15 * 60 * 1000;
 const RPC_TIMEOUT_MS = 8000;
 const STATE_KEY = 'state:quota.snapshot@1';
 const LOCALE_STATE_KEY = 'state:host.locale@1';
@@ -239,6 +241,10 @@ async function activate(host, options = {}) {
 
   const cliFetcher = typeof options.cliUsageFetcher === 'function' ? options.cliUsageFetcher : fetchAgyUsage;
   const discoverProfilesFn = typeof options.discoverProfilesFn === 'function' ? options.discoverProfilesFn : discoverAgyProfiles;
+  const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
+  const lowFreqIntervalMs = Number(options.lowFreqRefreshIntervalMs) > 0
+    ? Number(options.lowFreqRefreshIntervalMs)
+    : LOW_FREQ_INACTIVE_REFRESH_MS;
 
   let vaultState = { accounts: [], activeSession: null };
   let storedAccountStore = { snapshots: {}, bindings: {} };
@@ -246,6 +252,8 @@ async function activate(host, options = {}) {
   const profileResults = new Map();
   const profileBackoffs = new Map();
   let inflightAccountsRefresh = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
+  let lowFreqRefreshTimer = null;
 
   async function readAccountSnapshotsStore() {
     if (typeof host.storage?.readJson !== 'function') return { snapshots: {}, bindings: {} };
@@ -532,9 +540,17 @@ async function activate(host, options = {}) {
     const currentUpdatedAt = Number(latestSnapshot?.updatedAt ?? -Infinity);
     const incomingBackoffUntil = incoming.backoff?.active ? Number(incoming.backoff.backoffUntilMs || 0) : 0;
     const currentBackoffUntil = latestSnapshot?.backoff?.active ? Number(latestSnapshot.backoff.backoffUntilMs || 0) : 0;
+    const incomingAccUpdatedAt = Number(incoming.accountsUpdatedAt || 0);
+    const currentAccUpdatedAt = Number(latestSnapshot?.accountsUpdatedAt || 0);
 
     if (incomingUpdatedAt < currentUpdatedAt) return false;
-    if (incomingUpdatedAt === currentUpdatedAt && incomingBackoffUntil === currentBackoffUntil) return false;
+    if (
+      incomingUpdatedAt === currentUpdatedAt &&
+      incomingBackoffUntil === currentBackoffUntil &&
+      incomingAccUpdatedAt === currentAccUpdatedAt
+    ) {
+      return false;
+    }
 
     latestSnapshot = incoming;
     if (incoming.backoff?.active && incomingBackoffUntil > nowMs) {
@@ -1081,10 +1097,66 @@ async function activate(host, options = {}) {
     };
   }
 
+  function clearLowFreqRefreshTimer() {
+    if (lowFreqRefreshTimer !== null) {
+      clearInterval(lowFreqRefreshTimer);
+      lowFreqRefreshTimer = null;
+    }
+  }
+
+  function syncLowFreqRefreshTimer() {
+    clearLowFreqRefreshTimer();
+    if (disposed) return;
+    if (!currentSettings.showAllVaultAccounts || currentSettings.inactiveAccountRefreshMode !== 'low_freq') {
+      return;
+    }
+    lowFreqRefreshTimer = setInterval(() => {
+      if (disposed) {
+        clearLowFreqRefreshTimer();
+        return;
+      }
+      if (!currentSettings.showAllVaultAccounts || currentSettings.inactiveAccountRefreshMode !== 'low_freq') {
+        clearLowFreqRefreshTimer();
+        return;
+      }
+      void refreshInactiveProfiles({ force: false, trigger: 'low_freq', nowMs: nowFn() }).catch(() => {});
+    }, lowFreqIntervalMs);
+    if (typeof lowFreqRefreshTimer.unref === 'function') {
+      lowFreqRefreshTimer.unref();
+    }
+  }
+
   const stopSettingsSub = typeof host.settings?.onChange === 'function'
     ? host.settings.onChange((nextValues) => {
         const prevEnabled = currentSettings.quotaUsageEnabled;
+        const prevShowAll = currentSettings.showAllVaultAccounts;
+        const prevProfileRoots = currentSettings.cliProfileRoots;
+        const prevInactiveMode = currentSettings.inactiveAccountRefreshMode;
         currentSettings = normalizeQuotaSettings(nextValues);
+
+        if (
+          prevShowAll !== currentSettings.showAllVaultAccounts ||
+          prevInactiveMode !== currentSettings.inactiveAccountRefreshMode
+        ) {
+          syncLowFreqRefreshTimer();
+        }
+
+        if (
+          prevShowAll !== currentSettings.showAllVaultAccounts ||
+          prevProfileRoots !== currentSettings.cliProfileRoots
+        ) {
+          void (async () => {
+            if (prevProfileRoots !== currentSettings.cliProfileRoots) {
+              await refreshDiscoveredProfiles();
+            }
+            if (!disposed && isValidQuotaSnapshot(latestSnapshot)) {
+              const changeNowMs = nowFn();
+              latestSnapshot = { ...latestSnapshot, accountsUpdatedAt: changeNowMs };
+              attachAccountsToSnapshot(latestSnapshot, changeNowMs);
+              try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
+            }
+          })().catch(() => {});
+        }
 
         if (!currentSettings.quotaUsageEnabled) {
           if (prevEnabled || cliConsentAt !== null || activeCliAbortController || cliSignInHold || latestSnapshot?.source === 'cli') {
@@ -1208,6 +1280,16 @@ async function activate(host, options = {}) {
         if (existingBackoff && nowMs < existingBackoff.backoffUntilMs && !opts.force) {
           return;
         }
+        const existingLive = profileResults.get(prof.name);
+        if (
+          !opts.force &&
+          existingLive?.ok &&
+          Number.isFinite(Number(existingLive.updatedAt)) &&
+          nowMs >= Number(existingLive.updatedAt) &&
+          nowMs - Number(existingLive.updatedAt) < INACTIVE_PROFILE_STALE_MS
+        ) {
+          return;
+        }
         const res = await cliFetcher({
           profileHome: prof.path,
           nowMs,
@@ -1267,7 +1349,10 @@ async function activate(host, options = {}) {
       await writeAccountSnapshotsStore();
       if (!isValidQuotaSnapshot(latestSnapshot)) {
         latestSnapshot = buildModelQuotaSnapshot({ nowMs, locale: targetLocale });
+      } else {
+        latestSnapshot = { ...latestSnapshot };
       }
+      latestSnapshot.accountsUpdatedAt = nowMs;
       attachAccountsToSnapshot(latestSnapshot, nowMs, targetLocale);
       await persistSnapshot(latestSnapshot);
       return {
@@ -1304,6 +1389,7 @@ async function activate(host, options = {}) {
     await writeAccountSnapshotsStore();
     await refreshDiscoveredProfiles();
     if (isValidQuotaSnapshot(latestSnapshot)) {
+      latestSnapshot = { ...latestSnapshot, accountsUpdatedAt: nowMs };
       attachAccountsToSnapshot(latestSnapshot, nowMs);
       await persistSnapshot(latestSnapshot);
     }
@@ -1343,9 +1429,12 @@ async function activate(host, options = {}) {
   const stopCycleResetRoute = await host.bridge.registerRoute('/cycle-reset', async (body) => await handleCycleResetRoute(body || {}));
   const stopCycleActivityRoute = await host.bridge.registerRoute('/cycle-activity', async (body) => await handleCycleActivityRoute(body || {}));
 
+  syncLowFreqRefreshTimer();
+
   disposers.push(
     () => {
       disposed = true;
+      clearLowFreqRefreshTimer();
       abortInflightCli();
     },
     stopStateSub,
@@ -1380,6 +1469,7 @@ module.exports = {
   MIN_POLL_JITTER_PERCENT,
   DEFAULT_POLL_JITTER_PERCENT,
   MAX_POLL_JITTER_PERCENT,
+  LOW_FREQ_INACTIVE_REFRESH_MS,
   normalizePollJitterPercent,
   normalizeQuotaSettings,
   classifyRpcBackoffError,

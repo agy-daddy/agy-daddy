@@ -58,6 +58,10 @@
     "subscription": {
       "version": "^1.0.0",
       "optional": true
+    },
+    "accounts": {
+      "version": "^1.0.0",
+      "optional": true
     }
   },
   "permissions": [

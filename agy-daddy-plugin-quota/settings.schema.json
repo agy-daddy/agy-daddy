@@ -1074,6 +1074,176 @@
         "ru": "Пользовательские сочетания клавиш (формат action=Shortcut, напр. modelNext=Alt+Shift+]); рекомендуется задавать в окне горячих клавиш",
         "it": "Elenco scorciatoie personalizzate (formato action=Shortcut, es. modelNext=Alt+Shift+]); consigliato registrare dal pannello Scorciatoie"
       }
+    },
+    {
+      "key": "showAllVaultAccounts",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "多账号配额",
+        "zh-TW": "多帳號配額",
+        "en": "Multi-Account Quota",
+        "ja": "マルチアカウントクォータ",
+        "ko": "다중 계정 할당량",
+        "es": "Cuota multicuenta",
+        "pt": "Cota multiconta",
+        "fr": "Quota multicompte",
+        "ru": "Квота нескольких аккаунтов",
+        "it": "Quota multi-account"
+      },
+      "label": {
+        "zh-CN": "展示全部 Vault 账号配额",
+        "zh-TW": "顯示全部 Vault 帳號配額",
+        "en": "Show all Vault accounts",
+        "ja": "すべての Vault アカウントを表示",
+        "ko": "모든 Vault 계정 표시",
+        "es": "Mostrar todas las cuentas Vault",
+        "pt": "Mostrar todas as contas Vault",
+        "fr": "Afficher tous les comptes Vault",
+        "ru": "Показывать все аккаунты Vault",
+        "it": "Mostra tutti gli account Vault"
+      },
+      "description": {
+        "zh-CN": "软消费 community.accounts 账号列表，在配额面板、PWA 与 PC Web 同步展示多账号配额状态",
+        "zh-TW": "軟消費 community.accounts 帳號列表，在配額面板、PWA 與 PC Web 同步顯示多帳號配額狀態",
+        "en": "Soft-consume community.accounts to display quota status for all saved accounts in the panel, PWA, and PC Web",
+        "ja": "community.accounts のアカウント一覧を参照し、パネル・PWA・PC Web に全アカウントのクォータを表示します",
+        "ko": "community.accounts 계정 목록을 참조하여 패널, PWA 및 PC Web에 모든 계정의 할당량 상태를 표시합니다",
+        "es": "Usa community.accounts para mostrar el estado de cuota de todas las cuentas guardadas en el panel, PWA y PC Web",
+        "pt": "Consome community.accounts para exibir o status de cota de todas as contas salvas no painel, PWA e PC Web",
+        "fr": "Utilise community.accounts pour afficher le quota de tous les comptes enregistrés dans le panneau, PWA et PC Web",
+        "ru": "Использует community.accounts для отображения квот всех сохранённых аккаунтов в панели, PWA и PC Web",
+        "it": "Usa community.accounts per mostrare lo stato delle quote di tutti gli account salvati nel pannello, PWA e PC Web"
+      }
+    },
+    {
+      "key": "cliProfileRoots",
+      "type": "string",
+      "default": "~/.agy-profiles",
+      "group": {
+        "zh-CN": "多账号配额",
+        "zh-TW": "多帳號配額",
+        "en": "Multi-Account Quota",
+        "ja": "マルチアカウントクォータ",
+        "ko": "다중 계정 할당량",
+        "es": "Cuota multicuenta",
+        "pt": "Cota multiconta",
+        "fr": "Quota multicompte",
+        "ru": "Квота нескольких аккаунтов",
+        "it": "Quota multi-account"
+      },
+      "label": {
+        "zh-CN": "隔离 CLI Profile 扫描目录",
+        "zh-TW": "隔離 CLI Profile 掃描目錄",
+        "en": "Isolated CLI profile root directories",
+        "ja": "分離 CLI プロファイル検索ディレクトリ",
+        "ko": "격리된 CLI 프로필 검색 디렉터리",
+        "es": "Directorios raíz de perfiles CLI aislados",
+        "pt": "Diretórios raiz de perfis CLI isolados",
+        "fr": "Répertoires racines de profils CLI isolés",
+        "ru": "Корневые каталоги изолированных CLI-профилей",
+        "it": "Directory radice profili CLI isolati"
+      },
+      "description": {
+        "zh-CN": "用于发现独立 HOME 登录态（.gemini/antigravity-cli/antigravity-oauth-token）的目录，多个目录可用逗号分隔",
+        "zh-TW": "用於探索獨立 HOME 登入態（.gemini/antigravity-cli/antigravity-oauth-token）的目錄，多個目錄可用逗號分隔",
+        "en": "Directories scanned for isolated HOME CLI credentials (.gemini/antigravity-cli/antigravity-oauth-token), comma-separated",
+        "ja": "独立した HOME 認証状態（.gemini/antigravity-cli/antigravity-oauth-token）を検出するディレクトリ（カンマ区切り可）",
+        "ko": "독립 HOME 인증(.gemini/antigravity-cli/antigravity-oauth-token)을 검색할 디렉터리(쉼표로 구분)",
+        "es": "Directorios escaneados para credenciales HOME aisladas (.gemini/antigravity-cli/antigravity-oauth-token), separados por comas",
+        "pt": "Diretórios verificados para credenciais HOME isoladas (.gemini/antigravity-cli/antigravity-oauth-token), separados por vírgula",
+        "fr": "Répertoires analysés pour les identifiants HOME isolés (.gemini/antigravity-cli/antigravity-oauth-token), séparés par des virgules",
+        "ru": "Каталоги для поиска изолированных профилей HOME (.gemini/antigravity-cli/antigravity-oauth-token), через запятую",
+        "it": "Directory esaminate per credenziali HOME isolate (.gemini/antigravity-cli/antigravity-oauth-token), separate da virgola"
+      }
+    },
+    {
+      "key": "inactiveAccountRefreshMode",
+      "type": "enum",
+      "default": "on_open",
+      "options": [
+        {
+          "value": "on_open",
+          "label": {
+            "zh-CN": "打开面板时按需刷新（推荐）",
+            "zh-TW": "開啟面板時按需重新整理（推薦）",
+            "en": "On panel open (Recommended)",
+            "ja": "パネルを開いた時に更新（推奨）",
+            "ko": "패널 열 때 새로고침(권장)",
+            "es": "Al abrir el panel (Recomendado)",
+            "pt": "Ao abrir o painel (Recomendado)",
+            "fr": "À l'ouverture du panneau (Recommandé)",
+            "ru": "При открытии панели (рекомендуется)",
+            "it": "All'apertura del pannello (Consigliato)"
+          }
+        },
+        {
+          "value": "manual",
+          "label": {
+            "zh-CN": "仅手动点击刷新",
+            "zh-TW": "僅手動點擊重新整理",
+            "en": "Manual refresh only",
+            "ja": "手動更新のみ",
+            "ko": "수동 새로고침만 사용",
+            "es": "Solo actualización manual",
+            "pt": "Apenas atualização manual",
+            "fr": "Actualisation manuelle uniquement",
+            "ru": "Только вручную",
+            "it": "Solo aggiornamento manuale"
+          }
+        },
+        {
+          "value": "low_freq",
+          "label": {
+            "zh-CN": "低频后台刷新",
+            "zh-TW": "低頻背景重新整理",
+            "en": "Low-frequency background refresh",
+            "ja": "低頻度バックグラウンド更新",
+            "ko": "저빈도 백그라운드 새로고침",
+            "es": "Actualización en segundo plano de baja frecuencia",
+            "pt": "Atualização em segundo plano de baixa frequência",
+            "fr": "Actualisation en arrière-plan à faible fréquence",
+            "ru": "Редкое фоновое обновление",
+            "it": "Aggiornamento in background a bassa frequenza"
+          }
+        }
+      ],
+      "group": {
+        "zh-CN": "多账号配额",
+        "zh-TW": "多帳號配額",
+        "en": "Multi-Account Quota",
+        "ja": "マルチアカウントクォータ",
+        "ko": "다중 계정 할당량",
+        "es": "Cuota multicuenta",
+        "pt": "Cota multiconta",
+        "fr": "Quota multicompte",
+        "ru": "Квота нескольких аккаунтов",
+        "it": "Quota multi-account"
+      },
+      "label": {
+        "zh-CN": "非活跃账号刷新策略",
+        "zh-TW": "非活躍帳號重新整理策略",
+        "en": "Inactive account refresh policy",
+        "ja": "非アクティブアカウントの更新ポリシー",
+        "ko": "비활성 계정 새로고침 정책",
+        "es": "Política de actualización de cuentas inactivas",
+        "pt": "Política de atualização de contas inativas",
+        "fr": "Politique d'actualisation des comptes inactifs",
+        "ru": "Политика обновления неактивных аккаунтов",
+        "it": "Criterio di aggiornamento account inattivi"
+      },
+      "description": {
+        "zh-CN": "控制已绑定隔离 CLI Profile 的非活跃账号拉取时机，默认按需拉取以避免高频轮询触发 429 限流",
+        "zh-TW": "控制已綁定隔離 CLI Profile 的非活躍帳號擷取時機，預設按需擷取以避免高頻輪詢觸發 429 限流",
+        "en": "Controls when inactive accounts with bound CLI profiles are queried; on-demand by default to avoid 429 rate limits",
+        "ja": "分離 CLI プロファイルに紐づいた非アクティブアカウントの取得タイミングを制御します（429 制限防止のため既定はオンデマンド）",
+        "ko": "분리된 CLI 프로필이 연결된 비활성 계정의 조회 시점을 제어합니다(429 제한 방지를 위해 기본값은 필요 시 조회)",
+        "es": "Controla cuándo se consultan las cuentas inactivas con perfil CLI vinculado; bajo demanda por defecto para evitar límites 429",
+        "pt": "Controla quando contas inativas com perfil CLI vinculado são consultadas; sob demanda por padrão para evitar limites 429",
+        "fr": "Contrôle quand les comptes inactifs liés à un profil CLI sont interrogés ; à la demande par défaut pour éviter les erreurs 429",
+        "ru": "Управляет временем опроса неактивных аккаунтов с привязанным CLI-профилем; по запросу по умолчанию для защиты от 429",
+        "it": "Controlla quando interrogare gli account inattivi con profilo CLI associato; su richiesta per impostazione predefinita per evitare limiti 429"
+      }
     }
   ]
 }

@@ -128,5 +128,20 @@
   "quota.rule.color.blue": "Синий",
   "quota.rule.color.purple": "Фиолетовый",
   "quota.rule.color.pink": "Розовый",
-  "quota.rule.color.gray": "Серый"
+  "quota.rule.color.gray": "Серый",
+  "accounts.title": "Квота аккаунтов",
+  "accounts.refreshAll": "Обновить все",
+  "accounts.refreshingAll": "Обновление...",
+  "accounts.badge.active": "Активный",
+  "accounts.badge.cliProfile": "CLI онлайн",
+  "accounts.badge.cached": "Кэш",
+  "accounts.badge.none": "Нет данных",
+  "accounts.resetPassedHint": "Время сброса прошло; переключите аккаунт или привяжите CLI-профиль",
+  "accounts.noSnapshotHint": "Данных пока нет. Выполните HOME=<dir> agy login для привязки изолированного профиля или переключите аккаунт.",
+  "accounts.bindProfile": "Привязать профиль",
+  "accounts.unbindProfile": "Отвязать",
+  "accounts.selectProfile": "Выберите CLI-профиль...",
+  "accounts.noProfilesFound": "Авторизованные CLI-профили не найдены",
+  "accounts.updatedAgo": "Обновлено: {time}",
+  "accounts.rateLimited": "Ограничение запросов (HTTP {code})"
 }

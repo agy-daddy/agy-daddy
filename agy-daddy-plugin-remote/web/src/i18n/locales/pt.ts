@@ -843,5 +843,12 @@ export const pt: I18nMessages = {
   'push.guideTitle': 'Ativar notificações para conclusão de tarefas e aprovações',
   'push.guideEnable': 'Ativar',
   'push.guideEnabling': 'Ativando...',
-  'push.guideDismiss': 'Dispensar'
+  'push.guideDismiss': 'Dispensar',
+  'telemetry.accountsTitle': 'Contas',
+  'telemetry.accountActive': 'Ativa',
+  'telemetry.accountCli': 'CLI ao vivo',
+  'telemetry.accountCached': 'Em cache',
+  'telemetry.accountNone': 'Sem dados',
+  'telemetry.accountResetPassed': 'Reinício passado; troque de conta ou vincule um perfil CLI',
+  'telemetry.accountNoSnapshot': 'Sem dados de cota para esta conta'
 };

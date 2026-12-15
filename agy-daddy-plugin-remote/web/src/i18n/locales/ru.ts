@@ -843,5 +843,12 @@ export const ru: I18nMessages = {
   'push.guideTitle': 'Включить push-уведомления о завершении задач и одобрениях',
   'push.guideEnable': 'Включить',
   'push.guideEnabling': 'Включение...',
-  'push.guideDismiss': 'Скрыть'
+  'push.guideDismiss': 'Скрыть',
+  'telemetry.accountsTitle': 'Аккаунты',
+  'telemetry.accountActive': 'Активный',
+  'telemetry.accountCli': 'CLI онлайн',
+  'telemetry.accountCached': 'Кэш',
+  'telemetry.accountNone': 'Нет данных',
+  'telemetry.accountResetPassed': 'Время сброса прошло; переключите аккаунт или привяжите CLI-профиль',
+  'telemetry.accountNoSnapshot': 'Нет снимка квот для этого аккаунта'
 };

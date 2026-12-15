@@ -843,5 +843,12 @@ export const en: I18nMessages = {
   'push.guideTitle': 'Enable push alerts for task completion & approvals',
   'push.guideEnable': 'Enable',
   'push.guideEnabling': 'Enabling...',
-  'push.guideDismiss': 'Dismiss'
+  'push.guideDismiss': 'Dismiss',
+  'telemetry.accountsTitle': 'Accounts',
+  'telemetry.accountActive': 'Active',
+  'telemetry.accountCli': 'CLI Live',
+  'telemetry.accountCached': 'Cached',
+  'telemetry.accountNone': 'No Data',
+  'telemetry.accountResetPassed': 'Reset passed; switch account or bind a CLI profile to refresh',
+  'telemetry.accountNoSnapshot': 'No quota snapshot yet for this account'
 };

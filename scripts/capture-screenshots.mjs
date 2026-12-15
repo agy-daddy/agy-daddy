@@ -161,7 +161,11 @@ function buildDemoTelemetry() {
     alerts: [],
   };
 
+  const nowMs = Date.now();
   const quotaSnapshot = {
+    ok: true,
+    updatedAt: nowMs,
+    source: 'rpc',
     ultraSubTier: '20X',
     quotaMultiplier: 20,
     tightestFraction: 0.68,
@@ -197,6 +201,160 @@ function buildDemoTelemetry() {
         highestUsedPercentText: '32%',
         fiveHourBucket: { remainingFraction: 0.68, percentText: '68%', countdownText: '2h 42m' },
         weeklyBucket: { remainingFraction: 0.79, percentText: '79%', countdownText: '5d 06h' },
+      },
+    ],
+    accounts: [
+      {
+        accountId: 'acc-work',
+        email: 'work@example.com',
+        label: 'Work',
+        tier: 'ultra',
+        isActive: true,
+        source: 'rpc',
+        updatedAt: nowMs,
+        stale: false,
+        resetPassed: false,
+        backoff: null,
+        tightestFraction: 0.68,
+        gemini: {
+          remainingFraction: 0.86,
+          remainingPercent: 86,
+          percentText: '86%',
+          fiveHour: { remainingFraction: 0.86, remainingPercent: 86, percentText: '86%', countdownText: '3h 18m' },
+          weekly: { remainingFraction: 0.91, remainingPercent: 91, percentText: '91%', countdownText: '4d 11h' },
+        },
+        claude: {
+          remainingFraction: 0.68,
+          remainingPercent: 68,
+          percentText: '68%',
+          fiveHour: { remainingFraction: 0.68, remainingPercent: 68, percentText: '68%', countdownText: '2h 42m' },
+          weekly: { remainingFraction: 0.79, remainingPercent: 79, percentText: '79%', countdownText: '5d 06h' },
+        },
+        pools: [
+          {
+            title: 'Gemini 2.5 Pro / Flash',
+            tightestFraction: 0.86,
+            tightestPercentText: '86%',
+            highestUsedPercentText: '14%',
+            fiveHourBucket: { remainingFraction: 0.86, percentText: '86%', countdownText: '3h 18m' },
+            weeklyBucket: { remainingFraction: 0.91, percentText: '91%', countdownText: '4d 11h' },
+          },
+          {
+            title: 'Claude Sonnet / Opus',
+            tightestFraction: 0.68,
+            tightestPercentText: '68%',
+            highestUsedPercentText: '32%',
+            fiveHourBucket: { remainingFraction: 0.68, percentText: '68%', countdownText: '2h 42m' },
+            weeklyBucket: { remainingFraction: 0.79, percentText: '79%', countdownText: '5d 06h' },
+          },
+        ],
+      },
+      {
+        accountId: 'acc-personal',
+        email: 'personal@example.com',
+        label: 'Personal',
+        tier: 'pro',
+        isActive: false,
+        source: 'cli-profile',
+        profileName: 'personal@example.com',
+        updatedAt: nowMs - 5 * 60 * 1000,
+        stale: false,
+        resetPassed: false,
+        backoff: null,
+        tightestFraction: 0.54,
+        gemini: {
+          remainingFraction: 0.74,
+          remainingPercent: 74,
+          percentText: '74%',
+          fiveHour: { remainingFraction: 0.74, remainingPercent: 74, percentText: '74%', countdownText: '4h 05m' },
+          weekly: { remainingFraction: 0.82, remainingPercent: 82, percentText: '82%', countdownText: '5d 02h' },
+        },
+        claude: {
+          remainingFraction: 0.54,
+          remainingPercent: 54,
+          percentText: '54%',
+          fiveHour: { remainingFraction: 0.54, remainingPercent: 54, percentText: '54%', countdownText: '1h 50m' },
+          weekly: { remainingFraction: 0.66, remainingPercent: 66, percentText: '66%', countdownText: '3d 19h' },
+        },
+        pools: [
+          {
+            title: 'Gemini 2.5 Pro / Flash',
+            tightestFraction: 0.74,
+            tightestPercentText: '74%',
+            highestUsedPercentText: '26%',
+            fiveHourBucket: { remainingFraction: 0.74, percentText: '74%', countdownText: '4h 05m' },
+            weeklyBucket: { remainingFraction: 0.82, percentText: '82%', countdownText: '5d 02h' },
+          },
+          {
+            title: 'Claude Sonnet / Opus',
+            tightestFraction: 0.54,
+            tightestPercentText: '54%',
+            highestUsedPercentText: '46%',
+            fiveHourBucket: { remainingFraction: 0.54, percentText: '54%', countdownText: '1h 50m' },
+            weeklyBucket: { remainingFraction: 0.66, percentText: '66%', countdownText: '3d 19h' },
+          },
+        ],
+      },
+      {
+        accountId: 'acc-cached',
+        email: 'team@example.com',
+        label: 'Team Cache',
+        tier: 'pro',
+        isActive: false,
+        source: 'cached',
+        updatedAt: nowMs - 2 * 3600 * 1000,
+        stale: true,
+        resetPassed: true,
+        backoff: null,
+        tightestFraction: 0.24,
+        gemini: {
+          remainingFraction: 0.42,
+          remainingPercent: 42,
+          percentText: '42%',
+          fiveHour: { remainingFraction: 0.42, remainingPercent: 42, percentText: '42%', countdownText: '0m' },
+          weekly: { remainingFraction: 0.55, remainingPercent: 55, percentText: '55%', countdownText: '2d 08h' },
+        },
+        claude: {
+          remainingFraction: 0.24,
+          remainingPercent: 24,
+          percentText: '24%',
+          fiveHour: { remainingFraction: 0.24, remainingPercent: 24, percentText: '24%', countdownText: '0m' },
+          weekly: { remainingFraction: 0.38, remainingPercent: 38, percentText: '38%', countdownText: '2d 08h' },
+        },
+        pools: [
+          {
+            title: 'Gemini 2.5 Pro / Flash',
+            tightestFraction: 0.42,
+            tightestPercentText: '42%',
+            highestUsedPercentText: '58%',
+            fiveHourBucket: { remainingFraction: 0.42, percentText: '42%', countdownText: '0m' },
+            weeklyBucket: { remainingFraction: 0.55, percentText: '55%', countdownText: '2d 08h' },
+          },
+          {
+            title: 'Claude Sonnet / Opus',
+            tightestFraction: 0.24,
+            tightestPercentText: '24%',
+            highestUsedPercentText: '76%',
+            fiveHourBucket: { remainingFraction: 0.24, percentText: '24%', countdownText: '0m' },
+            weeklyBucket: { remainingFraction: 0.38, percentText: '38%', countdownText: '2d 08h' },
+          },
+        ],
+      },
+      {
+        accountId: 'acc-unbound',
+        email: 'backup@example.com',
+        label: 'Backup',
+        tier: 'free',
+        isActive: false,
+        source: 'none',
+        updatedAt: null,
+        stale: false,
+        resetPassed: false,
+        backoff: null,
+        tightestFraction: null,
+        gemini: null,
+        claude: null,
+        pools: [],
       },
     ],
   };
@@ -734,10 +892,12 @@ function buildSimulatedAntigravityHtml(theme = 'dark') {
 function startHostRendererMockServer(demoData, officialPlugins) {
   const { contextSnapshot, quotaSnapshot, usageSummary, remoteStatus } = demoData;
   const server = http.createServer((req, res) => {
-    const urlPath = (req.url || '/').split('?')[0];
+    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    const urlPath = reqUrl.pathname;
     if (urlPath === '/' || urlPath === '/index.html') {
+      const theme = reqUrl.searchParams.get('theme') === 'light' ? 'light' : 'dark';
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(buildSimulatedAntigravityHtml());
+      res.end(buildSimulatedAntigravityHtml(theme));
       return;
     }
 
@@ -751,6 +911,20 @@ function startHostRendererMockServer(demoData, officialPlugins) {
     }
     if (urlPath === '/plugins/agy-daddy.quota/snapshot' || urlPath === '/plugins/agy-daddy.quota/refresh') {
       return sendJson(quotaSnapshot);
+    }
+    if (urlPath === '/plugins/agy-daddy.quota/refresh-accounts') {
+      return sendJson({ ok: true, accounts: quotaSnapshot.accounts || [], snapshot: quotaSnapshot });
+    }
+    if (urlPath === '/plugins/agy-daddy.quota/profiles') {
+      return sendJson({
+        ok: true,
+        profiles: [
+          { name: 'personal@example.com', hasCredentials: true, inferredEmail: 'personal@example.com' },
+        ],
+      });
+    }
+    if (urlPath === '/plugins/agy-daddy.quota/bind-profile') {
+      return sendJson({ ok: true, bindings: {}, accounts: quotaSnapshot.accounts || [] });
     }
     if (urlPath === '/plugins/agy-daddy.usage/summary') {
       return sendJson(usageSummary);
@@ -1489,6 +1663,8 @@ export {
   buildDemoTelemetry,
   buildSimulatedAntigravityHtml,
   startHostRendererMockServer,
+  startWebWorkbenchServer,
+  startRemotePwaServer,
   CdpClient,
   launchHeadlessChrome,
   capturePng,

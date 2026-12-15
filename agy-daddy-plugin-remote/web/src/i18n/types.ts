@@ -861,6 +861,13 @@ export interface I18nMessages {
   'hostApproval.summaryMethod': string;
   'hostApproval.summaryCi': string;
   'hostApproval.resolveFailed': string;
+  'telemetry.accountsTitle': string;
+  'telemetry.accountActive': string;
+  'telemetry.accountCli': string;
+  'telemetry.accountCached': string;
+  'telemetry.accountNone': string;
+  'telemetry.accountResetPassed': string;
+  'telemetry.accountNoSnapshot': string;
 }
 
 export type I18nKey = keyof I18nMessages;

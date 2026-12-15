@@ -843,5 +843,12 @@ export const fr: I18nMessages = {
   'push.guideTitle': 'Activer les notifications de fin de tâche et d’approbation',
   'push.guideEnable': 'Activer',
   'push.guideEnabling': 'Activation...',
-  'push.guideDismiss': 'Ignorer'
+  'push.guideDismiss': 'Ignorer',
+  'telemetry.accountsTitle': 'Comptes',
+  'telemetry.accountActive': 'Actif',
+  'telemetry.accountCli': 'CLI en direct',
+  'telemetry.accountCached': 'En cache',
+  'telemetry.accountNone': 'Aucune donnée',
+  'telemetry.accountResetPassed': 'Réinitialisation passée ; changez de compte ou liez un profil CLI',
+  'telemetry.accountNoSnapshot': 'Aucun instantané de quota pour ce compte'
 };

@@ -39,6 +39,8 @@ function loadPlaywright() {
 }
 
 test('sidebar UI styles enforce WCAG danger tokens, focus-visible, viewport-safe modal, and reduced-motion', () => {
+  assert.match(SHADOW_CSS, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.match(MODAL_SHADOW_CSS, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
   assert.doesNotMatch(SHADOW_CSS, /#fca5a5|#f87171/i);
   assert.doesNotMatch(MODAL_SHADOW_CSS, /#fca5a5|#f87171/i);
   assert.doesNotMatch(MODAL_SHADOW_CSS, /backdrop-filter\s*:/);
@@ -454,6 +456,241 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 
         // Single-row alignment check
         assert.ok(Math.abs(rects[0].top - rects[1].top) <= 1 && Math.abs(rects[1].top - rects[2].top) <= 1, 'Toolbar buttons must align on a single row');
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('AGYD-246: real host theme tokens (no --popover mock), hidden customize popover, WCAG AA contrast, and runtime theme switch', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    if (process.env.AGY_REQUIRE_PLAYWRIGHT === '1') {
+      assert.fail('Playwright is required when AGY_REQUIRE_PLAYWRIGHT=1');
+    }
+    t.skip('Playwright not installed in this environment');
+    return;
+  }
+
+  const { applyThemeVariables } = require('../../agy-daddy-host/src/renderer/theme');
+
+  const relativeLuminance = (rgbStr) => {
+    const m = String(rgbStr || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (!m) return 0;
+    const vals = [Number(m[1]), Number(m[2]), Number(m[3])].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2];
+  };
+  const contrastRatio = (c1, c2) => {
+    const l1 = relativeLuminance(c1);
+    const l2 = relativeLuminance(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  const browser = await pw.chromium.launch({ headless: true });
+  try {
+    for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 680 }]) {
+      const context = await browser.newContext({ viewport: vp });
+      const page = await context.newPage();
+      try {
+        await page.setContent(`<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
+#sb-host { width: 280px; height: 100%; display: block; }
+#modal-host { position: fixed; inset: 0; pointer-events: none; }
+</style></head>
+<body><div id="sb-host"></div><div id="modal-host"></div></body>
+</html>`);
+
+        // Inject real host theme.js tokens WITHOUT --popover / --popover-foreground / --ag-bg-popover
+        const applyHostTheme = async (mode) => {
+          const tokens = {};
+          const fakeDoc = {
+            documentElement: {
+              style: { setProperty: (k, v) => { tokens[k] = v; } },
+              setAttribute: () => {}
+            }
+          };
+          applyThemeVariables(fakeDoc, null, { themeMode: mode, prefersLight: mode === 'light' });
+          await page.evaluate(({ mode: m, tokens: tk }) => {
+            document.documentElement.setAttribute('data-agy-theme', m);
+            document.body.style.background = m === 'light' ? '#fafafa' : '#101010';
+            for (const [k, v] of Object.entries(tk)) {
+              document.documentElement.style.setProperty(k, v);
+            }
+          }, { mode, tokens });
+          await page.waitForTimeout(200);
+        };
+
+        await page.evaluate(({ shadowCss, modalCss }) => {
+          const host = document.getElementById('sb-host');
+          const shadow = host.attachShadow({ mode: 'open' });
+          const st = document.createElement('style');
+          st.textContent = shadowCss;
+          shadow.appendChild(st);
+          const shell = document.createElement('div');
+          shell.className = 'agy-sb-shell';
+          shell.innerHTML = `
+            <div class="agy-sb-header">
+              <div class="agy-sb-top-row">
+                <span class="agy-sb-title">工作区</span>
+                <div class="agy-sb-toolbar">
+                  <button type="button" class="agy-sb-btn agy-sb-btn-icon" data-action="new-group" data-tooltip-align="center" aria-label="新建分组">
+                    <svg width="13" height="13" viewBox="0 0 16 16"></svg>
+                    <span class="agy-sb-tooltip" role="tooltip">新建分组</span>
+                  </button>
+                  <button type="button" class="agy-sb-btn agy-sb-btn-icon" data-action="new-project" data-tooltip-align="center" aria-label="新建项目">
+                    <svg width="13" height="13" viewBox="0 0 16 16"></svg>
+                    <span class="agy-sb-tooltip" role="tooltip">新建项目</span>
+                  </button>
+                  <button type="button" class="agy-sb-btn agy-sb-btn-icon" data-action="customize-sidebar" data-tooltip-align="end" data-filter-active="true" aria-label="自定义侧边栏">
+                    <svg width="13" height="13" viewBox="0 0 16 16"></svg>
+                    <span class="agy-sb-tooltip" role="tooltip">自定义侧边栏</span>
+                  </button>
+                </div>
+              </div>
+              <input class="agy-sb-search" type="search" placeholder="Search...">
+              <div class="agy-sb-customize-popover" data-popover="customize-sidebar" hidden>
+                <div class="agy-sb-customize-header"><span>自定义侧边栏</span></div>
+                <div class="agy-sb-customize-section">
+                  <span class="agy-sb-customize-label">分组方式</span>
+                  <div class="agy-sb-customize-pills">
+                    <button type="button" class="agy-sb-customize-pill" aria-pressed="true">工作区</button>
+                  </div>
+                </div>
+                <div class="agy-sb-customize-actions">
+                  <button type="button" class="agy-sb-btn agy-sb-customize-action-btn">刷新工作树</button>
+                </div>
+              </div>
+            </div>
+            <div class="agy-sb-nav">
+              <button type="button" class="agy-sb-nav-btn" data-nav="customizations">自定义</button>
+              <button type="button" class="agy-sb-nav-btn" data-nav="automations">自动化</button>
+            </div>
+            <div class="agy-sb-content">
+              <div class="agy-sb-body">
+                <div class="agy-sb-row" data-active="false">
+                  <span class="agy-sb-label">demo-project</span>
+                  <span class="agy-sb-badge" data-tone="warn">2</span>
+                  <span class="agy-sb-badge" data-tone="danger">1</span>
+                  <div class="agy-sb-row-actions"><button type="button" class="agy-sb-icon-btn">…</button></div>
+                </div>
+                <div class="agy-sb-menu" data-depth="1">
+                  <button type="button" class="agy-sb-menu-item">重命名</button>
+                  <button type="button" class="agy-sb-menu-item" data-tone="danger">删除</button>
+                </div>
+                <div class="agy-sb-field-error">路径无效</div>
+              </div>
+              <div class="agy-sb-bottom-fade"></div>
+            </div>`;
+          shadow.appendChild(shell);
+
+          const mHost = document.getElementById('modal-host');
+          const mShadow = mHost.attachShadow({ mode: 'open' });
+          const mst = document.createElement('style');
+          mst.textContent = modalCss;
+          mShadow.appendChild(mst);
+          const dialog = document.createElement('div');
+          dialog.className = 'agy-sb-modal-dialog';
+          dialog.innerHTML = `
+            <div class="agy-sb-modal-header"><h3 class="agy-sb-modal-title">新建分组</h3></div>
+            <div class="agy-sb-modal-footer">
+              <button type="button" class="agy-sb-modal-btn">取消</button>
+              <button type="button" class="agy-sb-modal-btn agy-sb-modal-btn-primary">确认创建</button>
+            </div>`;
+          mShadow.appendChild(dialog);
+        }, { shadowCss: SHADOW_CSS, modalCss: MODAL_SHADOW_CSS });
+
+        for (const theme of ['light', 'dark']) {
+          await applyHostTheme(theme);
+
+          // 1. Closed customize popover must have display:none, height:0, and not obscure nav button
+          const closedCheck = await page.evaluate(() => {
+            const sr = document.getElementById('sb-host').shadowRoot;
+            const pop = sr.querySelector('.agy-sb-customize-popover');
+            pop.hidden = true;
+            const navBtn = sr.querySelector('.agy-sb-nav-btn[data-nav="customizations"]');
+            const nr = navBtn.getBoundingClientRect();
+            const hit = sr.elementFromPoint(nr.left + nr.width / 2, nr.top + nr.height / 2);
+            return {
+              display: getComputedStyle(pop).display,
+              height: pop.getBoundingClientRect().height,
+              navClickable: Boolean(hit && (hit === navBtn || navBtn.contains(hit)))
+            };
+          });
+          assert.equal(closedCheck.display, 'none', `${theme} ${vp.width}x${vp.height}: hidden popover must be display:none`);
+          assert.equal(closedCheck.height, 0, `${theme} ${vp.width}x${vp.height}: hidden popover height must be 0`);
+          assert.equal(closedCheck.navClickable, true, `${theme} ${vp.width}x${vp.height}: nav button obscured`);
+
+          // 2. Open customize popover and inspect colors & contrast
+          const colors = await page.evaluate(() => {
+            const sr = document.getElementById('sb-host').shadowRoot;
+            const mr = document.getElementById('modal-host').shadowRoot;
+            const pop = sr.querySelector('.agy-sb-customize-popover');
+            pop.hidden = false;
+            const tip = sr.querySelector('button[data-action="customize-sidebar"] .agy-sb-tooltip');
+            const tipCs = getComputedStyle(tip);
+            const popCs = getComputedStyle(pop);
+            const popLabelCs = getComputedStyle(pop.querySelector('.agy-sb-customize-label'));
+            const popPillCs = getComputedStyle(pop.querySelector('.agy-sb-customize-pill'));
+            const menu = sr.querySelector('.agy-sb-menu');
+            const menuCs = getComputedStyle(menu);
+            const menuItemCs = getComputedStyle(menu.querySelector('.agy-sb-menu-item'));
+            const warnCs = getComputedStyle(sr.querySelector('.agy-sb-badge[data-tone="warn"]'));
+            const dangerCs = getComputedStyle(sr.querySelector('.agy-sb-badge[data-tone="danger"]'));
+            const errCs = getComputedStyle(sr.querySelector('.agy-sb-field-error'));
+            const rowActCs = getComputedStyle(sr.querySelector('.agy-sb-row-actions'));
+            const modalCs = getComputedStyle(mr.querySelector('.agy-sb-modal-dialog'));
+            const primaryCs = getComputedStyle(mr.querySelector('.agy-sb-modal-btn-primary'));
+            pop.hidden = true;
+            return {
+              tipBg: tipCs.backgroundColor,
+              tipFg: tipCs.color,
+              popBg: popCs.backgroundColor,
+              popFg: popCs.color,
+              popLabelFg: popLabelCs.color,
+              popPillFg: popPillCs.color,
+              menuBg: menuCs.backgroundColor,
+              menuFg: menuItemCs.color,
+              warnFg: warnCs.color,
+              dangerFg: dangerCs.color,
+              errFg: errCs.color,
+              rowActBg: rowActCs.backgroundColor,
+              modalBg: modalCs.backgroundColor,
+              primaryBg: primaryCs.backgroundColor,
+              primaryFg: primaryCs.color
+            };
+          });
+
+          const pageBg = theme === 'light' ? 'rgb(250, 250, 250)' : 'rgb(16, 16, 16)';
+          if (theme === 'light') {
+            assert.ok(relativeLuminance(colors.tipBg) > 0.7, `light tooltip bg must be light, got ${colors.tipBg}`);
+            assert.ok(relativeLuminance(colors.popBg) > 0.7, `light popover bg must be light, got ${colors.popBg}`);
+            assert.ok(relativeLuminance(colors.menuBg) > 0.7, `light menu bg must be light, got ${colors.menuBg}`);
+            assert.ok(relativeLuminance(colors.rowActBg) > 0.7, `light row-actions bg must be light, got ${colors.rowActBg}`);
+            assert.ok(relativeLuminance(colors.modalBg) > 0.7, `light modal bg must be light, got ${colors.modalBg}`);
+          } else {
+            assert.ok(relativeLuminance(colors.tipBg) < 0.1, `dark tooltip bg must be dark, got ${colors.tipBg}`);
+            assert.ok(relativeLuminance(colors.popBg) < 0.1, `dark popover bg must be dark, got ${colors.popBg}`);
+            assert.ok(relativeLuminance(colors.menuBg) < 0.1, `dark menu bg must be dark, got ${colors.menuBg}`);
+          }
+
+          assert.ok(contrastRatio(colors.tipFg, colors.tipBg) >= 4.5, `${theme} tooltip contrast ${contrastRatio(colors.tipFg, colors.tipBg).toFixed(2)} >= 4.5 (fg=${colors.tipFg}, bg=${colors.tipBg})`);
+          assert.ok(contrastRatio(colors.popFg, colors.popBg) >= 4.5, `${theme} popover contrast ${contrastRatio(colors.popFg, colors.popBg).toFixed(2)} >= 4.5 (fg=${colors.popFg}, bg=${colors.popBg})`);
+          assert.ok(contrastRatio(colors.popLabelFg, colors.popBg) >= 4.5, `${theme} popover label contrast ${contrastRatio(colors.popLabelFg, colors.popBg).toFixed(2)} >= 4.5 (fg=${colors.popLabelFg}, bg=${colors.popBg})`);
+          assert.ok(contrastRatio(colors.popPillFg, colors.popBg) >= 4.5, `${theme} popover pill contrast ${contrastRatio(colors.popPillFg, colors.popBg).toFixed(2)} >= 4.5 (fg=${colors.popPillFg}, bg=${colors.popBg})`);
+          assert.ok(contrastRatio(colors.menuFg, colors.menuBg) >= 4.5, `${theme} menu contrast ${contrastRatio(colors.menuFg, colors.menuBg).toFixed(2)} >= 4.5 (fg=${colors.menuFg}, bg=${colors.menuBg})`);
+          assert.ok(contrastRatio(colors.warnFg, pageBg) >= 4.5, `${theme} warn badge contrast ${contrastRatio(colors.warnFg, pageBg).toFixed(2)} >= 4.5 (fg=${colors.warnFg}, bg=${pageBg})`);
+          assert.ok(contrastRatio(colors.dangerFg, pageBg) >= 4.5, `${theme} danger badge contrast ${contrastRatio(colors.dangerFg, pageBg).toFixed(2)} >= 4.5 (fg=${colors.dangerFg}, bg=${pageBg})`);
+          assert.ok(contrastRatio(colors.errFg, pageBg) >= 4.5, `${theme} field error contrast ${contrastRatio(colors.errFg, pageBg).toFixed(2)} >= 4.5 (fg=${colors.errFg}, bg=${pageBg})`);
+          assert.ok(contrastRatio(colors.primaryFg, colors.primaryBg) >= 4.5, `${theme} primary button contrast ${contrastRatio(colors.primaryFg, colors.primaryBg).toFixed(2)} >= 4.5 (fg=${colors.primaryFg}, bg=${colors.primaryBg})`);
+        }
       } finally {
         await context.close();
       }

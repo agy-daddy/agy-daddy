@@ -1,9 +1,12 @@
 'use strict';
 
 const {
+  formatQuotaPercentText,
   formatQuotaDisplayPercent,
   formatQuotaResetMeta,
   getLocalizedPoolTitle,
+  isLocalizedUnknownText,
+  reLocalizeCountdownText,
   inferWindowMeta,
   resolveTopbarCountdowns,
   getQuotaAccentToken,
@@ -30,18 +33,9 @@ const {
 const {
   getLocaleDict,
   normalizeQuotaLocale,
+  extractLocaleFromState,
   t
 } = require('./quota-i18n');
-
-function extractLocaleFromState(raw) {
-  if (!raw) return '';
-  if (typeof raw === 'string') return normalizeQuotaLocale(raw);
-  if (typeof raw === 'object') {
-    const target = raw.value && typeof raw.value === 'object' ? raw.value : raw;
-    return normalizeQuotaLocale(target.locale || target.bcp47 || target.lang || target.language || '');
-  }
-  return '';
-}
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
@@ -214,20 +208,48 @@ function formatPoolStatText(bucket, displayMode = 'remaining', locale = 'zh-CN')
   if (typeof bucket.remainingFraction === 'number' && Number.isFinite(bucket.remainingFraction)) {
     return formatQuotaDisplayPercent(bucket.remainingFraction, displayMode, locale);
   }
-  if (displayMode === 'used' && bucket.usedPercentText) return bucket.usedPercentText;
-  return bucket.percentText || '--';
+  if (displayMode === 'used' && typeof bucket.usedFraction === 'number' && Number.isFinite(bucket.usedFraction)) {
+    return formatQuotaPercentText(bucket.usedFraction, locale);
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(bucket, 'remainingFraction') ||
+    Object.prototype.hasOwnProperty.call(bucket, 'fractionSource')
+  ) {
+    return formatQuotaDisplayPercent(null, displayMode, locale);
+  }
+  const rawText = (displayMode === 'used' && bucket.usedPercentText)
+    ? bucket.usedPercentText
+    : bucket.percentText;
+  if (!rawText) return '--';
+  if (isLocalizedUnknownText(rawText)) {
+    return t(locale, 'quota.unknown', 'Unknown');
+  }
+  return rawText;
 }
 
 function formatBucketCountdown(bucket, locale = 'zh-CN', nowMs = Date.now()) {
   if (!bucket || typeof bucket !== 'object') return '';
-  if (bucket.resetTimeIso || Number.isFinite(Number(bucket.resetAtMs))) {
-    const meta = formatQuotaResetMeta(bucket.resetTimeIso || Number(bucket.resetAtMs), nowMs, locale);
+  if (bucket.hasResetTime === false) return '';
+  const hasResetIso = typeof bucket.resetTimeIso === 'string' && bucket.resetTimeIso.trim().length > 0;
+  const hasResetAtMs = typeof bucket.resetAtMs === 'number' && Number.isFinite(bucket.resetAtMs) && bucket.resetAtMs > 0;
+  if (hasResetIso || hasResetAtMs) {
+    const meta = formatQuotaResetMeta(hasResetIso ? bucket.resetTimeIso : bucket.resetAtMs, nowMs, locale);
     if (meta.countdownText) return meta.countdownText;
   }
   if (bucket.isResetPassed) {
     return t(locale, 'quota.resetPassed', 'Reset passed (pending)');
   }
-  return bucket.countdownText || '';
+  if (typeof bucket.countdownMs === 'number' && Number.isFinite(bucket.countdownMs)) {
+    if (bucket.countdownMs <= 0) {
+      return t(locale, 'quota.resetPassed', 'Reset passed (pending)');
+    }
+    const meta = formatQuotaResetMeta(nowMs + bucket.countdownMs, nowMs, locale);
+    if (meta.countdownText) return meta.countdownText;
+  }
+  if (typeof bucket.countdownText === 'string' && bucket.countdownText.trim()) {
+    return reLocalizeCountdownText(bucket.countdownText, locale);
+  }
+  return '';
 }
 
 /** @param {any} snapshot @param {boolean | Record<string, any> | null} [optionsOrShowCountdown] */
@@ -259,10 +281,13 @@ function formatQuotaBadgeText(snapshot, optionsOrShowCountdown = true) {
 
   let cd = '';
   if (countdownMode !== 'off') {
+    const badgeNowMs = (optionsOrShowCountdown && typeof optionsOrShowCountdown === 'object' && Number.isFinite(Number(optionsOrShowCountdown.nowMs)))
+      ? Number(optionsOrShowCountdown.nowMs)
+      : Date.now();
     const { fiveHour, weekly } = resolveTopbarCountdowns(snapshot);
     const parts = [];
-    const fiveCd = formatBucketCountdown(fiveHour, loc);
-    const weekCd = formatBucketCountdown(weekly, loc);
+    const fiveCd = formatBucketCountdown(fiveHour, loc, badgeNowMs);
+    const weekCd = formatBucketCountdown(weekly, loc, badgeNowMs);
     if ((countdownMode === '5h' || countdownMode === 'both') && fiveCd) {
       parts.push(`5H:${fiveCd}`);
     }
@@ -853,7 +878,16 @@ async function mount(ctx, options = {}) {
         ? t(locale, 'panel.summaryUsedMax', { pct: formatQuotaDisplayPercent(remainingFrac, 'used', locale) })
         : t(locale, 'panel.summaryRemainMin', { pct: formatQuotaDisplayPercent(remainingFrac, 'remaining', locale) });
     }
-    return isUsed ? (fallbackUsedText || '--') : (fallbackRemainText || '--');
+    const raw = isUsed ? fallbackUsedText : fallbackRemainText;
+    if (!raw || raw === '--') return '--';
+    if (isLocalizedUnknownText(raw)) return t(locale, 'quota.unknown', 'Unknown');
+    const pctMatch = String(raw).match(/(\d+(?:\.\d+)?%|<\s*0\.1%)/);
+    if (pctMatch) {
+      return isUsed
+        ? t(locale, 'panel.summaryUsedMax', { pct: pctMatch[1] })
+        : t(locale, 'panel.summaryRemainMin', { pct: pctMatch[1] });
+    }
+    return '--';
   }
 
   function renderPanel() {

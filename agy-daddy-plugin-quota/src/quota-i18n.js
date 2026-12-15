@@ -105,10 +105,26 @@ function t(locale, key, fallbackOrVars = '', varsArg = null) {
   return String(text);
 }
 
+/**
+ * Extract and normalize locale from host sticky state `state:host.locale@1`.
+ * @param {any} raw
+ * @returns {string}
+ */
+function extractLocaleFromState(raw) {
+  if (!raw) return '';
+  if (typeof raw === 'string') return normalizeQuotaLocale(raw);
+  if (typeof raw === 'object') {
+    const target = raw.value && typeof raw.value === 'object' ? raw.value : raw;
+    return normalizeQuotaLocale(target.locale || target.bcp47 || target.lang || target.language || '');
+  }
+  return '';
+}
+
 module.exports = {
   LOCALE_DICTS,
   SUPPORTED_LOCALES,
   normalizeQuotaLocale,
+  extractLocaleFromState,
   getLocaleDict,
   t
 };

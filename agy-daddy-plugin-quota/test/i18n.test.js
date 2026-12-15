@@ -16,6 +16,7 @@ const manifest = require('../agy-plugin.json');
 const schema = require('../settings.schema.json');
 const registry = require(path.join(MONOREPO_ROOT, 'agy-daddy-registry', 'registry.json'));
 const renderer = require('../src/renderer');
+const nodeModule = require('../src/node');
 const quotaEngine = require('../src/quota-engine');
 const quotaCycle = require('../src/quota-cycle');
 const { createSidebarQuotaCard } = require('../src/sidebar-quota-card');
@@ -364,5 +365,259 @@ test('sidebar-quota-card formats countdowns in target locale', () => {
     assert.doesNotMatch(txt, /2天3小时/);
   } finally {
     card.dispose();
+  }
+});
+
+test('unknown/missing fraction buckets and pre-baked zh-CN snapshots leak zero Chinese in non-zh-CN renderer & badge', async () => {
+  const doc = createMockDocument();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  const nowMs = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const reset5h = new Date(nowMs + 3 * 3600 * 1000).toISOString();
+  const pastReset = new Date(nowMs - 60 * 1000).toISOString();
+
+  // Simulate node.js/snapshot built without locale (defaults to zh-CN) and with missing remainingFraction
+  const zhSnap = quotaEngine.buildModelQuotaSnapshot({
+    nowMs,
+    quotaSummaryRes: {
+      groups: [
+        {
+          groupId: 'shared_gemini_main',
+          displayName: 'Gemini 主配额池',
+          buckets: [
+            { bucketId: '5h', resetTime: reset5h },
+            { bucketId: 'weekly' }
+          ]
+        },
+        {
+          groupId: 'shared_3p_pool',
+          displayName: 'Claude / 3P 共享池',
+          buckets: [
+            { bucketId: '5h', remainingFraction: 0.4, resetTime: pastReset }
+          ]
+        }
+      ]
+    }
+  });
+  assert.equal(zhSnap.gemini.percentText, '未知');
+  assert.equal(zhSnap.gemini.countdownText, '3小时0分');
+  assert.equal(zhSnap.pools[0].weeklyBucket.hasResetTime, false);
+  assert.equal(zhSnap.pools[0].weeklyBucket.resetAtMs, null);
+
+  // formatQuotaBadgeText must re-localize unknown fraction and countdown in en & ja
+  const enBadge = renderer.formatQuotaBadgeText(zhSnap, { locale: 'en', nowMs });
+  assert.doesNotMatch(enBadge, SIMPLIFIED_OR_CJK_ONLY_RE, `en badge leaked CJK: ${enBadge}`);
+  assert.match(enBadge, /G:Unknown/);
+  assert.match(enBadge, /C:40%/);
+  assert.match(enBadge, /5H:3h 0m/);
+
+  const enUsedBadge = renderer.formatQuotaBadgeText(zhSnap, { locale: 'en', quotaDisplayMode: 'used', nowMs });
+  assert.doesNotMatch(enUsedBadge, SIMPLIFIED_OR_CJK_ONLY_RE, `en used badge leaked CJK: ${enUsedBadge}`);
+  assert.match(enUsedBadge, /G:Unknown/);
+  assert.match(enUsedBadge, /C:60%/);
+
+  const jaBadge = renderer.formatQuotaBadgeText(zhSnap, { locale: 'ja', nowMs });
+  assert.match(jaBadge, /G:不明/);
+  assert.match(jaBadge, /5H:3時間0分/);
+  assert.doesNotMatch(jaBadge, /未知|小时|已到重置时间/);
+
+  // Legacy countdown-only bucket without resetTimeIso/resetAtMs/countdownMs
+  const legacyOnlySnap = {
+    gemini: { percentText: '未知', windowKey: '5h', countdownText: '3小时0分' },
+    claude: null
+  };
+  const legacyEnBadge = renderer.formatQuotaBadgeText(legacyOnlySnap, { locale: 'en', nowMs });
+  assert.equal(legacyEnBadge, 'G:Unknown · C:-- (5H:3h 0m)');
+
+  // Full renderer.mount with state:host.locale@1 = en / ja fed pre-baked zh-CN snapshot
+  const localeListeners = new Set();
+  let currentLocaleState = { locale: 'en' };
+  const panelBody = doc.createElement('div');
+  const topbarUnits = new Map();
+
+  const ctx = {
+    settings: {
+      get: () => ({
+        quotaDisplayLocation: 'topbar',
+        quotaDisplayMode: 'remaining',
+        pollIntervalMs: 60000
+      }),
+      onChange: () => () => {},
+      update: async () => {}
+    },
+    styles: { inject: () => () => {} },
+    events: { on: () => () => {} },
+    schedule: { every: () => () => {} },
+    hostDom: { openNativeSettings: () => {} },
+    state: {
+      get: (k) => {
+        if (k === 'state:host.locale@1') return currentLocaleState;
+        if (k === 'state:quota.snapshot@1') return zhSnap;
+        return null;
+      },
+      set: async () => {},
+      subscribe: (k, fn) => {
+        if (k === 'state:host.locale@1') {
+          localeListeners.add(fn);
+          return () => localeListeners.delete(fn);
+        }
+        return () => {};
+      }
+    },
+    topbar: {
+      setAvailable: () => {},
+      registerUnit: (spec) => {
+        topbarUnits.set(spec.id, { ...spec });
+        return () => topbarUnits.delete(spec.id);
+      },
+      updateUnit: async (id, patch) => {
+        const cur = topbarUnits.get(id) || {};
+        topbarUnits.set(id, { ...cur, ...patch });
+      },
+      registerPopover: (spec) => {
+        spec.render(panelBody);
+        return { toggle: () => {}, setTitle: () => {}, dispose: () => {} };
+      }
+    },
+    bridge: {
+      post: async () => zhSnap
+    }
+  };
+
+  try {
+    await renderer.mount(ctx, { document: doc, now: () => nowMs });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const enPanelText = collectText(panelBody);
+    assert.doesNotMatch(enPanelText, SIMPLIFIED_OR_CJK_ONLY_RE, `en panel leaked CJK: ${enPanelText}`);
+    assert.match(enPanelText, /5h Left:\s*Unknown/);
+    assert.match(enPanelText, /Weekly Left:\s*Unknown/);
+    assert.match(enPanelText, /3h 0m/);
+    // Only the truly expired Claude bucket should display Reset passed, NOT the weekly bucket with resetAtMs: null
+    assert.equal((enPanelText.match(/Reset passed \(pending\)/g) || []).length, 1);
+    const enUnit = topbarUnits.get('quota');
+    assert.doesNotMatch(String(enUnit?.label || ''), SIMPLIFIED_OR_CJK_ONLY_RE);
+    assert.doesNotMatch(String(enUnit?.title || ''), SIMPLIFIED_OR_CJK_ONLY_RE);
+
+    // Switch to ja
+    currentLocaleState = { locale: 'ja' };
+    for (const fn of localeListeners) fn(currentLocaleState);
+    await new Promise((r) => setTimeout(r, 20));
+
+    const jaPanelText = collectText(panelBody);
+    assert.match(jaPanelText, /不明/);
+    assert.match(jaPanelText, /3時間0分/);
+    assert.match(jaPanelText, /リセット時刻経過（確認待ち）/);
+    assert.doesNotMatch(jaPanelText, /未知|小时|已到重置时间|剩余最少|已用最多/);
+  } finally {
+    renderer.dispose();
+    globalThis.document = prevDoc;
+  }
+});
+
+test('node.js snapshot & mobile snapshot follow state:host.locale@1 and re-localize on locale switch without leaking Chinese to PWA/Web', async () => {
+  const nowMs = Date.now();
+  const reset5h = new Date(nowMs + 3 * 3600 * 1000 + 15 * 60 * 1000).toISOString();
+  const stateMap = new Map([
+    ['state:host.locale@1', { locale: 'en' }]
+  ]);
+  const stateSubs = new Map();
+  let providedSvc = null;
+  let rpcCalls = 0;
+
+  const mockHost = {
+    settings: {
+      get: () => ({ pollIntervalMs: 60000 }),
+      onChange: () => () => {}
+    },
+    storage: {
+      readJson: async () => null,
+      writeJsonAsync: async () => ({ ok: true })
+    },
+    state: {
+      get: (k) => stateMap.get(k) ?? null,
+      set: (k, v) => {
+        stateMap.set(k, v);
+        for (const fn of stateSubs.get(k) || []) fn(v);
+      },
+      subscribe: (k, fn) => {
+        if (!stateSubs.has(k)) stateSubs.set(k, new Set());
+        stateSubs.get(k).add(fn);
+        return () => stateSubs.get(k)?.delete(fn);
+      }
+    },
+    rpc: {
+      call: async (method) => {
+        rpcCalls += 1;
+        if (method === 'RetrieveUserQuotaSummary') {
+          return {
+            groups: [
+              {
+                groupId: 'shared_gemini_main',
+                displayName: 'Gemini 主配额池',
+                buckets: [
+                  { bucketId: '5h', resetTime: reset5h },
+                  { bucketId: 'weekly' }
+                ]
+              }
+            ]
+          };
+        }
+        return null;
+      }
+    },
+    services: {
+      call: async () => ({ ok: false }),
+      provide: (_name, svc) => {
+        providedSvc = svc;
+        return () => {};
+      }
+    },
+    bridge: {
+      registerRoute: async () => () => {}
+    }
+  };
+
+  try {
+    await nodeModule.activate(mockHost, { nowMs });
+    assert.ok(providedSvc, 'quota service must be provided');
+
+    // Initial fetch in en: snapshot and mobile snapshot must contain zero CJK even for unknown fraction
+    const enSnap = await providedSvc.getSnapshot({ nowMs });
+    assert.equal(rpcCalls, 1);
+    assert.equal(enSnap.gemini.percentText, 'Unknown');
+    assert.equal(enSnap.gemini.usedPercentText, 'Unknown');
+    assert.equal(enSnap.gemini.countdownText, '3h 15m');
+    assert.equal(enSnap.gemini.windowLabel, '5-hour rolling quota');
+    assert.equal(enSnap.pools[0].title, 'Gemini Main Pool');
+    assert.doesNotMatch(JSON.stringify(enSnap), SIMPLIFIED_OR_CJK_ONLY_RE);
+
+    const enMob = await providedSvc.getMobileSnapshot({ nowMs });
+    assert.equal(enMob.gemini.percentText, 'Unknown');
+    assert.equal(enMob.gemini.usedPercentText, 'Unknown');
+    assert.equal(enMob.gemini.countdownText, '3h 15m');
+    assert.doesNotMatch(JSON.stringify(enMob), SIMPLIFIED_OR_CJK_ONLY_RE);
+
+    // Switch host locale to ja via state:host.locale@1 -> cached snapshot & sticky state re-localize without extra RPC
+    mockHost.state.set('state:host.locale@1', { locale: 'ja' });
+    const jaStateSnap = stateMap.get('state:quota.snapshot@1');
+    assert.equal(jaStateSnap.gemini.percentText, '不明');
+    assert.equal(jaStateSnap.gemini.countdownText, '3時間15分');
+    assert.equal(jaStateSnap.pools[0].title, 'Gemini メインプール');
+
+    const jaMob = await providedSvc.getMobileSnapshot({ nowMs });
+    assert.equal(rpcCalls, 1, 'locale switch must not trigger extra RPC');
+    assert.equal(jaMob.gemini.percentText, '不明');
+    assert.equal(jaMob.gemini.countdownText, '3時間15分');
+    assert.doesNotMatch(JSON.stringify(jaMob), /未知|小时|滚动配额|主配额池/);
+
+    // Switch back to zh-CN
+    mockHost.state.set('state:host.locale@1', { locale: 'zh-CN' });
+    const zhMob = await providedSvc.getMobileSnapshot({ nowMs });
+    assert.equal(zhMob.gemini.percentText, '未知');
+    assert.equal(zhMob.gemini.countdownText, '3小时15分');
+  } finally {
+    await nodeModule.deactivate();
   }
 });

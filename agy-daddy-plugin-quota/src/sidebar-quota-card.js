@@ -438,7 +438,9 @@ function createSidebarQuotaCard(options = {}) {
     const rem = Math.max(0, Math.min(1, bucket.remainingFraction));
     const frac = mode === 'used' ? (1 - rem) : rem;
     const pctNum = Math.max(0, Math.min(100, Math.round(frac * 100)));
-    const countdown = (formatCountdownFn ? formatCountdownFn(bucket) : '') || bucket.countdownText || bucket.resetTimeText || '';
+    const countdown = formatCountdownFn
+      ? (formatCountdownFn(bucket) || '')
+      : (bucket.countdownText || bucket.resetTimeText || '');
     return {
       pctNum,
       text: `${pctNum}%`,

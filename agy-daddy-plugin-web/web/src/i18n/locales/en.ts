@@ -575,6 +575,7 @@ export const en: I18nMessages = {
   'errors.pluginsFailed': 'Failed to load plugins',
   'errors.settingsFailed': 'Failed to load plugin settings',
   'errors.doctorFailed': 'Failed to load doctor report',
+  'errors.badGateway': 'Bad gateway (502), please try again later',
   'webAccess.title': 'Access Channels',
   'webAccess.currentChannel': 'Current channel',
   'webAccess.permissionLevel': 'Non-loopback permission',

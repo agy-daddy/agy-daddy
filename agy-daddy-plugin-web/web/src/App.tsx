@@ -535,6 +535,16 @@ function formatErrorMessage(err: unknown, fallback: string, t: TranslateFn): str
     if (err.code === 'SESSION_DETAIL_TIMEOUT' || err.status === 504) {
       return t('errors.sessionDetailTimeout');
     }
+    if (
+      err.status === 502 &&
+      (!err.message ||
+        err.message === 'HTTP_502' ||
+        err.message === 'BAD_GATEWAY' ||
+        err.code === 'BAD_GATEWAY' ||
+        /^\s*(?:<!doctype\s+html|<html[\s>])/i.test(err.message))
+    ) {
+      return `${fallback}: ${t('errors.badGateway')}`;
+    }
     return `${fallback}: ${err.message || err.code}`;
   }
   if (err instanceof Error && err.message) {
@@ -1004,6 +1014,8 @@ export function App() {
           limit: 80,
           includeInternal: effectiveIncludeInternal,
         });
+        setBootstrapError(null);
+        setBannerError(null);
         const merged = mergeRecentCreatedSessions(res.sessions);
         setSessions(merged);
         setHiddenInternalCount(res.hiddenInternalCount ?? 0);

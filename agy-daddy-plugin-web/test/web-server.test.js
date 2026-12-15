@@ -4737,3 +4737,46 @@ test('AGYD-86: trusted /pc proxy remote-auth handoff issues agy_web_sid and resp
     fs.rmSync(tmpStaticDir, { recursive: true, force: true });
   }
 });
+
+test('AGYD-253: /api/v1/sessions 502 error payload always coerces non-string err.code to a non-empty string and never emits bare HTTP_502', async () => {
+  const srv = new WebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken: 'agyd-253-token',
+    harnessAdapter: {
+      async listSessions() {
+        const err = new Error('');
+        err.code = 502;
+        throw err;
+      }
+    }
+  });
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const res = await httpRequest(`${baseUrl}/api/v1/sessions?limit=50`, {
+      headers: { Authorization: 'Bearer agyd-253-token' }
+    });
+    assert.equal(res.status, 502);
+    assert.equal(res.json.ok, false);
+    assert.equal(typeof res.json.error, 'string');
+    assert.equal(res.json.error, 'ERROR_502');
+
+    // When err.code is literally 'HTTP_502', normalize to UPSTREAM_BAD_GATEWAY
+    srv.harnessAdapter = {
+      async listSessions() {
+        const err = new Error('HTTP_502');
+        err.code = 'HTTP_502';
+        throw err;
+      }
+    };
+    const res2 = await httpRequest(`${baseUrl}/api/v1/sessions?limit=50`, {
+      headers: { Authorization: 'Bearer agyd-253-token' }
+    });
+    assert.equal(res2.status, 502);
+    assert.equal(res2.json.ok, false);
+    assert.equal(res2.json.error, 'UPSTREAM_BAD_GATEWAY');
+  } finally {
+    await srv.stop();
+  }
+});

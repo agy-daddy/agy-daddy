@@ -550,6 +550,7 @@ export const es: I18nMessages = {
   'errors.pluginsFailed': 'Error al cargar los complementos',
   'errors.settingsFailed': 'Error al cargar ajustes del complemento',
   'errors.doctorFailed': 'Error al cargar el informe de diagnóstico',
+  'errors.badGateway': 'Error de puerta de enlace (502), inténtalo de nuevo más tarde',
   'webAccess.title': 'Canales de acceso',
   'webAccess.currentChannel': 'Canal actual',
   'webAccess.permissionLevel': 'Permiso no loopback',

@@ -1528,4 +1528,40 @@ describe('App optimistic send flow', () => {
     });
     expect(window.localStorage.getItem('agy.web.locale')).toBe('zh-CN');
   });
+
+  it('AGYD-253: formats 502 empty-body/BAD_GATEWAY without raw HTTP_502 and clears bannerError when refresh succeeds', async () => {
+    mocks.listSessions
+      .mockRejectedValueOnce(new ApiError('BAD_GATEWAY', 502, 'BAD_GATEWAY'))
+      .mockResolvedValueOnce({
+        ok: true,
+        sessions: [
+          {
+            cascadeId: 'c-recovered',
+            shortId: 'c-recove',
+            hasTitle: true,
+            titleSource: 'title',
+            title: 'Recovered Session',
+            summary: 'Recovered Session',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            stepCount: 1,
+            lastModifiedTime: '2026-03-27T00:00:00.000Z',
+          },
+        ],
+      });
+
+    renderApp();
+
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Failed to load sessions: Bad gateway (502), please try again later');
+      expect(alert.textContent).not.toContain('HTTP_502');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+    expect(screen.getByTestId('topbar-session-title')).toHaveTextContent('Recovered Session');
+  });
 });

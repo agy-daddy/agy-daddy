@@ -1737,6 +1737,48 @@ export function App() {
           }
           return;
         }
+        if (ev.topic === 'quota:alert@1') {
+          const al =
+            ev.payload && typeof ev.payload === 'object'
+              ? (ev.payload as Record<string, unknown>)
+              : null;
+          if (!al || typeof al.id !== 'string' || !al.id) return;
+          const channels = al.channels && typeof al.channels === 'object'
+            ? (al.channels as Record<string, unknown>)
+            : null;
+          if (channels && channels.web === false) return;
+          const translate = tRef.current;
+          const isCrit = al.severity === 'critical';
+          const poolName = String(al.poolTitle || al.poolId || 'Quota');
+          const winLabel = al.windowKey === 'weekly' ? 'Week' : '5h';
+          const accountPrefix = typeof al.accountLabel === 'string' && al.accountLabel
+            ? `[${al.accountLabel}] `
+            : '';
+          const title = translate(isCrit ? 'quotaAlert.criticalTitle' : 'quotaAlert.warningTitle', {
+            pool: `${accountPrefix}${poolName} (${winLabel})`,
+          });
+          const isLocalShare = al.kind === 'local_share_high';
+          const body = translate(isLocalShare ? 'quotaAlert.localShareBody' : 'quotaAlert.remainingBody', {
+            percent: Number(isLocalShare ? al.usedPercent : al.remainingPercent) || 0,
+            threshold: Number(al.threshold) || 0,
+          });
+          const openQuotaPopover = () => {
+            const btn = document.querySelector('[data-testid="topbar-quota-btn"], [data-unit-id="quota"] button, [data-testid*="quota"]') as HTMLElement | null;
+            btn?.click();
+          };
+          showSidebarToast(`${title} · ${body}`, {
+            actionLabel: translate('quotaAlert.viewAction'),
+            onAction: openQuotaPopover,
+          });
+          notificationManagerRef.current?.notify({
+            id: `quota-alert:${al.id}`,
+            title,
+            body,
+            tag: `agy-quota-alert-${al.id}`,
+            onClick: openQuotaPopover,
+          });
+          return;
+        }
         if (ev.topic === 'host:worktree-sessions-changed@1') {
           const val =
             ev.payload && typeof ev.payload === 'object'

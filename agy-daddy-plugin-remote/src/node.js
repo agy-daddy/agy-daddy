@@ -5360,6 +5360,44 @@ async function activate(host) {
     const enriched = enrichApprovalRecord(payload, latestWorktreeSessions);
     sseBroker.emit('approval.resolved', { approval: enriched });
   });
+  const stopQuotaAlertsStateSub = host.state?.subscribe?.('state:quota.alerts@1', (rawVal) => {
+    sseBroker.emit('state.patch', {
+      key: 'state:quota.alerts@1',
+      value: unwrapStateEntry(rawVal)
+    });
+  });
+  const stopQuotaAlertSub = host.events?.on?.('quota:alert@1', (payload) => {
+    if (!isPlainObject(payload)) return;
+    if (payload.channels && payload.channels.pwa === false) return;
+    sseBroker.emit('quota.alert', { alert: payload });
+    if (config.enablePushNotifications !== false) {
+      const badgeEnabled = config.enableAppBadge !== false;
+      const severityLabel = payload.severity === 'critical' ? '额度告急' : '额度预警';
+      const accountPrefix = payload.accountLabel ? `[${payload.accountLabel}] ` : '';
+      const poolName = payload.poolTitle || payload.poolId || 'Quota';
+      const winLabel = payload.windowKey === 'weekly' ? 'Week' : '5h';
+      const title = `${accountPrefix}${severityLabel} · ${poolName} (${winLabel})`;
+      const countdown = payload.countdownText ? ` · ${payload.countdownText}` : '';
+      const body = payload.kind === 'local_share_high'
+        ? `本机占比 ${payload.usedPercent}%（≥ ${payload.threshold}%）${countdown}`
+        : `剩余 ${payload.remainingPercent}%（≤ ${payload.threshold}%）${countdown}`;
+      void webPush.sendNotification({
+        type: 'quota_alert',
+        alertId: payload.id,
+        severity: payload.severity,
+        kind: payload.kind,
+        poolId: payload.poolId,
+        windowKey: payload.windowKey,
+        url: '/?sheet=telemetry&tab=quota',
+        title,
+        body,
+        tag: `agy-quota-alert-${payload.id}`,
+        badgeEnabled,
+        badgeCount: badgeEnabled ? 1 : 0,
+        unreadCount: badgeEnabled ? 1 : 0
+      }).catch(() => {});
+    }
+  });
   const stopStatusRoute = await host.bridge.registerRoute('/status', async () => {
     await refreshPcWebStatus();
     return serviceMethods.getStatus();
@@ -5484,6 +5522,8 @@ async function activate(host) {
     stopApprovalsStateSub,
     stopApprovalRequestedSub,
     stopApprovalResolvedSub,
+    stopQuotaAlertsStateSub,
+    stopQuotaAlertSub,
     stopWorktreeSub,
     () => { sessionOrgStore.dispose(); },
     () => { remoteProvisioner.dispose(); },

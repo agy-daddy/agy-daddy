@@ -165,6 +165,7 @@ export function WebPetOverlay({
     if (!attn) return [];
     const raw: PetAttentionItem[] = [
       ...(attn.pendingApprovals ?? []),
+      ...(attn.quotaAlerts ?? []),
       ...(attn.errors ?? []),
       ...(attn.unreadReplies ?? []),
       ...(attn.activeBubble ? [attn.activeBubble] : []),
@@ -402,7 +403,8 @@ export function WebPetOverlay({
     activeBubble &&
       (activeBubble.priority === 'high' ||
         activeBubble.requiresAction ||
-        activeBubble.kind === 'approval'),
+        activeBubble.kind === 'approval' ||
+        (activeBubble.kind === 'quota-alert' && activeBubble.severity === 'critical')),
   );
 
   const badgeLabel =
@@ -410,9 +412,12 @@ export function WebPetOverlay({
       ? activeBubble.interactionType === 'askQuestion'
         ? t('pet.askQuestionBadge')
         : t('pet.approvalBadge')
-      : activeBubble?.kind === 'error'
-        ? t('pet.errorBadge')
-        : t('pet.replyBadge');
+      : activeBubble?.kind === 'quota-alert'
+        ? activeBubble.badge ||
+          (activeBubble.severity === 'critical' ? t('pet.quotaCriticalBadge') : t('pet.quotaWarnBadge'))
+        : activeBubble?.kind === 'error'
+          ? t('pet.errorBadge')
+          : t('pet.replyBadge');
 
   const statusText =
     petState.motion.animState === 'sleeping'
@@ -474,9 +479,11 @@ export function WebPetOverlay({
                 )}
                 <span
                   className={`${styles.bubbleBadge} ${
-                    activeBubble.kind === 'approval'
+                    activeBubble.kind === 'approval' ||
+                    (activeBubble.kind === 'quota-alert' && activeBubble.severity !== 'critical')
                       ? styles.bubbleBadgeApproval
-                      : activeBubble.kind === 'error'
+                      : activeBubble.kind === 'error' ||
+                          (activeBubble.kind === 'quota-alert' && activeBubble.severity === 'critical')
                         ? styles.bubbleBadgeError
                         : ''
                   }`}

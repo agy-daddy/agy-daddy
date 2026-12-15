@@ -1357,5 +1357,13 @@ export const it: I18nMessages = {
   'popover.quotaAccountCached': 'In cache',
   'popover.quotaAccountNone': 'Nessun dato',
   'popover.quotaAccountResetPassed': 'Reset superato; cambia account o associa un profilo CLI',
-  'popover.quotaAccountNoSnapshot': 'Nessun dato quota per questo account'
+  'popover.quotaAccountNoSnapshot': 'Nessun dato quota per questo account',
+  'quotaAlert.viewAction': 'Vedi quota',
+  'quotaAlert.warningTitle': 'Avviso quota · {pool}',
+  'quotaAlert.criticalTitle': 'Quota critica · {pool}',
+  'quotaAlert.remainingBody': '{percent}% rimanente (≤ {threshold}%)',
+  'quotaAlert.localShareBody': 'Quota locale {percent}% (≥ {threshold}%)',
+  'quotaAlert.dismiss': 'Ignora',
+  'pet.quotaWarnBadge': 'Avviso quota',
+  'pet.quotaCriticalBadge': 'Quota critica'
 };

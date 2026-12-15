@@ -850,5 +850,11 @@ export const pt: I18nMessages = {
   'telemetry.accountCached': 'Em cache',
   'telemetry.accountNone': 'Sem dados',
   'telemetry.accountResetPassed': 'Reinício passado; troque de conta ou vincule um perfil CLI',
-  'telemetry.accountNoSnapshot': 'Sem dados de cota para esta conta'
+  'telemetry.accountNoSnapshot': 'Sem dados de cota para esta conta',
+  'quotaAlert.viewAction': 'Ver cota',
+  'quotaAlert.warningTitle': 'Alerta de cota · {pool}',
+  'quotaAlert.criticalTitle': 'Cota crítica · {pool}',
+  'quotaAlert.remainingBody': '{percent}% restante (≤ {threshold}%)',
+  'quotaAlert.localShareBody': 'Uso local {percent}% (≥ {threshold}%)',
+  'quotaAlert.dismiss': 'Dispensar'
 };

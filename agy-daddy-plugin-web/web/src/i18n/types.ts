@@ -1424,6 +1424,14 @@ export interface I18nMessages {
   'popover.quotaAccountNone': string;
   'popover.quotaAccountResetPassed': string;
   'popover.quotaAccountNoSnapshot': string;
+  'quotaAlert.viewAction': string;
+  'quotaAlert.warningTitle': string;
+  'quotaAlert.criticalTitle': string;
+  'quotaAlert.remainingBody': string;
+  'quotaAlert.localShareBody': string;
+  'quotaAlert.dismiss': string;
+  'pet.quotaWarnBadge': string;
+  'pet.quotaCriticalBadge': string;
 }
 
 export type I18nKey = keyof I18nMessages;

@@ -2059,13 +2059,15 @@ export type PetRoamMode = 'none' | 'bottom-edge' | 'screen-edges' | 'free-workar
 
 export interface PetAttentionItem {
   id: string;
-  kind: 'approval' | 'reply' | 'error';
+  kind: 'approval' | 'quota-alert' | 'reply' | 'error';
   cascadeId: string;
   sessionTitle: string;
   stepIndex?: number;
   interactionType?: string;
   requiresAction?: boolean;
   priority?: 'high' | 'normal';
+  severity?: 'warning' | 'critical';
+  badge?: string;
   summary: string;
   timestamp?: number;
   createdAt?: number;
@@ -2096,6 +2098,7 @@ export interface PetBusState {
   };
   attention: {
     pendingApprovals: PetAttentionItem[];
+    quotaAlerts?: PetAttentionItem[];
     unreadReplies: PetAttentionItem[];
     errors?: PetAttentionItem[];
     activeBubble: PetAttentionItem | null;

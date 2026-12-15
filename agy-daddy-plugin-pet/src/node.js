@@ -46,15 +46,62 @@ function getCustomThemesDir(host) {
   return path.join(stateDir, 'plugin-data', host.pluginId, 'custom-themes');
 }
 
-function buildOrderedAttentionQueue(pendingApprovals = [], errors = [], unreadReplies = []) {
+function buildOrderedAttentionQueue(pendingApprovals = [], quotaAlerts = [], errors = [], unreadReplies = []) {
   const seen = new Set();
   const queue = [];
-  for (const item of [...pendingApprovals, ...errors, ...unreadReplies]) {
+  const sortedQuotaAlerts = [...(Array.isArray(quotaAlerts) ? quotaAlerts : [])].sort((a, b) => {
+    const rankA = a?.severity === 'critical' ? 0 : 1;
+    const rankB = b?.severity === 'critical' ? 0 : 1;
+    return rankA - rankB;
+  });
+  for (const item of [...pendingApprovals, ...sortedQuotaAlerts, ...errors, ...unreadReplies]) {
     if (!item || !item.id || seen.has(item.id)) continue;
     seen.add(item.id);
     queue.push(item);
   }
   return queue;
+}
+
+function formatQuotaAlertTitle(alert) {
+  const pool = String(alert?.poolTitle || alert?.poolId || 'Quota').trim();
+  const win = alert?.windowKey === 'weekly' ? 'Week' : '5h';
+  const account = String(alert?.accountLabel || '').trim();
+  const base = `${pool} (${win})`;
+  return account ? `[${account}] ${base}` : base;
+}
+
+function formatQuotaAlertSummary(alert) {
+  const countdown = alert?.countdownText ? ` · ${alert.countdownText}` : '';
+  if (alert?.kind === 'local_share_high') {
+    return `本机占比 ${alert.usedPercent}% (≥${alert.threshold}%)${countdown}`;
+  }
+  return `剩余 ${alert?.remainingPercent ?? '--'}% (≤${alert?.threshold ?? '--'}%)${countdown}`;
+}
+
+function toPetQuotaAlertItem(alert) {
+  const isCritical = alert?.severity === 'critical';
+  return {
+    id: String(alert.id),
+    kind: 'quota-alert',
+    severity: isCritical ? 'critical' : 'warning',
+    alertKind: alert.kind || 'quota_low',
+    cascadeId: `quota:${alert.accountId || 'default'}:${alert.poolId || 'pool'}`,
+    sessionTitle: formatQuotaAlertTitle(alert),
+    summary: formatQuotaAlertSummary(alert),
+    badge: isCritical ? '额度告急' : '额度预警',
+    priority: isCritical ? 'high' : 'normal',
+    requiresAction: isCritical,
+    poolId: alert.poolId || '',
+    windowKey: alert.windowKey || '5h',
+    remainingPercent: alert.remainingPercent ?? null,
+    usedPercent: alert.usedPercent ?? null,
+    threshold: alert.threshold ?? null,
+    accountId: alert.accountId || 'default',
+    accountLabel: alert.accountLabel || '',
+    countdownText: alert.countdownText || '',
+    resetTimeText: alert.resetTimeText || '',
+    timestamp: Number(alert.triggeredAt) || Date.now()
+  };
 }
 
 const VALID_DISPLAY_MODES = ['both', 'desktop-only', 'web-only', 'none'];
@@ -170,6 +217,20 @@ async function activate(host, options = {}) {
   let modelCatalogFetchedAt = 0;
   let modelCatalogInFlight = false;
   let lastCatalogMissRefreshAt = 0;
+  /** @type {any[]} */
+  let rawQuotaAlerts = [];
+
+  function syncQuotaAlertsFromState(val) {
+    const list = Array.isArray(val?.alerts) ? val.alerts : Array.isArray(val) ? val : [];
+    rawQuotaAlerts = list.filter((item) => item && typeof item === 'object' && item.id && item.channels?.pet !== false);
+  }
+
+  try {
+    const initQuotaAlerts = host.state?.get?.('state:quota.alerts@1');
+    if (initQuotaAlerts && typeof /** @type {any} */ (initQuotaAlerts).then !== 'function') {
+      syncQuotaAlertsFromState(initQuotaAlerts);
+    }
+  } catch {}
 
   async function refreshModelCatalog(force = false) {
     if (disposed || modelCatalogInFlight) return;
@@ -256,7 +317,14 @@ async function activate(host, options = {}) {
         lastErrorBySession.delete(cid);
       }
     }
+    const activeQuotaAlertIds = new Set(rawQuotaAlerts.map((a) => String(a.id)));
     for (const bid of ackedBubbleIds) {
+      if (bid.startsWith('quota-alert:')) {
+        if (!activeQuotaAlertIds.has(bid)) {
+          ackedBubbleIds.delete(bid);
+        }
+        continue;
+      }
       const sep = bid.indexOf(':');
       if (sep > 0) {
         const cid = bid.slice(0, sep);
@@ -555,7 +623,11 @@ async function activate(host, options = {}) {
     });
     const speedFactor = smoother.push(motionRaw.rawSpeedFactor);
 
-    const queue = buildOrderedAttentionQueue(pendingApprovals, errors, unreadReplies);
+    const quotaAlerts = rawQuotaAlerts
+      .filter((alert) => alert && alert.id && !ackedBubbleIds.has(String(alert.id)))
+      .map((alert) => toPetQuotaAlertItem(alert));
+
+    const queue = buildOrderedAttentionQueue(pendingApprovals, quotaAlerts, errors, unreadReplies);
     let activeIndex = -1;
     if (queue.length === 0) {
       selectedDesktopBubbleId = null;
@@ -604,6 +676,7 @@ async function activate(host, options = {}) {
         },
         attention: {
           pendingApprovals,
+          quotaAlerts,
           unreadReplies,
           errors,
           activeBubble,
@@ -722,14 +795,19 @@ async function activate(host, options = {}) {
       const bubble = petState.attention.activeBubble;
       const isImportant = Boolean(
         bubble &&
-        (bubble.priority === 'high' || bubble.requiresAction || bubble.kind === 'approval')
+        (bubble.priority === 'high' ||
+          bubble.requiresAction ||
+          bubble.kind === 'approval' ||
+          (bubble.kind === 'quota-alert' && bubble.severity === 'critical'))
       );
       const badge = bubble
         ? bubble.kind === 'approval'
           ? (bubble.interactionType === 'askQuestion' ? '需要回复' : '需要审批')
-          : bubble.kind === 'error'
-            ? '异常'
-            : '新回复'
+          : bubble.kind === 'quota-alert'
+            ? (bubble.badge || (bubble.severity === 'critical' ? '额度告急' : '额度预警'))
+            : bubble.kind === 'error'
+              ? '异常'
+              : '新回复'
         : undefined;
       await overlayHandle.updateState({
         animState: petState.motion.animState,
@@ -740,8 +818,10 @@ async function activate(host, options = {}) {
         bubble: bubble
           ? {
               id: bubble.id,
-              kind: bubble.kind,
-              title: bubble.sessionTitle ? `[${bubble.sessionTitle}]` : '会话动态',
+              kind: bubble.kind === 'quota-alert' ? 'info' : bubble.kind,
+              title: bubble.kind === 'quota-alert'
+                ? (bubble.sessionTitle || '配额预警')
+                : (bubble.sessionTitle ? `[${bubble.sessionTitle}]` : '会话动态'),
               subtitle: bubble.summary,
               badge,
               important: isImportant,
@@ -793,6 +873,7 @@ async function activate(host, options = {}) {
       const attn = curState.attention;
       const queue = buildOrderedAttentionQueue(
         attn.pendingApprovals,
+        attn.quotaAlerts,
         attn.errors,
         attn.unreadReplies
       );
@@ -815,6 +896,7 @@ async function activate(host, options = {}) {
         const attn = curState.attention;
         const queue = buildOrderedAttentionQueue(
           attn.pendingApprovals,
+          attn.quotaAlerts,
           attn.errors,
           attn.unreadReplies
         );
@@ -1140,6 +1222,23 @@ async function activate(host, options = {}) {
       readStateSnapshot = val && typeof val === 'object' ? val : {};
       void syncOutputs(false);
     }),
+    host.state.subscribe('state:quota.alerts@1', (val) => {
+      syncQuotaAlertsFromState(val);
+      void syncOutputs(true);
+    }),
+    typeof host.events?.on === 'function'
+      ? host.events.on('quota:alert@1', (/** @type {any} */ payload) => {
+          if (!payload || typeof payload !== 'object' || !payload.id) return;
+          if (payload.channels?.pet === false) return;
+          const idx = rawQuotaAlerts.findIndex((a) => a.id === payload.id);
+          if (idx >= 0) {
+            rawQuotaAlerts[idx] = payload;
+          } else {
+            rawQuotaAlerts = [...rawQuotaAlerts, payload];
+          }
+          void syncOutputs(true);
+        })
+      : () => {},
     host.settings.onChange(async (nextValues, changedKeys) => {
       if (!syncingDisplayMode && Array.isArray(changedKeys) && nextValues && typeof nextValues === 'object') {
         if (changedKeys.includes('displayMode')) {

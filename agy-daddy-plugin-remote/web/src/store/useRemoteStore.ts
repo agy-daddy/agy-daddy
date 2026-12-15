@@ -130,6 +130,25 @@ const ORCH_ACTIVE_MASTER_KEY = 'agy_remote_orch_master_v1';
 const EMPTY_PINS: SessionPins = { sessions: [], projects: [], groups: [] };
 const EMPTY_ZONE_ORDER: ZoneOrder = { pinned: [], normal: [] };
 
+export interface QuotaAlertItem {
+  id: string;
+  kind: 'quota_low' | 'local_share_high';
+  severity: 'warning' | 'critical';
+  accountId: string;
+  accountLabel: string;
+  poolId: string;
+  poolTitle: string;
+  windowKey: '5h' | 'weekly';
+  remainingPercent: number;
+  usedPercent: number;
+  threshold: number;
+  resetTimeText?: string;
+  countdownText?: string;
+  channels?: { pwa?: boolean; web?: boolean; pet?: boolean };
+  triggeredAt?: number;
+  cycleKey?: string;
+}
+
 export interface ToastAction {
   label: string;
   onAction: () => void;
@@ -222,6 +241,7 @@ export interface RemoteState {
   hostApprovals: HostApprovalRecord[];
   hostApprovalPolicy: HostApprovalPolicy | null;
   activeHostApprovalId: string | null;
+  quotaAlerts: QuotaAlertItem[];
 }
 
 const PIN_ENABLED_HINT_KEY = 'agy_remote_pin_enabled';
@@ -875,7 +895,8 @@ export class RemoteStoreController {
       inspectTargetFile: '',
       hostApprovals: [],
       hostApprovalPolicy: null,
-      activeHostApprovalId: null
+      activeHostApprovalId: null,
+      quotaAlerts: []
     };
 
     configureApiClient({
@@ -1135,6 +1156,7 @@ export class RemoteStoreController {
       onProjectJob: (payload) => this.handleProjectJob(payload),
       onApprovalRequested: (payload) => this.handleHostApprovalRequested(payload),
       onApprovalResolved: (payload) => this.handleHostApprovalResolved(payload),
+      onQuotaAlert: (payload) => this.handleQuotaAlert(payload),
       onAuthRevoked: () => this.handleAuthRevoked()
     });
 
@@ -3555,6 +3577,11 @@ export class RemoteStoreController {
         permissionInfo: nextInfo,
         ...(nextBootstrap ? { bootstrap: nextBootstrap } : {})
       });
+    } else if (key === 'state:quota.alerts@1' && val) {
+      const rawList = Array.isArray(val.alerts) ? (val.alerts as QuotaAlertItem[]) : [];
+      this.setState({
+        quotaAlerts: rawList.filter((item) => item && item.id && item.channels?.pwa !== false)
+      });
     } else if (key === 'state:host.locale@1' && val) {
       const nextLocale = normalizeLocale(val.bcp47 || val.locale || val.lang);
       if (nextLocale) {
@@ -4581,6 +4608,56 @@ export class RemoteStoreController {
           ? this.t('hostApproval.resolvedByChannel', { channel })
           : this.t('hostApproval.alreadyResolved');
       this.showToast(msg);
+    }
+  }
+
+  private handleQuotaAlert(payload: Record<string, unknown>): void {
+    const raw = (payload.alert && typeof payload.alert === 'object'
+      ? payload.alert
+      : payload) as Partial<QuotaAlertItem>;
+    if (!raw || typeof raw.id !== 'string' || !raw.id) return;
+    if (raw.channels && raw.channels.pwa === false) return;
+    const item = raw as QuotaAlertItem;
+    const nextList = [
+      item,
+      ...this.state.quotaAlerts.filter((a) => a.id !== item.id)
+    ];
+    this.setState({ quotaAlerts: nextList });
+
+    const poolName = item.poolTitle || item.poolId || 'Quota';
+    const winLabel = item.windowKey === 'weekly' ? 'Week' : '5h';
+    const prefix = item.accountLabel ? `[${item.accountLabel}] ` : '';
+    const titleKey = item.severity === 'critical' ? 'quotaAlert.criticalTitle' : 'quotaAlert.warningTitle';
+    const bodyKey = item.kind === 'local_share_high' ? 'quotaAlert.localShareBody' : 'quotaAlert.remainingBody';
+    const title = this.t(titleKey, { pool: `${prefix}${poolName} (${winLabel})` });
+    const body = this.t(bodyKey, {
+      percent: item.kind === 'local_share_high' ? item.usedPercent : item.remainingPercent,
+      threshold: item.threshold
+    });
+    this.showToast(`${title} · ${body}`, 5000, {
+      label: this.t('quotaAlert.viewAction'),
+      onAction: () => {
+        this.setState({ activeSheet: 'telemetry', telemetryTab: 'quota' });
+      }
+    });
+  }
+
+  public dismissQuotaAlert(alertId: string): void {
+    const clean = String(alertId || '').trim();
+    if (!clean) return;
+    this.setState({
+      quotaAlerts: this.state.quotaAlerts.filter((a) => a.id !== clean)
+    });
+    const token = this.state.token;
+    if (typeof fetch === 'function' && token) {
+      void fetch('/api/plugins/quota/alerts/dismiss', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ id: clean })
+      }).catch(() => {});
     }
   }
 

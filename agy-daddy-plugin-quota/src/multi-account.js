@@ -109,7 +109,11 @@ function hasSnapshotResetPassed(snapshot, nowMs = Date.now()) {
   if (!snapshot || typeof snapshot !== 'object') return false;
   const checkBucket = (b) => {
     if (!b || typeof b !== 'object') return false;
-    const raw = b.resetTime || b.reset_time;
+    const atMs = Number(b.resetAtMs);
+    if (Number.isFinite(atMs) && atMs > 0) {
+      return atMs <= nowMs;
+    }
+    const raw = b.resetTimeIso || b.resetTime || b.reset_time;
     if (typeof raw !== 'string' || !raw.trim()) return false;
     const ts = Date.parse(raw);
     return Number.isFinite(ts) && ts <= nowMs;

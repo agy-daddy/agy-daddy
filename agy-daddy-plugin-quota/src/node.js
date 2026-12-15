@@ -249,6 +249,7 @@ async function activate(host, options = {}) {
   let vaultState = { accounts: [], activeSession: null };
   let storedAccountStore = { snapshots: {}, bindings: {} };
   let discoveredProfiles = [];
+  let latestSnapshotAccountKey = '';
   const profileResults = new Map();
   const profileBackoffs = new Map();
   let inflightAccountsRefresh = null;
@@ -278,20 +279,23 @@ async function activate(host, options = {}) {
     } catch {}
   }
 
-  function resolveActiveAccountKey() {
-    const fromSession = vaultState?.activeSession?.email;
+  function resolveActiveAccountKey(state = vaultState) {
+    const fromSession = state?.activeSession?.email;
     if (typeof fromSession === 'string' && fromSession.trim()) return fromSession.trim().toLowerCase();
-    const activeVault = Array.isArray(vaultState?.accounts)
-      ? vaultState.accounts.find((a) => a.isActive)
+    const activeVault = Array.isArray(state?.accounts)
+      ? state.accounts.find((a) => a.isActive)
       : null;
     if (activeVault?.email) return String(activeVault.email).trim().toLowerCase();
     if (activeVault?.id) return String(activeVault.id).trim().toLowerCase();
     return '';
   }
 
-  function archiveActiveSnapshot(snapshot, nowMs) {
+  function archiveActiveSnapshot(snapshot, nowMs, explicitKey) {
     if (!isValidQuotaSnapshot(snapshot)) return;
-    const key = resolveActiveAccountKey();
+    if (snapshot.source === 'none' || snapshot.source === 'cached') return;
+    const key = typeof explicitKey === 'string' && explicitKey.trim()
+      ? explicitKey.trim().toLowerCase()
+      : resolveActiveAccountKey();
     if (!key) return;
     storedAccountStore.snapshots[key] = sanitizeArchiveSnapshot({ ...snapshot, updatedAt: snapshot.updatedAt || nowMs });
     void writeAccountSnapshotsStore();
@@ -300,6 +304,15 @@ async function activate(host, options = {}) {
   function attachAccountsToSnapshot(snapshot, nowMs, localeOverride) {
     if (!snapshot || typeof snapshot !== 'object') return snapshot;
     const targetLocale = resolveNodeLocale(localeOverride || snapshot.locale);
+    const currentActiveKey = resolveActiveAccountKey();
+    const snapOwnerKey = typeof snapshot.activeAccountKey === 'string' && snapshot.activeAccountKey.trim()
+      ? snapshot.activeAccountKey.trim().toLowerCase()
+      : latestSnapshotAccountKey;
+    const isLiveActiveSnapshot =
+      isValidQuotaSnapshot(snapshot) &&
+      snapshot.source !== 'cached' &&
+      snapshot.source !== 'none' &&
+      (!currentActiveKey || !snapOwnerKey || snapOwnerKey === currentActiveKey);
     snapshot.accounts = buildMultiAccountEntries({
       vaultState,
       discoveredProfiles,
@@ -307,7 +320,7 @@ async function activate(host, options = {}) {
       storedSnapshots: storedAccountStore.snapshots,
       profileResults,
       profileBackoffs,
-      activeSnapshot: snapshot,
+      activeSnapshot: isLiveActiveSnapshot ? snapshot : null,
       locale: targetLocale,
       nowMs,
       showAllVaultAccounts: currentSettings.showAllVaultAccounts
@@ -553,6 +566,13 @@ async function activate(host, options = {}) {
     }
 
     latestSnapshot = incoming;
+    if (incoming.source !== 'none' && incoming.source !== 'cached') {
+      if (typeof incoming.activeAccountKey === 'string' && incoming.activeAccountKey.trim()) {
+        latestSnapshotAccountKey = incoming.activeAccountKey.trim().toLowerCase();
+      }
+    } else {
+      latestSnapshotAccountKey = '';
+    }
     if (incoming.backoff?.active && incomingBackoffUntil > nowMs) {
       backoffState = toBackoffState(incoming.backoff, nowMs);
     } else if (incoming.backoff === null || incoming.backoff?.active === false) {
@@ -593,6 +613,11 @@ async function activate(host, options = {}) {
     latestSnapshot = cachedHostLocale && initialPassive.locale !== cachedHostLocale
       ? localizeQuotaSnapshot(initialPassive, cachedHostLocale, initNowMs)
       : initialPassive;
+    if (typeof initialPassive.activeAccountKey === 'string' && initialPassive.activeAccountKey.trim()) {
+      latestSnapshotAccountKey = initialPassive.activeAccountKey.trim().toLowerCase();
+    } else if (latestSnapshot.source !== 'none' && latestSnapshot.source !== 'cached') {
+      latestSnapshotAccountKey = resolveActiveAccountKey();
+    }
     attachAccountsToSnapshot(latestSnapshot, initNowMs, cachedHostLocale);
     const restored = toBackoffState(initialPassive.backoff, initNowMs);
     if (restored && restored.backoffUntilMs > initNowMs) {
@@ -603,10 +628,49 @@ async function activate(host, options = {}) {
   const stopVaultSub = typeof host.state?.subscribe === 'function'
     ? await Promise.resolve(host.state.subscribe(VAULT_STATE_KEY, (raw) => {
         if (disposed) return;
-        vaultState = normalizeVaultState(raw);
-        if (isValidQuotaSnapshot(latestSnapshot)) {
-          const nowMs = Date.now();
-          archiveActiveSnapshot(latestSnapshot, nowMs);
+        const prevActiveKey = resolveActiveAccountKey(vaultState);
+        const nextVaultState = normalizeVaultState(raw);
+        const nextActiveKey = resolveActiveAccountKey(nextVaultState);
+        const switched = Boolean(prevActiveKey && nextActiveKey && prevActiveKey !== nextActiveKey);
+        const nowMs = nowFn();
+
+        // Archive existing live snapshot strictly under its own account key BEFORE switching active account
+        if (isValidQuotaSnapshot(latestSnapshot) && latestSnapshot.source !== 'none' && latestSnapshot.source !== 'cached') {
+          const ownerKey = latestSnapshotAccountKey || prevActiveKey || nextActiveKey;
+          if (ownerKey && (!switched || ownerKey !== nextActiveKey)) {
+            archiveActiveSnapshot(latestSnapshot, nowMs, ownerKey);
+            if (!latestSnapshotAccountKey) {
+              latestSnapshotAccountKey = ownerKey;
+            }
+          }
+        }
+
+        vaultState = nextVaultState;
+
+        if (switched) {
+          const targetLocale = resolveNodeLocale(latestSnapshot?.locale);
+          const nextCached = nextActiveKey ? storedAccountStore.snapshots[nextActiveKey] : null;
+          if (nextCached && Array.isArray(nextCached.pools) && nextCached.pools.length > 0) {
+            const locCached = localizeQuotaSnapshot(nextCached, targetLocale, nowMs);
+            latestSnapshot = {
+              ...locCached,
+              source: 'cached',
+              stale: true,
+              activeAccountKey: nextActiveKey,
+              accountsUpdatedAt: nowMs
+            };
+          } else {
+            const emptySnap = buildModelQuotaSnapshot({ nowMs, locale: targetLocale });
+            emptySnap.source = 'none';
+            emptySnap.activeAccountKey = nextActiveKey;
+            emptySnap.accountsUpdatedAt = nowMs;
+            latestSnapshot = emptySnap;
+          }
+          latestSnapshotAccountKey = '';
+          attachAccountsToSnapshot(latestSnapshot, nowMs, targetLocale);
+          try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
+        } else if (isValidQuotaSnapshot(latestSnapshot)) {
+          latestSnapshot = { ...latestSnapshot, accountsUpdatedAt: nowMs };
           attachAccountsToSnapshot(latestSnapshot, nowMs);
           try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
         }
@@ -671,6 +735,7 @@ async function activate(host, options = {}) {
     }
     if (latestSnapshot?.source === 'cli') {
       latestSnapshot = null;
+      latestSnapshotAccountKey = '';
       backoffState = null;
       lastPersistedSnapshotSig = '';
     }
@@ -761,8 +826,11 @@ async function activate(host, options = {}) {
         state: 'ok',
         version: cliRes.version || null
       };
+      const activeKey = resolveActiveAccountKey();
+      snapshot.activeAccountKey = activeKey || null;
+      latestSnapshotAccountKey = activeKey;
       applyLocalShareToSnapshot(snapshot, nowMs, { locale: snapLocale });
-      archiveActiveSnapshot(snapshot, nowMs);
+      archiveActiveSnapshot(snapshot, nowMs, activeKey);
       attachAccountsToSnapshot(snapshot, nowMs, snapLocale);
       backoffState = null;
       latestSnapshot = snapshot;
@@ -863,8 +931,11 @@ async function activate(host, options = {}) {
     if (consentMeta) {
       snapshot.cliConsent = consentMeta;
     }
+    const activeKey = resolveActiveAccountKey();
+    snapshot.activeAccountKey = activeKey || null;
+    latestSnapshotAccountKey = activeKey;
     applyLocalShareToSnapshot(snapshot, nowMs, { locale: snapLocale });
-    archiveActiveSnapshot(snapshot, nowMs);
+    archiveActiveSnapshot(snapshot, nowMs, activeKey);
     attachAccountsToSnapshot(snapshot, nowMs, snapLocale);
     backoffState = null;
     latestSnapshot = snapshot;
@@ -1061,6 +1132,7 @@ async function activate(host, options = {}) {
       cliSignInHold = false;
       cliSignInHoldMessage = '';
       await writeConsentState(cliConsentAt);
+      syncLowFreqRefreshTimer();
       const snapshot = isCliActive()
         ? await refreshQuota({ nowMs, force: true })
         : null;
@@ -1076,6 +1148,7 @@ async function activate(host, options = {}) {
 
     if (action === 'decline') {
       clearCliRuntimeState({ clearConsent: true });
+      syncLowFreqRefreshTimer();
       const snapshot = await refreshQuota({ nowMs, force: true, forceRpc: true });
       return {
         ok: true,
@@ -1107,7 +1180,7 @@ async function activate(host, options = {}) {
   function syncLowFreqRefreshTimer() {
     clearLowFreqRefreshTimer();
     if (disposed) return;
-    if (!currentSettings.showAllVaultAccounts || currentSettings.inactiveAccountRefreshMode !== 'low_freq') {
+    if (!currentSettings.showAllVaultAccounts || currentSettings.inactiveAccountRefreshMode !== 'low_freq' || !isCliActive()) {
       return;
     }
     lowFreqRefreshTimer = setInterval(() => {
@@ -1115,7 +1188,7 @@ async function activate(host, options = {}) {
         clearLowFreqRefreshTimer();
         return;
       }
-      if (!currentSettings.showAllVaultAccounts || currentSettings.inactiveAccountRefreshMode !== 'low_freq') {
+      if (!currentSettings.showAllVaultAccounts || currentSettings.inactiveAccountRefreshMode !== 'low_freq' || !isCliActive()) {
         clearLowFreqRefreshTimer();
         return;
       }
@@ -1135,6 +1208,7 @@ async function activate(host, options = {}) {
         currentSettings = normalizeQuotaSettings(nextValues);
 
         if (
+          prevEnabled !== currentSettings.quotaUsageEnabled ||
           prevShowAll !== currentSettings.showAllVaultAccounts ||
           prevInactiveMode !== currentSettings.inactiveAccountRefreshMode
         ) {
@@ -1254,8 +1328,9 @@ async function activate(host, options = {}) {
       const profiles = await refreshDiscoveredProfiles();
       const activeKey = resolveActiveAccountKey();
 
-      // Determine which profiles to refresh
-      const candidateProfiles = profiles.filter((p) => p.hasCredentials);
+      // Enforce CLI data source toggle & explicit user consent before spawning any isolated profile subprocess
+      const cliAllowed = isCliActive();
+      const candidateProfiles = cliAllowed ? profiles.filter((p) => p.hasCredentials) : [];
       const targets = candidateProfiles.filter((prof) => {
         if (opts.accountId) {
           const targetId = String(opts.accountId).trim().toLowerCase();
@@ -1349,6 +1424,7 @@ async function activate(host, options = {}) {
       await writeAccountSnapshotsStore();
       if (!isValidQuotaSnapshot(latestSnapshot)) {
         latestSnapshot = buildModelQuotaSnapshot({ nowMs, locale: targetLocale });
+        latestSnapshot.source = 'none';
       } else {
         latestSnapshot = { ...latestSnapshot };
       }
@@ -1357,6 +1433,7 @@ async function activate(host, options = {}) {
       await persistSnapshot(latestSnapshot);
       return {
         ok: true,
+        ...(cliAllowed ? {} : { skippedCli: true, cliConsent: getConsentMeta() }),
         accounts: latestSnapshot.accounts || [],
         snapshot: latestSnapshot
       };

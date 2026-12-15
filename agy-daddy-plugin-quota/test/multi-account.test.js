@@ -265,7 +265,11 @@ test('multi-account state machine: zero-error degradation, snapshot archiving, r
     ],
     activeSession: { authenticated: true, email: 'active@example.com', tier: 'pro' }
   };
-  const multi = createFakeHost({ vaultState });
+  const multi = createFakeHost({
+    vaultState,
+    settings: { quotaUsageEnabled: true, showAllVaultAccounts: true }
+  });
+  multi.storageMap.set('cli-consent.json', { quotaUsageConsentAt: nowMs - 1000 });
   multi.storageMap.set('account-snapshots.json', {
     snapshots: {
       'cached@example.com': {
@@ -300,7 +304,7 @@ test('multi-account state machine: zero-error degradation, snapshot archiving, r
       maxConcurrent = Math.max(maxConcurrent, curConcurrent);
       await new Promise((r) => setTimeout(r, 10));
       curConcurrent--;
-      if (profileHome.includes('ratelimited-extra')) {
+      if (String(profileHome || '').includes('ratelimited-extra')) {
         return { ok: false, status: 'error', statusCode: 429, failureKind: 'rate-limited', error: '429 Too Many Requests' };
       }
       return {
@@ -312,7 +316,7 @@ test('multi-account state machine: zero-error degradation, snapshot archiving, r
     }
   });
 
-  await multi.services.get('quota').refresh({ nowMs });
+  await multi.services.get('quota').refresh({ nowMs, forceRpc: true });
   const refreshRes = await multi.routes.get('/refresh-accounts')({ nowMs });
   assert.equal(refreshRes.ok, true);
   assert.equal(maxConcurrent <= 2, true);
@@ -509,8 +513,9 @@ test('inactiveAccountRefreshMode wires on_open (with cooldown), manual, and low_
   };
   const fake = createFakeHost({
     vaultState,
-    settings: { showAllVaultAccounts: true, inactiveAccountRefreshMode: 'low_freq' }
+    settings: { quotaUsageEnabled: true, showAllVaultAccounts: true, inactiveAccountRefreshMode: 'low_freq' }
   });
+  fake.storageMap.set('cli-consent.json', { quotaUsageConsentAt: currentNowMs - 1000 });
   fake.host.settings.onChange = (cb) => {
     settingsChangeCb = cb;
     return () => { settingsChangeCb = null; };
@@ -544,7 +549,7 @@ test('inactiveAccountRefreshMode wires on_open (with cooldown), manual, and low_
   // Switching mode to manual stops low_freq timer
   const countBeforeManual = cliFetchCount;
   assert.equal(typeof settingsChangeCb, 'function');
-  settingsChangeCb({ showAllVaultAccounts: true, inactiveAccountRefreshMode: 'manual' });
+  settingsChangeCb({ quotaUsageEnabled: true, showAllVaultAccounts: true, inactiveAccountRefreshMode: 'manual' });
   currentNowMs += 20 * 60 * 1000;
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(cliFetchCount, countBeforeManual, 'switching to manual must stop low_freq background timer');
@@ -711,4 +716,203 @@ test('inactiveAccountRefreshMode wires on_open (with cooldown), manual, and low_
   }
 
   dispose();
+});
+
+test('vault account switch archives old active snapshot under old account only and never misattributes to new account', async () => {
+  await deactivate();
+
+  let currentNowMs = Date.parse('2026-12-15T10:00:00Z');
+  let activeRpcFraction = 0.91;
+  const fake = createFakeHost({
+    vaultState: {
+      accounts: [
+        { id: 'acc-a', email: 'a@example.com', label: 'Account A', tier: 'ultra', isActive: true },
+        { id: 'acc-b', email: 'b@example.com', label: 'Account B', tier: 'pro', isActive: false }
+      ],
+      activeSession: { authenticated: true, email: 'a@example.com', tier: 'ultra' }
+    }
+  });
+  fake.host.rpc.call = async (method) => {
+    if (method === 'RetrieveUserQuotaSummary') {
+      return {
+        groups: [
+          {
+            groupId: 'shared_gemini_main',
+            displayName: 'Gemini',
+            buckets: [
+              {
+                id: 'g5h',
+                windowMinutes: 300,
+                remainingFraction: activeRpcFraction,
+                resetTime: '2026-12-15T10:30:00Z'
+              }
+            ]
+          }
+        ]
+      };
+    }
+    return null;
+  };
+
+  await activate(fake.host, {
+    now: () => currentNowMs,
+    discoverProfilesFn: async () => []
+  });
+
+  // 1. Refresh while A is active -> archives under a@example.com only
+  await fake.services.get('quota').refresh({ nowMs: currentNowMs });
+  let store = fake.storageMap.get('account-snapshots.json');
+  assert.deepEqual(Object.keys(store.snapshots), ['a@example.com']);
+  assert.equal(store.snapshots['a@example.com'].tightestFraction, 0.91);
+
+  // 2. Switch Vault active account from A -> B without refreshing B yet
+  currentNowMs = Date.parse('2026-12-15T10:05:00Z');
+  fake.host.state.set(VAULT_STATE_KEY, {
+    accounts: [
+      { id: 'acc-a', email: 'a@example.com', label: 'Account A', tier: 'ultra', isActive: false },
+      { id: 'acc-b', email: 'b@example.com', label: 'Account B', tier: 'pro', isActive: true }
+    ],
+    activeSession: { authenticated: true, email: 'b@example.com', tier: 'pro' }
+  });
+
+  store = fake.storageMap.get('account-snapshots.json');
+  assert.deepEqual(Object.keys(store.snapshots), ['a@example.com'], 'switching to B must NOT archive A snapshot under B');
+
+  const afterSwitchState = fake.states.get('state:quota.snapshot@1')?.value;
+  assert.ok(afterSwitchState);
+  assert.equal(afterSwitchState.source, 'none');
+  assert.equal(afterSwitchState.pools.length, 0);
+  const entryB = afterSwitchState.accounts.find((a) => a.email === 'b@example.com');
+  const entryA = afterSwitchState.accounts.find((a) => a.email === 'a@example.com');
+  assert.equal(entryB.isActive, true);
+  assert.equal(entryB.source, 'none');
+  assert.equal(entryB.tightestFraction, null);
+  assert.equal(entryA.isActive, false);
+  assert.equal(entryA.source, 'cached');
+  assert.equal(entryA.tightestFraction, 0.91);
+  assert.equal(entryA.resetPassed, false);
+
+  // 3. Advance past A's resetTime (10:30Z) and call passive getSnapshot() for B -> must fetch fresh RPC for B
+  currentNowMs = Date.parse('2026-12-15T11:00:00Z');
+  activeRpcFraction = 0.44;
+  const snapB = await fake.services.get('quota').getSnapshot({ nowMs: currentNowMs });
+  assert.equal(snapB.source, 'rpc');
+  assert.equal(snapB.tightestFraction, 0.44);
+  const entryBAfter = snapB.accounts.find((a) => a.email === 'b@example.com');
+  const entryAAfter = snapB.accounts.find((a) => a.email === 'a@example.com');
+  assert.equal(entryBAfter.source, 'rpc');
+  assert.equal(entryBAfter.tightestFraction, 0.44);
+  assert.equal(entryAAfter.source, 'cached');
+  assert.equal(entryAAfter.tightestFraction, 0.91);
+  assert.equal(entryAAfter.resetPassed, true);
+
+  store = fake.storageMap.get('account-snapshots.json');
+  assert.equal(store.snapshots['a@example.com'].tightestFraction, 0.91);
+  assert.equal(store.snapshots['b@example.com'].tightestFraction, 0.44);
+
+  // 4. Switch back from B -> A (A already has its own cached snapshot 0.91) -> shows A's cached 0.91, NOT B's 0.44
+  currentNowMs = Date.parse('2026-12-15T11:05:00Z');
+  fake.host.state.set(VAULT_STATE_KEY, {
+    accounts: [
+      { id: 'acc-a', email: 'a@example.com', label: 'Account A', tier: 'ultra', isActive: true },
+      { id: 'acc-b', email: 'b@example.com', label: 'Account B', tier: 'pro', isActive: false }
+    ],
+    activeSession: { authenticated: true, email: 'a@example.com', tier: 'ultra' }
+  });
+  const backToA = fake.states.get('state:quota.snapshot@1')?.value;
+  assert.equal(backToA.source, 'cached');
+  assert.equal(backToA.stale, true);
+  assert.equal(backToA.tightestFraction, 0.91);
+  const entryABack = backToA.accounts.find((a) => a.email === 'a@example.com');
+  const entryBBack = backToA.accounts.find((a) => a.email === 'b@example.com');
+  assert.equal(entryABack.isActive, true);
+  assert.equal(entryABack.source, 'cached');
+  assert.equal(entryABack.stale, true);
+  assert.equal(entryABack.tightestFraction, 0.91);
+  assert.equal(entryBBack.isActive, false);
+  assert.equal(entryBBack.source, 'cached');
+  assert.equal(entryBBack.tightestFraction, 0.44);
+
+  await deactivate();
+});
+
+test('inactive profile CLI fetch is gated by quotaUsageEnabled and explicit CLI consent (zero spawns when unconsented)', async () => {
+  await deactivate();
+
+  const nowMs = Date.parse('2026-12-15T10:00:00Z');
+  const vaultState = {
+    accounts: [
+      { id: 'acc-1', email: 'active@example.com', label: 'Active', tier: 'pro', isActive: true },
+      { id: 'acc-2', email: 'cli@example.com', label: 'CLI Profile', tier: 'ultra', isActive: false }
+    ],
+    activeSession: { authenticated: true, email: 'active@example.com', tier: 'pro' }
+  };
+
+  // (1) Default quotaUsageEnabled=false -> zero CLI spawns on /refresh-accounts and low_freq timer
+  let spawnCount = 0;
+  let settingsCb = null;
+  const gated = createFakeHost({
+    vaultState,
+    settings: { quotaUsageEnabled: false, showAllVaultAccounts: true, inactiveAccountRefreshMode: 'low_freq' }
+  });
+  gated.host.settings.onChange = (cb) => {
+    settingsCb = cb;
+    return () => { settingsCb = null; };
+  };
+
+  await activate(gated.host, {
+    now: () => nowMs,
+    lowFreqRefreshIntervalMs: 25,
+    discoverProfilesFn: async () => [
+      { name: 'cli@example.com', path: '/tmp/profiles/cli@example.com', hasCredentials: true, inferredEmail: 'cli@example.com' }
+    ],
+    cliUsageFetcher: async ({ profileHome }) => {
+      spawnCount++;
+      return {
+        ok: true,
+        status: 'ok',
+        version: '1.5.31',
+        profileHome,
+        quotaSummaryRes: JSON.parse(makeCliJson({ gemini5h: 0.63 })).command.data
+      };
+    }
+  });
+
+  const disabledRes = await gated.routes.get('/refresh-accounts')({ nowMs, force: true });
+  assert.equal(disabledRes.ok, true);
+  assert.equal(disabledRes.skippedCli, true);
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(spawnCount, 0, 'must spawn 0 CLI processes when quotaUsageEnabled=false');
+
+  // (2) quotaUsageEnabled=true WITHOUT consent -> still zero CLI spawns
+  settingsCb({ quotaUsageEnabled: true, showAllVaultAccounts: true, inactiveAccountRefreshMode: 'low_freq' });
+  const unconsentedRes = await gated.routes.get('/refresh-accounts')({ nowMs, force: true });
+  assert.equal(unconsentedRes.ok, true);
+  assert.equal(unconsentedRes.skippedCli, true);
+  assert.equal(unconsentedRes.cliConsent?.pending, true);
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(spawnCount, 0, 'must spawn 0 CLI processes when user has not accepted CLI consent');
+
+  // (3) After explicit consent accept -> inactive profile CLI fetch executes
+  const acceptRes = await gated.routes.get('/cli-consent')({ action: 'accept', nowMs });
+  assert.equal(acceptRes.ok, true);
+  assert.equal(acceptRes.consented, true);
+  const countBeforeRefresh = spawnCount;
+  const consentedRes = await gated.routes.get('/refresh-accounts')({ nowMs, force: true });
+  assert.equal(consentedRes.ok, true);
+  assert.equal(consentedRes.skippedCli, undefined);
+  assert.equal(spawnCount > countBeforeRefresh, true, 'must allow inactive profile CLI fetch once consented');
+  const cliEntry = consentedRes.accounts.find((a) => a.email === 'cli@example.com');
+  assert.equal(cliEntry.source, 'cli-profile');
+
+  // (4) After consent decline -> reverts to zero spawns
+  await gated.routes.get('/cli-consent')({ action: 'decline', nowMs });
+  const countAfterDecline = spawnCount;
+  const declinedRes = await gated.routes.get('/refresh-accounts')({ nowMs, force: true });
+  assert.equal(declinedRes.ok, true);
+  assert.equal(declinedRes.skippedCli, true);
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(spawnCount, countAfterDecline, 'declining consent must stop inactive profile CLI spawns');
+
+  await deactivate();
 });

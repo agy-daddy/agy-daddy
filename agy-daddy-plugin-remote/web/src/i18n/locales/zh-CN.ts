@@ -843,5 +843,12 @@ export const zhCN: I18nMessages = {
   'push.guideTitle': '开启手机通知：任务结束或等待审批时推送提醒',
   'push.guideEnable': '开启通知',
   'push.guideEnabling': '开启中...',
-  'push.guideDismiss': '暂不开启'
+  'push.guideDismiss': '暂不开启',
+  'telemetry.accountsTitle': '账号切换',
+  'telemetry.accountActive': '当前',
+  'telemetry.accountCli': 'CLI 实时',
+  'telemetry.accountCached': '缓存',
+  'telemetry.accountNone': '无快照',
+  'telemetry.accountResetPassed': '已过重置时间，切号或绑定 CLI Profile 刷新',
+  'telemetry.accountNoSnapshot': '该账号暂无配额快照'
 };

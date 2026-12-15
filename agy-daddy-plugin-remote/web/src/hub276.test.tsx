@@ -939,4 +939,65 @@ describe('HUB-276 Mobile PWA UI & Full-Parity Suite', () => {
     expect(renderedText).toContain('Files');
     expect(renderedText).not.toMatch(/[\u4e00-\u9fff]/);
   });
+
+  it('TelemetrySheet renders multi-account switcher when >1 account and switches pools on click', () => {
+    const telemetry = {
+      context: { available: false },
+      usage: { available: false },
+      quota: {
+        available: true,
+        data: {
+          planTier: 'ultra',
+          pools: [{ id: 'p-active', title: 'Gemini', tightestFraction: 0.88, fiveHourBucket: { remainingFraction: 0.88, percentText: '88%' } }],
+          accounts: [
+            {
+              accountId: 'acc-work',
+              email: 'work@example.com',
+              label: 'Work',
+              isActive: true,
+              source: 'rpc',
+              pools: [{ id: 'p-active', title: 'Gemini', tightestFraction: 0.88, fiveHourBucket: { remainingFraction: 0.88, percentText: '88%' } }]
+            },
+            {
+              accountId: 'acc-cli',
+              email: 'personal@example.com',
+              label: 'Personal',
+              isActive: false,
+              source: 'cli-profile',
+              pools: [{ id: 'p-cli', title: 'Claude', tightestFraction: 0.37, fiveHourBucket: { remainingFraction: 0.37, percentText: '37%' } }]
+            },
+            {
+              accountId: 'acc-none',
+              email: 'empty@example.com',
+              label: 'Empty',
+              isActive: false,
+              source: 'none',
+              pools: []
+            }
+          ]
+        }
+      }
+    };
+    render(
+      <I18nProvider locale="en">
+        <TelemetrySheet
+          open={true}
+          activeTab="quota"
+          telemetry={telemetry as any}
+          modelName="Gemini"
+          permissionLevel="L2"
+          hasActiveSession={true}
+          onSelectTab={vi.fn()}
+          onRunCompact={vi.fn().mockResolvedValue(undefined)}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(screen.getByTestId('quota-accounts-switcher')).toBeTruthy();
+    expect(screen.getByTestId('quota-pool-p-active').textContent).toContain('88%');
+    fireEvent.click(screen.getByTestId('quota-account-tab-acc-cli'));
+    expect(screen.getByTestId('quota-pool-p-cli').textContent).toContain('37%');
+    fireEvent.click(screen.getByTestId('quota-account-tab-acc-none'));
+    expect(screen.getByTestId('quota-account-empty')).toBeTruthy();
+  });
 });

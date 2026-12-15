@@ -815,5 +815,12 @@ export const zhTW: I18nMessages = {
     'push.guideTitle': '開啟手機通知：任務結束或等待審批時推送提醒',
     'push.guideEnable': '開啟通知',
     'push.guideEnabling': '開啟中...',
-    'push.guideDismiss': '暫不開啟'
+    'push.guideDismiss': '暫不開啟',
+    'telemetry.accountsTitle': '帳號切換',
+    'telemetry.accountActive': '目前',
+    'telemetry.accountCli': 'CLI 即時',
+    'telemetry.accountCached': '快取',
+    'telemetry.accountNone': '無快照',
+    'telemetry.accountResetPassed': '已過重置時間，切號或綁定 CLI Profile 重新整理',
+    'telemetry.accountNoSnapshot': '此帳號暫無配額快照'
   };

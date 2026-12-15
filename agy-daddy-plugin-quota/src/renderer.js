@@ -199,7 +199,14 @@ function normalizeQuotaSettings(raw = {}) {
     modelShortcuts: serializeModelShortcuts(src.modelShortcuts),
     enableLocalQuotaShare: src.enableLocalQuotaShare === true,
     localShareAlertThreshold: normalizeShareAlertThreshold(src.localShareAlertThreshold),
-    localShareWeights: formatShareWeights(src.localShareWeights)
+    localShareWeights: formatShareWeights(src.localShareWeights),
+    showAllVaultAccounts: src.showAllVaultAccounts !== false,
+    cliProfileRoots: typeof src.cliProfileRoots === 'string' && src.cliProfileRoots.trim()
+      ? src.cliProfileRoots.trim()
+      : '~/.agy-profiles',
+    inactiveAccountRefreshMode: ['manual', 'on_open', 'low_freq'].includes(src.inactiveAccountRefreshMode)
+      ? src.inactiveAccountRefreshMode
+      : 'on_open'
   };
 }
 
@@ -572,6 +579,46 @@ const QUOTA_PANEL_CSS = `
   color: var(--ag-text-primary, inherit);
   font-size: 12px;
 }
+
+#agy-quota-panel .ag-quota-accounts-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#agy-quota-panel .ag-quota-accounts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#agy-quota-panel .ag-quota-account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.22));
+  background: var(--ag-bg-surface, transparent);
+  color: var(--ag-text-primary, inherit);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#agy-quota-panel .ag-quota-account-pill[data-selected="true"] {
+  border-color: var(--ag-accent, currentColor);
+  font-weight: 600;
+}
+
+#agy-quota-panel .ag-quota-account-bind-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.16));
+}
 `.trim();
 
 /** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
@@ -614,6 +661,11 @@ async function mount(ctx, options = {}) {
   let shareCopiedPoolId = '';
   let sidebarFallbackActive = false;
   let lastReportedCycleActivityAt = 0;
+  let selectedAccountId = '';
+  let accountsRefreshPending = false;
+  let bindProfilePending = false;
+  let discoveredProfiles = [];
+  let hasAutoRefreshedAccountsOnOpen = false;
   const isRemoteSsh = detectRemoteSshEnvironment({
     document: docRef,
     window: winRef,
@@ -1393,6 +1445,168 @@ async function mount(ctx, options = {}) {
       panelNode.appendChild(errCard);
     }
 
+    const allAccounts = Array.isArray(latestSnapshot?.accounts) ? latestSnapshot.accounts : [];
+    const showMultiAccounts = settings.showAllVaultAccounts && allAccounts.length > 1;
+    let activeViewAccount = null;
+
+    if (showMultiAccounts) {
+      activeViewAccount = allAccounts.find((a) => a.accountId === selectedAccountId)
+        || allAccounts.find((a) => a.isActive)
+        || allAccounts[0];
+      selectedAccountId = activeViewAccount?.accountId || '';
+
+      const accCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-accounts-card');
+      accCard.setAttribute('data-quota-multi-accounts', 'true');
+      const accHead = buildEl(panelDoc, 'div', 'ag-card-title');
+      accHead.appendChild(buildEl(panelDoc, 'span', '', t(activeLocale, 'accounts.title', '多账号配额')));
+
+      const refreshAllBtn = buildEl(
+        panelDoc,
+        'button',
+        'ag-btn',
+        accountsRefreshPending
+          ? t(activeLocale, 'accounts.refreshingAll', '刷新中...')
+          : t(activeLocale, 'accounts.refreshAll', '刷新全部')
+      );
+      refreshAllBtn.type = 'button';
+      refreshAllBtn.disabled = accountsRefreshPending;
+      refreshAllBtn.setAttribute('data-quota-refresh-accounts', 'true');
+      refreshAllBtn.addEventListener('click', () => {
+        if (accountsRefreshPending) return;
+        accountsRefreshPending = true;
+        renderPanel();
+        void Promise.resolve(ctx.bridge?.post?.('/refresh-accounts', { force: true, locale: activeLocale }))
+          .then((/** @type {any} */ res) => {
+            if (res?.snapshot && isValidQuotaSnapshot(res.snapshot)) {
+              latestSnapshot = res.snapshot;
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            accountsRefreshPending = false;
+            renderPanel();
+          });
+      });
+      accHead.appendChild(refreshAllBtn);
+      accCard.appendChild(accHead);
+
+      const accList = buildEl(panelDoc, 'div', 'ag-quota-accounts-list');
+      for (const acc of allAccounts) {
+        const isSel = acc.accountId === selectedAccountId;
+        const pill = buildEl(panelDoc, 'button', 'ag-quota-account-pill');
+        pill.type = 'button';
+        pill.setAttribute('data-selected', isSel ? 'true' : 'false');
+        pill.setAttribute('data-quota-account-id', String(acc.accountId || ''));
+        const nameText = acc.label || acc.email || acc.accountId || '';
+        pill.appendChild(buildEl(panelDoc, 'span', '', nameText));
+
+        const srcBadgeText = acc.isActive
+          ? t(activeLocale, 'accounts.badge.active', '当前')
+          : acc.source === 'cli-profile'
+            ? t(activeLocale, 'accounts.badge.cliProfile', 'CLI 实时')
+            : acc.source === 'cached'
+              ? t(activeLocale, 'accounts.badge.cached', '缓存快照')
+              : t(activeLocale, 'accounts.badge.none', '暂无快照');
+        const srcBadge = buildEl(panelDoc, 'span', 'ag-chip', srcBadgeText);
+        if (acc.isActive) srcBadge.setAttribute('data-tone', 'ok');
+        else if (acc.source === 'cli-profile') srcBadge.setAttribute('data-tone', 'accent');
+        else if (acc.resetPassed || acc.source === 'none') srcBadge.setAttribute('data-tone', 'warn');
+        pill.appendChild(srcBadge);
+
+        if (typeof acc.tightestFraction === 'number' && Number.isFinite(acc.tightestFraction)) {
+          const pctVal = isUsedMode
+            ? Math.round((1 - acc.tightestFraction) * 100)
+            : Math.round(acc.tightestFraction * 100);
+          pill.appendChild(buildEl(panelDoc, 'span', 'ag-muted', `${pctVal}%`));
+        }
+
+        pill.addEventListener('click', () => {
+          selectedAccountId = acc.accountId;
+          if (!discoveredProfiles.length && typeof ctx.bridge?.post === 'function') {
+            void Promise.resolve(ctx.bridge.post('/profiles', {}))
+              .then((/** @type {any} */ res) => {
+                if (Array.isArray(res?.profiles)) {
+                  discoveredProfiles = res.profiles;
+                  renderPanel();
+                }
+              })
+              .catch(() => {});
+          }
+          renderPanel();
+        });
+        accList.appendChild(pill);
+      }
+      accCard.appendChild(accList);
+
+      if (activeViewAccount && !activeViewAccount.isActive) {
+        if (activeViewAccount.backoff?.active) {
+          const code = Number(activeViewAccount.backoff.statusCode || 429);
+          accCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'accounts.rateLimited', { code })));
+        } else if (activeViewAccount.resetPassed) {
+          accCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'accounts.resetPassedHint')));
+        }
+        if (!activeViewAccount.unlinkedProfile) {
+          const bindRow = buildEl(panelDoc, 'div', 'ag-quota-account-bind-row');
+          const selectEl = buildEl(panelDoc, 'select', 'ag-quota-preset-select');
+          selectEl.setAttribute('data-quota-bind-select', 'true');
+          const emptyOpt = buildEl(panelDoc, 'option', '', t(activeLocale, 'accounts.selectProfile', '选择 CLI Profile...'));
+          emptyOpt.value = '';
+          selectEl.appendChild(emptyOpt);
+          for (const prof of discoveredProfiles) {
+            const opt = buildEl(panelDoc, 'option', '', prof.name);
+            opt.value = prof.name;
+            if (activeViewAccount.profileName === prof.name) opt.selected = true;
+            selectEl.appendChild(opt);
+          }
+          if (activeViewAccount.profileName && !discoveredProfiles.some((p) => p.name === activeViewAccount.profileName)) {
+            const curOpt = buildEl(panelDoc, 'option', '', activeViewAccount.profileName);
+            curOpt.value = activeViewAccount.profileName;
+            curOpt.selected = true;
+            selectEl.appendChild(curOpt);
+          }
+          bindRow.appendChild(selectEl);
+
+          const bindBtn = buildEl(
+            panelDoc,
+            'button',
+            'ag-btn',
+            activeViewAccount.profileName
+              ? t(activeLocale, 'accounts.unbindProfile', '解绑')
+              : t(activeLocale, 'accounts.bindProfile', '绑定 Profile')
+          );
+          bindBtn.type = 'button';
+          bindBtn.disabled = bindProfilePending;
+          bindBtn.setAttribute('data-quota-bind-btn', 'true');
+          bindBtn.addEventListener('click', () => {
+            if (bindProfilePending) return;
+            const nextProfile = activeViewAccount.profileName && selectEl.value === activeViewAccount.profileName
+              ? ''
+              : selectEl.value;
+            bindProfilePending = true;
+            renderPanel();
+            void Promise.resolve(ctx.bridge?.post?.('/bind-profile', {
+              accountId: activeViewAccount.accountId,
+              profileName: nextProfile
+            }))
+              .then((/** @type {any} */ res) => {
+                if (res?.ok && Array.isArray(res.accounts) && latestSnapshot) {
+                  latestSnapshot = { ...latestSnapshot, accounts: res.accounts };
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                bindProfilePending = false;
+                renderPanel();
+              });
+          });
+          bindRow.appendChild(bindBtn);
+          accCard.appendChild(bindRow);
+        }
+      }
+
+      panelNode.appendChild(accCard);
+    }
+
     if (consentPending) {
       const consentCard = buildEl(panelDoc, 'div', 'settings-card-box');
       consentCard.setAttribute('data-quota-cli-consent', 'true');
@@ -1444,15 +1658,26 @@ async function mount(ctx, options = {}) {
       panelNode.appendChild(statusCard);
     }
 
-    if (!latestSnapshot || !latestSnapshot.pools?.length) {
+    const displayPools = activeViewAccount && !activeViewAccount.isActive
+      ? (Array.isArray(activeViewAccount.pools) ? activeViewAccount.pools : [])
+      : (Array.isArray(latestSnapshot?.pools) ? latestSnapshot.pools : []);
+
+    if (!latestSnapshot || !displayPools.length) {
       const empty = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-empty');
       empty.appendChild(buildEl(panelDoc, 'div', 'ag-card-title', t(activeLocale, 'panel.noData', '暂无配额数据')));
-      empty.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'panel.noDataHint')));
+      empty.appendChild(buildEl(
+        panelDoc,
+        'div',
+        'ag-muted',
+        activeViewAccount && !activeViewAccount.isActive
+          ? t(activeLocale, 'accounts.noSnapshotHint')
+          : t(activeLocale, 'panel.noDataHint')
+      ));
       panelNode.appendChild(empty);
       return;
     }
 
-    for (const p of latestSnapshot.pools) {
+    for (const p of displayPools) {
       const pTitle = getLocalizedPoolTitle(p, activeLocale);
       const card = buildEl(panelDoc, 'div', 'settings-card-box');
       const cardHead = buildEl(panelDoc, 'div', 'ag-card-title');

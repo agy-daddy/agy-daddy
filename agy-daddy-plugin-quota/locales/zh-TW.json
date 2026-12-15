@@ -128,5 +128,20 @@
   "quota.rule.color.blue": "藍色",
   "quota.rule.color.purple": "紫色",
   "quota.rule.color.pink": "玫紅",
-  "quota.rule.color.gray": "灰色"
+  "quota.rule.color.gray": "灰色",
+  "accounts.title": "多帳號配額",
+  "accounts.refreshAll": "重新整理全部",
+  "accounts.refreshingAll": "重新整理中...",
+  "accounts.badge.active": "目前",
+  "accounts.badge.cliProfile": "CLI 即時",
+  "accounts.badge.cached": "快取快照",
+  "accounts.badge.none": "暫無快照",
+  "accounts.resetPassedHint": "已過重置時間，切號或綁定 CLI Profile 重新整理",
+  "accounts.noSnapshotHint": "尚未採集配額。可執行 HOME=<dir> agy login 綁定隔離 Profile 開啟即時查詢，或切號後自動採集。",
+  "accounts.bindProfile": "綁定 Profile",
+  "accounts.unbindProfile": "解除綁定",
+  "accounts.selectProfile": "選擇 CLI Profile...",
+  "accounts.noProfilesFound": "未在設定目錄發現已登入的 CLI Profile",
+  "accounts.updatedAgo": "更新於 {time}",
+  "accounts.rateLimited": "此帳號請求受限 (HTTP {code})"
 }

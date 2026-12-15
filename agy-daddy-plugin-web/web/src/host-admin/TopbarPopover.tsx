@@ -1653,7 +1653,20 @@ function QuotaPopoverBody({
 }) {
   const defaultMode: 'remaining' | 'used' = settings?.quotaDisplayMode === 'used' ? 'used' : 'remaining';
   const [displayModeOverride, setDisplayModeOverride] = useState<'remaining' | 'used' | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const displayMode = displayModeOverride ?? defaultMode;
+
+  const rawAccounts = Array.isArray(data.accounts)
+    ? data.accounts.map((item) => asRecord(item)).filter((item): item is Record<string, unknown> => item !== null)
+    : [];
+  const showMultiAccounts = rawAccounts.length > 1;
+  const activeAccount = showMultiAccounts
+    ? (rawAccounts.find((a) => String(a.accountId || '') === selectedAccountId)
+      || rawAccounts.find((a) => a.isActive === true)
+      || rawAccounts[0])
+    : null;
+  const viewData: Record<string, unknown> =
+    activeAccount && activeAccount.isActive !== true ? activeAccount : data;
   const tierRaw =
     typeof data.planTier === 'string' && data.planTier
       ? data.planTier
@@ -1667,7 +1680,7 @@ function QuotaPopoverBody({
   const multiplier = asNumber(data.quotaMultiplier ?? data.multiplier);
 
   const normalizedPools: NormalizedPool[] = [];
-  const rawPools = Array.isArray(data.pools) ? data.pools : null;
+  const rawPools = Array.isArray(viewData.pools) ? viewData.pools : null;
 
   const extractBucketBar = (
     id: string,
@@ -1730,8 +1743,8 @@ function QuotaPopoverBody({
       normalizedPools.push({ id: String(p.id || p.key || idx), title, tightestFraction: poolTightest, bars });
     });
   } else {
-    const gemini = asRecord(data.gemini);
-    const claude = asRecord(data.claude);
+    const gemini = asRecord(viewData.gemini);
+    const claude = asRecord(viewData.claude);
     if (gemini) {
       const bar = extractBucketBar('gemini', t('popover.remaining'), gemini);
       normalizedPools.push({
@@ -1750,11 +1763,11 @@ function QuotaPopoverBody({
         bars: [bar],
       });
     }
-    if (!gemini && !claude) {
-      const fallbackPct = asNumber(data.percent ?? data.pct);
-      const fallbackFrac = asNumber(data.remainingFraction ?? data.fraction);
-      if (fallbackPct !== null || fallbackFrac !== null || typeof data.percentText === 'string') {
-        const bar = extractBucketBar('default', t('popover.remaining'), data);
+    if (!gemini && !claude && !(activeAccount && activeAccount.isActive !== true)) {
+      const fallbackPct = asNumber(viewData.percent ?? viewData.pct);
+      const fallbackFrac = asNumber(viewData.remainingFraction ?? viewData.fraction);
+      if (fallbackPct !== null || fallbackFrac !== null || typeof viewData.percentText === 'string') {
+        const bar = extractBucketBar('default', t('popover.remaining'), viewData);
         normalizedPools.push({
           id: 'default',
           title: t('popover.pools'),
@@ -1777,7 +1790,7 @@ function QuotaPopoverBody({
     .map((p) => p.tightestFraction)
     .filter((f): f is number => f !== null);
   const overallTightest =
-    asNumber(data.tightestFraction) ?? (allPoolFracs.length > 0 ? Math.min(...allPoolFracs) : null);
+    asNumber(viewData.tightestFraction) ?? (allPoolFracs.length > 0 ? Math.min(...allPoolFracs) : null);
   const formatSummaryChip = (frac: number | null): string | null => {
     if (frac === null) return null;
     const clamped = Math.max(0, Math.min(1, frac));
@@ -1799,6 +1812,50 @@ function QuotaPopoverBody({
 
   return (
     <>
+      {showMultiAccounts && (
+        <div className={styles.section} data-testid="popover-quota-accounts">
+          <div className={styles.sectionHead}>
+            <span className={styles.sectionTitle}>{t('popover.quotaAccounts')}</span>
+          </div>
+          <div className={styles.inlineToggleGroup} style={{ flexWrap: 'wrap', gap: 6 }}>
+            {rawAccounts.map((acc, aIdx) => {
+              const accId = String(acc.accountId || acc.email || aIdx);
+              const isSel = activeAccount
+                ? String(activeAccount.accountId || '') === String(acc.accountId || '')
+                : aIdx === 0;
+              const src = String(acc.source || 'none');
+              const srcLabel = acc.isActive === true
+                ? t('popover.quotaAccountActive')
+                : src === 'cli-profile'
+                  ? t('popover.quotaAccountCli')
+                  : src === 'cached'
+                    ? t('popover.quotaAccountCached')
+                    : t('popover.quotaAccountNone');
+              return (
+                <button
+                  key={accId}
+                  type="button"
+                  className={`${styles.inlineToggleBtn} ${isSel ? styles.inlineToggleBtnActive : ''}`}
+                  data-testid={`popover-quota-account-${accId}`}
+                  onClick={() => setSelectedAccountId(accId)}
+                >
+                  {String(acc.label || acc.email || accId)} · {srcLabel}
+                </button>
+              );
+            })}
+          </div>
+          {activeAccount && activeAccount.isActive !== true && activeAccount.resetPassed === true && (
+            <div className={styles.emptyState} style={{ padding: '6px 0 0', textAlign: 'left' }}>
+              {t('popover.quotaAccountResetPassed')}
+            </div>
+          )}
+          {activeAccount && activeAccount.isActive !== true && activeAccount.source === 'none' && normalizedPools.length === 0 && (
+            <div className={styles.emptyState} data-testid="popover-quota-account-empty">
+              {t('popover.quotaAccountNoSnapshot')}
+            </div>
+          )}
+        </div>
+      )}
       <div className={styles.section}>
         <div className={styles.sectionHead}>
           <div className={styles.usageMetaGroup}>

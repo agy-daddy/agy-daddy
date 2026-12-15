@@ -1350,4 +1350,11 @@ export const ko: I18nMessages = {
   'worktree.statusDone': '완료됨',
   'worktree.statusIdle': '대기 중',
   'worktree.externalAgentTag': '외부',
+  'popover.quotaAccounts': '계정',
+  'popover.quotaAccountActive': '현재',
+  'popover.quotaAccountCli': 'CLI 실시간',
+  'popover.quotaAccountCached': '캐시됨',
+  'popover.quotaAccountNone': '데이터 없음',
+  'popover.quotaAccountResetPassed': '초기화 시간 경과. 계정 전환 또는 CLI 프로필 연결 필요',
+  'popover.quotaAccountNoSnapshot': '이 계정의 할당량 스냅샷이 없습니다'
 };

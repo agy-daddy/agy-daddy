@@ -1416,6 +1416,13 @@ export interface I18nMessages {
   'worktree.statusDone': string;
   'worktree.statusIdle': string;
   'worktree.externalAgentTag': string;
+  'popover.quotaAccounts': string;
+  'popover.quotaAccountActive': string;
+  'popover.quotaAccountCli': string;
+  'popover.quotaAccountCached': string;
+  'popover.quotaAccountNone': string;
+  'popover.quotaAccountResetPassed': string;
+  'popover.quotaAccountNoSnapshot': string;
 }
 
 export type I18nKey = keyof I18nMessages;

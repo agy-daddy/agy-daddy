@@ -7,7 +7,19 @@ const {
   DEFAULT_CAPSULE_COLOR_RULES
 } = require('./quota-engine');
 const { extractLocaleFromState, normalizeQuotaLocale } = require('./quota-i18n');
-const { fetchAgyUsage, clearCliCaches } = require('./cli-usage-source');
+const { fetchAgyUsage, clearCliCaches, discoverAgyProfiles } = require('./cli-usage-source');
+const {
+  VAULT_STATE_KEY,
+  STORAGE_ACCOUNT_SNAPSHOTS_FILE,
+  DEFAULT_CLI_PROFILE_ROOTS,
+  MAX_PROFILE_FETCH_CONCURRENCY,
+  normalizeVaultState,
+  normalizeStoredAccountSnapshots,
+  sanitizeArchiveSnapshot,
+  localizeAccountEntry,
+  buildMultiAccountEntries,
+  runWithConcurrency
+} = require('./multi-account');
 const { normalizeHiddenModels } = require('./model-visibility');
 const { serializeModelShortcuts } = require('./model-switcher');
 const {
@@ -82,7 +94,14 @@ function normalizeQuotaSettings(raw = {}) {
     modelShortcuts: serializeModelShortcuts(src.modelShortcuts),
     enableLocalQuotaShare: src.enableLocalQuotaShare === true,
     localShareAlertThreshold: normalizeShareAlertThreshold(src.localShareAlertThreshold),
-    localShareWeights: formatShareWeights(src.localShareWeights)
+    localShareWeights: formatShareWeights(src.localShareWeights),
+    showAllVaultAccounts: src.showAllVaultAccounts !== false,
+    cliProfileRoots: typeof src.cliProfileRoots === 'string' && src.cliProfileRoots.trim()
+      ? src.cliProfileRoots.trim()
+      : DEFAULT_CLI_PROFILE_ROOTS,
+    inactiveAccountRefreshMode: ['manual', 'on_open', 'low_freq'].includes(src.inactiveAccountRefreshMode)
+      ? src.inactiveAccountRefreshMode
+      : 'on_open'
   };
 }
 
@@ -219,6 +238,110 @@ async function activate(host, options = {}) {
   }
 
   const cliFetcher = typeof options.cliUsageFetcher === 'function' ? options.cliUsageFetcher : fetchAgyUsage;
+  const discoverProfilesFn = typeof options.discoverProfilesFn === 'function' ? options.discoverProfilesFn : discoverAgyProfiles;
+
+  let vaultState = { accounts: [], activeSession: null };
+  let storedAccountStore = { snapshots: {}, bindings: {} };
+  let discoveredProfiles = [];
+  const profileResults = new Map();
+  const profileBackoffs = new Map();
+  let inflightAccountsRefresh = null;
+
+  async function readAccountSnapshotsStore() {
+    if (typeof host.storage?.readJson !== 'function') return { snapshots: {}, bindings: {} };
+    try {
+      const res = await Promise.resolve(host.storage.readJson(STORAGE_ACCOUNT_SNAPSHOTS_FILE, null));
+      const payload = res && typeof res === 'object' && 'data' in res ? res.data : res;
+      return normalizeStoredAccountSnapshots(payload);
+    } catch {
+      return { snapshots: {}, bindings: {} };
+    }
+  }
+
+  async function writeAccountSnapshotsStore() {
+    if (disposed) return;
+    try {
+      const storageAny = /** @type {any} */ (host.storage);
+      if (typeof storageAny?.writeJsonAsync === 'function') {
+        await storageAny.writeJsonAsync(STORAGE_ACCOUNT_SNAPSHOTS_FILE, storedAccountStore);
+      } else if (typeof host.storage?.writeJson === 'function') {
+        host.storage.writeJson(STORAGE_ACCOUNT_SNAPSHOTS_FILE, storedAccountStore);
+      }
+    } catch {}
+  }
+
+  function resolveActiveAccountKey() {
+    const fromSession = vaultState?.activeSession?.email;
+    if (typeof fromSession === 'string' && fromSession.trim()) return fromSession.trim().toLowerCase();
+    const activeVault = Array.isArray(vaultState?.accounts)
+      ? vaultState.accounts.find((a) => a.isActive)
+      : null;
+    if (activeVault?.email) return String(activeVault.email).trim().toLowerCase();
+    if (activeVault?.id) return String(activeVault.id).trim().toLowerCase();
+    return '';
+  }
+
+  function archiveActiveSnapshot(snapshot, nowMs) {
+    if (!isValidQuotaSnapshot(snapshot)) return;
+    const key = resolveActiveAccountKey();
+    if (!key) return;
+    storedAccountStore.snapshots[key] = sanitizeArchiveSnapshot({ ...snapshot, updatedAt: snapshot.updatedAt || nowMs });
+    void writeAccountSnapshotsStore();
+  }
+
+  function attachAccountsToSnapshot(snapshot, nowMs, localeOverride) {
+    if (!snapshot || typeof snapshot !== 'object') return snapshot;
+    const targetLocale = resolveNodeLocale(localeOverride || snapshot.locale);
+    snapshot.accounts = buildMultiAccountEntries({
+      vaultState,
+      discoveredProfiles,
+      bindings: storedAccountStore.bindings,
+      storedSnapshots: storedAccountStore.snapshots,
+      profileResults,
+      profileBackoffs,
+      activeSnapshot: snapshot,
+      locale: targetLocale,
+      nowMs,
+      showAllVaultAccounts: currentSettings.showAllVaultAccounts
+    });
+    return snapshot;
+  }
+
+  async function hydrateVaultState() {
+    try {
+      const raw = host.state?.get?.(VAULT_STATE_KEY);
+      const val = raw && typeof /** @type {any} */ (raw).then === 'function' ? await raw : raw;
+      const norm = normalizeVaultState(val);
+      if (norm.accounts.length > 0 || norm.activeSession) {
+        vaultState = norm;
+        return;
+      }
+    } catch {}
+    try {
+      const svcRes = await host.services?.call?.('accounts', 'getState', [], { optional: true });
+      if (svcRes?.ok && svcRes.value) {
+        const norm = normalizeVaultState(svcRes.value);
+        if (norm.accounts.length > 0 || norm.activeSession) {
+          vaultState = norm;
+        }
+      }
+    } catch {}
+  }
+
+  async function refreshDiscoveredProfiles() {
+    try {
+      const list = await discoverProfilesFn(currentSettings.cliProfileRoots, {
+        platform: options.platform,
+        env: options.cliEnv || process.env,
+        statFn: options.statFn,
+        readdirFn: options.readdirFn
+      });
+      discoveredProfiles = Array.isArray(list) ? list : [];
+    } catch {
+      discoveredProfiles = [];
+    }
+    return discoveredProfiles;
+  }
 
   async function readCycleState() {
     if (typeof host.storage?.readJson !== 'function') return null;
@@ -444,16 +567,35 @@ async function activate(host, options = {}) {
     }
   }
 
+  const storedAccountData = await readAccountSnapshotsStore();
+  storedAccountStore = storedAccountData;
+  await hydrateVaultState();
+  await refreshDiscoveredProfiles();
+
   const initialPassive = (await readStateSnapshot()) || (await readStorageSnapshot());
   if (initialPassive) {
     latestSnapshot = cachedHostLocale && initialPassive.locale !== cachedHostLocale
       ? localizeQuotaSnapshot(initialPassive, cachedHostLocale, initNowMs)
       : initialPassive;
+    attachAccountsToSnapshot(latestSnapshot, initNowMs, cachedHostLocale);
     const restored = toBackoffState(initialPassive.backoff, initNowMs);
     if (restored && restored.backoffUntilMs > initNowMs) {
       backoffState = restored;
     }
   }
+
+  const stopVaultSub = typeof host.state?.subscribe === 'function'
+    ? await Promise.resolve(host.state.subscribe(VAULT_STATE_KEY, (raw) => {
+        if (disposed) return;
+        vaultState = normalizeVaultState(raw);
+        if (isValidQuotaSnapshot(latestSnapshot)) {
+          const nowMs = Date.now();
+          archiveActiveSnapshot(latestSnapshot, nowMs);
+          attachAccountsToSnapshot(latestSnapshot, nowMs);
+          try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
+        }
+      }))
+    : () => {};
 
   const stopStateSub = typeof host.state?.subscribe === 'function'
     ? await Promise.resolve(host.state.subscribe(STATE_KEY, (raw) => {
@@ -470,7 +612,12 @@ async function activate(host, options = {}) {
         if (!nextLocale || nextLocale === cachedHostLocale) return;
         cachedHostLocale = nextLocale;
         if (isValidQuotaSnapshot(latestSnapshot) && latestSnapshot.locale !== nextLocale) {
-          latestSnapshot = localizeQuotaSnapshot(latestSnapshot, nextLocale, Date.now());
+          const nowMs = Date.now();
+          const prevAccounts = Array.isArray(latestSnapshot.accounts) ? latestSnapshot.accounts : null;
+          latestSnapshot = localizeQuotaSnapshot(latestSnapshot, nextLocale, nowMs);
+          if (prevAccounts) {
+            latestSnapshot.accounts = prevAccounts.map((acc) => localizeAccountEntry(acc, nextLocale, nowMs));
+          }
           try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
         }
       }))
@@ -599,6 +746,8 @@ async function activate(host, options = {}) {
         version: cliRes.version || null
       };
       applyLocalShareToSnapshot(snapshot, nowMs, { locale: snapLocale });
+      archiveActiveSnapshot(snapshot, nowMs);
+      attachAccountsToSnapshot(snapshot, nowMs, snapLocale);
       backoffState = null;
       latestSnapshot = snapshot;
       await persistSnapshot(snapshot);
@@ -699,6 +848,8 @@ async function activate(host, options = {}) {
       snapshot.cliConsent = consentMeta;
     }
     applyLocalShareToSnapshot(snapshot, nowMs, { locale: snapLocale });
+    archiveActiveSnapshot(snapshot, nowMs);
+    attachAccountsToSnapshot(snapshot, nowMs, snapLocale);
     backoffState = null;
     latestSnapshot = snapshot;
     await persistSnapshot(snapshot);
@@ -771,7 +922,11 @@ async function activate(host, options = {}) {
 
       const snap = await refreshQuota(opts);
       if (isValidQuotaSnapshot(snap) && snap.locale !== targetLocale) {
-        return localizeQuotaSnapshot(snap, targetLocale, nowMs);
+        const localized = localizeQuotaSnapshot(snap, targetLocale, nowMs);
+        if (Array.isArray(snap.accounts)) {
+          localized.accounts = snap.accounts.map((acc) => localizeAccountEntry(acc, targetLocale, nowMs));
+        }
+        return localized;
       }
       return snap;
     },
@@ -783,7 +938,11 @@ async function activate(host, options = {}) {
       }
       const snap = await refreshQuota(opts);
       if (isValidQuotaSnapshot(snap) && snap.locale !== targetLocale) {
-        return localizeQuotaSnapshot(snap, targetLocale, nowMs);
+        const localized = localizeQuotaSnapshot(snap, targetLocale, nowMs);
+        if (Array.isArray(snap.accounts)) {
+          localized.accounts = snap.accounts.map((acc) => localizeAccountEntry(acc, targetLocale, nowMs));
+        }
+        return localized;
       }
       return snap;
     },
@@ -819,6 +978,37 @@ async function activate(host, options = {}) {
           weekly
         };
       };
+      const serializeAccounts = (rawAccounts) => {
+        if (!Array.isArray(rawAccounts)) return [];
+        return rawAccounts.map((acc) => ({
+          accountId: acc.accountId || acc.id || null,
+          email: acc.email || null,
+          label: acc.label || acc.email || acc.accountId || null,
+          tier: acc.tier || null,
+          isActive: acc.isActive === true,
+          source: acc.source || 'none',
+          ...(acc.profileName ? { profileName: acc.profileName } : {}),
+          ...(acc.unlinkedProfile ? { unlinkedProfile: true } : {}),
+          updatedAt: acc.updatedAt ?? null,
+          stale: acc.stale === true,
+          resetPassed: acc.resetPassed === true,
+          backoff: acc.backoff || null,
+          gemini: serializeModelQuota(acc.gemini, acc.geminiWindows),
+          claude: serializeModelQuota(acc.claude, acc.claudeWindows),
+          poolsCount: Array.isArray(acc.pools) ? acc.pools.length : 0,
+          pools: Array.isArray(acc.pools)
+            ? acc.pools.map((p, idx) => ({
+                id: p.id || `pool-${idx}`,
+                title: p.title || p.name || `Pool ${idx + 1}`,
+                tightestFraction: p.tightestFraction ?? null,
+                tightestPercentText: p.tightestPercentText ?? null,
+                fiveHourBucket: serializeBucket(p.fiveHourBucket),
+                weeklyBucket: serializeBucket(p.weeklyBucket)
+              }))
+            : []
+        }));
+      };
+      const mobileAccounts = serializeAccounts(snap.accounts);
       return {
         ultraSubTier: snap.ultraSubTier,
         quotaMultiplier: snap.quotaMultiplier,
@@ -826,7 +1016,8 @@ async function activate(host, options = {}) {
         claude: serializeModelQuota(snap.claude, snap.claudeWindows),
         poolsCount: Array.isArray(snap.pools) ? snap.pools.length : 0,
         updatedAt: snap.updatedAt,
-        backoff: snap.backoff || null
+        backoff: snap.backoff || null,
+        ...(mobileAccounts.length > 0 ? { accounts: mobileAccounts } : {})
       };
     },
     async getCliStatus() {
@@ -980,10 +1171,166 @@ async function activate(host, options = {}) {
     return { ok: true, lastLocalActivityAt: ts };
   }
 
+  async function refreshInactiveProfiles(opts = {}) {
+    if (inflightAccountsRefresh && !opts.accountId) {
+      return inflightAccountsRefresh;
+    }
+    const nowMs = getNowMs(opts);
+    const targetLocale = resolveNodeLocale(opts.locale);
+    const run = (async () => {
+      await hydrateVaultState();
+      const profiles = await refreshDiscoveredProfiles();
+      const activeKey = resolveActiveAccountKey();
+
+      // Determine which profiles to refresh
+      const candidateProfiles = profiles.filter((p) => p.hasCredentials);
+      const targets = candidateProfiles.filter((prof) => {
+        if (opts.accountId) {
+          const targetId = String(opts.accountId).trim().toLowerCase();
+          const boundAccount = Object.entries(storedAccountStore.bindings).find(([, pName]) => pName === prof.name)?.[0];
+          return (
+            `profile:${prof.name.toLowerCase()}` === targetId ||
+            prof.name.toLowerCase() === targetId ||
+            prof.inferredEmail === targetId ||
+            boundAccount === targetId
+          );
+        }
+        // Skip active account's matched profile if active account is already using RPC
+        if (activeKey && (prof.inferredEmail === activeKey || storedAccountStore.bindings[activeKey] === prof.name)) {
+          return false;
+        }
+        return true;
+      });
+
+      await runWithConcurrency(targets, MAX_PROFILE_FETCH_CONCURRENCY, async (prof) => {
+        if (disposed) return;
+        const existingBackoff = profileBackoffs.get(prof.name);
+        if (existingBackoff && nowMs < existingBackoff.backoffUntilMs && !opts.force) {
+          return;
+        }
+        const res = await cliFetcher({
+          profileHome: prof.path,
+          nowMs,
+          spawnFn: options.spawnFn,
+          env: options.cliEnv,
+          proxyEnv: options.proxyEnv,
+          platform: options.platform,
+          command: options.cliCommand,
+          runCommand: options.runCommand,
+          resolveCommand: options.resolveCommand,
+          resolveLoginShellPath: options.resolveLoginShellPath,
+          runShellCommand: options.runShellCommand,
+          statFn: options.statFn,
+          accessFn: options.accessFn,
+          timeoutMs: options.cliTimeoutMs,
+          maxOutputBytes: options.cliMaxOutputBytes,
+          unsupportedRuntimes: options.unsupportedRuntimes,
+          versionCache: options.versionCache
+        });
+
+        if (res && res.ok) {
+          profileBackoffs.delete(prof.name);
+          const fetchTime = getNowMs(opts);
+          profileResults.set(prof.name, {
+            ok: true,
+            quotaSummaryRes: res.quotaSummaryRes,
+            updatedAt: fetchTime
+          });
+          const built = buildModelQuotaSnapshot({
+            quotaSummaryRes: res.quotaSummaryRes,
+            nowMs: fetchTime,
+            locale: targetLocale
+          });
+          const profKey = prof.inferredEmail || `profile:${prof.name.toLowerCase()}`;
+          storedAccountStore.snapshots[profKey] = sanitizeArchiveSnapshot(built);
+          for (const [accKey, boundName] of Object.entries(storedAccountStore.bindings)) {
+            if (boundName === prof.name) {
+              storedAccountStore.snapshots[accKey] = sanitizeArchiveSnapshot(built);
+            }
+          }
+        } else if (res?.statusCode === 403 || res?.statusCode === 429) {
+          const prev = profileBackoffs.get(prof.name);
+          const consecutiveHits = (prev ? prev.consecutiveHits : 0) + 1;
+          const baseMs = res.statusCode === 403 ? BASE_403_BACKOFF_MS : BASE_429_BACKOFF_MS;
+          const backoffMs = Math.min(MAX_BACKOFF_MS, baseMs * Math.pow(2, consecutiveHits - 1));
+          profileBackoffs.set(prof.name, {
+            statusCode: res.statusCode,
+            reason: res.statusCode === 429 ? 'RATE_LIMITED' : 'FORBIDDEN',
+            consecutiveHits,
+            triggeredAt: nowMs,
+            backoffUntilMs: nowMs + backoffMs,
+            message: String(res.error || '').slice(0, 200)
+          });
+        }
+      });
+
+      await writeAccountSnapshotsStore();
+      if (!isValidQuotaSnapshot(latestSnapshot)) {
+        latestSnapshot = buildModelQuotaSnapshot({ nowMs, locale: targetLocale });
+      }
+      attachAccountsToSnapshot(latestSnapshot, nowMs, targetLocale);
+      await persistSnapshot(latestSnapshot);
+      return {
+        ok: true,
+        accounts: latestSnapshot.accounts || [],
+        snapshot: latestSnapshot
+      };
+    })();
+
+    if (!opts.accountId) {
+      inflightAccountsRefresh = run;
+    }
+    try {
+      return await run;
+    } finally {
+      if (inflightAccountsRefresh === run) {
+        inflightAccountsRefresh = null;
+      }
+    }
+  }
+
+  async function handleBindProfileRoute(body = {}) {
+    const nowMs = getNowMs(body);
+    const accountId = String(body?.accountId || '').trim().toLowerCase();
+    if (!accountId) {
+      return { ok: false, error: 'accountId is required' };
+    }
+    const profileName = typeof body?.profileName === 'string' ? body.profileName.trim() : '';
+    if (profileName) {
+      storedAccountStore.bindings[accountId] = profileName;
+    } else {
+      delete storedAccountStore.bindings[accountId];
+    }
+    await writeAccountSnapshotsStore();
+    await refreshDiscoveredProfiles();
+    if (isValidQuotaSnapshot(latestSnapshot)) {
+      attachAccountsToSnapshot(latestSnapshot, nowMs);
+      await persistSnapshot(latestSnapshot);
+    }
+    return {
+      ok: true,
+      bindings: { ...storedAccountStore.bindings },
+      accounts: latestSnapshot?.accounts || []
+    };
+  }
+
   const stopSvc = host.services.provide('quota', serviceMethods, { realm: 'node', version: '1.0.0' });
   const stopSnapRoute = await host.bridge.registerRoute('/snapshot', async (body) => await serviceMethods.getSnapshot(body || {}));
   const stopRefreshRoute = await host.bridge.registerRoute('/refresh', async (body) => await serviceMethods.refresh(body || {}));
   const stopConsentRoute = await host.bridge.registerRoute('/cli-consent', async (body) => await handleCliConsentRoute(body || {}));
+  const stopRefreshAccountsRoute = await host.bridge.registerRoute('/refresh-accounts', async (body) => await refreshInactiveProfiles(body || {}));
+  const stopBindProfileRoute = await host.bridge.registerRoute('/bind-profile', async (body) => await handleBindProfileRoute(body || {}));
+  const stopProfilesRoute = await host.bridge.registerRoute('/profiles', async () => {
+    const profiles = await refreshDiscoveredProfiles();
+    return {
+      ok: true,
+      profiles: profiles.map((p) => ({
+        name: p.name,
+        hasCredentials: p.hasCredentials,
+        inferredEmail: p.inferredEmail
+      }))
+    };
+  });
   const stopCycleStatusRoute = await host.bridge.registerRoute('/cycle-status', async (/** @type {any} */ body) => ({
     ok: true,
     localShare: cycleTracker.getSummary({
@@ -1002,12 +1349,16 @@ async function activate(host, options = {}) {
       abortInflightCli();
     },
     stopStateSub,
+    stopVaultSub,
     stopLocaleSub,
     stopSettingsSub,
     stopSvc,
     stopSnapRoute,
     stopRefreshRoute,
     stopConsentRoute,
+    stopRefreshAccountsRoute,
+    stopBindProfileRoute,
+    stopProfilesRoute,
     stopCycleStatusRoute,
     stopCycleCalibrateRoute,
     stopCycleResetRoute,

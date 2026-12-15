@@ -280,7 +280,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-quota",
       "localRepo": "agy-daddy-plugin-quota",
-      "manifestSha512": "sha512-yMImQsC4zpxvrPyKRTu5f+gBozczNF0xPz7AlQ5AbeLuB6MyIbfb8mWIC/4Mm/WUqCk2kPi7EHWpqyHG+Q6XuA==",
+      "manifestSha512": "sha512-BZDV61nWF8YaNJLfyApvoCxl8iWS6kRt73hbS/6Smoua8pMsnaxQHNd2VpX0kXH995GYcDqcVinPjkwtq4DpOg==",
       "displayName": {
         "zh-CN": "额度监控",
         "zh-TW": "額度監控",

@@ -1350,4 +1350,11 @@ export const zhTW: I18nMessages = {
   'worktree.statusDone': '已完成',
   'worktree.statusIdle': '空閒',
   'worktree.externalAgentTag': '外部',
+  'popover.quotaAccounts': '帳號切換',
+  'popover.quotaAccountActive': '目前',
+  'popover.quotaAccountCli': 'CLI 即時',
+  'popover.quotaAccountCached': '快取',
+  'popover.quotaAccountNone': '無快照',
+  'popover.quotaAccountResetPassed': '已過重置時間，切號或綁定 CLI Profile 重新整理',
+  'popover.quotaAccountNoSnapshot': '此帳號暫無配額快照'
 };

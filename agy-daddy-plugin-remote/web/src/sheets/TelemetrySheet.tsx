@@ -163,6 +163,7 @@ export function TelemetrySheet({
 }: TelemetrySheetProps) {
   const { t } = useI18n();
   const [compacting, setCompacting] = useState(false);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
 
   const ctx = (telemetry?.context?.available ? telemetry.context.data : null) as
     | ContextTelemetryData
@@ -260,9 +261,19 @@ export function TelemetrySheet({
   const byModel = normalizeByModel(usage?.byModel);
   const byModelTotal = byModel.reduce((acc, m) => acc + m.totalTokens, 0) || 1;
 
-  const pools: QuotaPoolDto[] = Array.isArray(quota?.pools) ? quota.pools : [];
-  const geminiW = resolveLegacyQuota(quota?.gemini);
-  const claudeW = resolveLegacyQuota(quota?.claude);
+  const rawAccounts = Array.isArray((quota as Record<string, unknown> | null)?.accounts)
+    ? ((quota as Record<string, unknown>).accounts as Array<Record<string, unknown>>)
+    : [];
+  const showMultiAccounts = rawAccounts.length > 1;
+  const activeAccount = showMultiAccounts
+    ? (rawAccounts.find((a) => String(a.accountId || '') === selectedAccountId)
+      || rawAccounts.find((a) => a.isActive === true)
+      || rawAccounts[0])
+    : null;
+  const effectiveQuota = activeAccount && activeAccount.isActive !== true ? activeAccount : quota;
+  const pools: QuotaPoolDto[] = Array.isArray(effectiveQuota?.pools) ? (effectiveQuota.pools as QuotaPoolDto[]) : [];
+  const geminiW = resolveLegacyQuota(effectiveQuota?.gemini as QuotaTelemetryData['gemini']);
+  const claudeW = resolveLegacyQuota(effectiveQuota?.claude as QuotaTelemetryData['claude']);
 
   const handleCompact = async () => {
     if (compacting || permissionLevel === 'L0' || !hasActiveSession) return;
@@ -506,6 +517,41 @@ export function TelemetrySheet({
 
         {activeTab === 'quota' && (
           <div className={styles.card} data-testid="quota-panel-card">
+            {showMultiAccounts && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 10 }} data-testid="quota-accounts-switcher">
+                <span className={styles.metricLabel}>{t('telemetry.accountsTitle')}</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {rawAccounts.map((acc, aIdx) => {
+                    const accId = String(acc.accountId || acc.email || aIdx);
+                    const isSel = activeAccount ? String(activeAccount.accountId || '') === String(acc.accountId || '') : aIdx === 0;
+                    const src = String(acc.source || 'none');
+                    const srcLabel = acc.isActive === true
+                      ? t('telemetry.accountActive')
+                      : src === 'cli-profile'
+                        ? t('telemetry.accountCli')
+                        : src === 'cached'
+                          ? t('telemetry.accountCached')
+                          : t('telemetry.accountNone');
+                    return (
+                      <button
+                        key={accId}
+                        type="button"
+                        className="ag-chip"
+                        data-tone={isSel ? 'accent' : undefined}
+                        data-testid={`quota-account-tab-${accId}`}
+                        onClick={() => setSelectedAccountId(accId)}
+                        style={{ cursor: 'pointer', minHeight: 32 }}
+                      >
+                        {String(acc.label || acc.email || accId)} · {srcLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+                {activeAccount && activeAccount.isActive !== true && activeAccount.resetPassed === true && (
+                  <span className={styles.metricLabel}>{t('telemetry.accountResetPassed')}</span>
+                )}
+              </div>
+            )}
             <div className={styles.rowBetween}>
               <span className={styles.sectionTitle}>{t('telemetry.pools')}</span>
               {(quota?.planTier || quota?.quotaMultiplier != null) && (
@@ -579,6 +625,10 @@ export function TelemetrySheet({
                     </div>
                   );
                 })}
+              </div>
+            ) : activeAccount && activeAccount.isActive !== true && activeAccount.source === 'none' ? (
+              <div className={styles.metricCell} data-testid="quota-account-empty">
+                <span className={styles.metricLabel}>{t('telemetry.accountNoSnapshot')}</span>
               </div>
             ) : (
               <div className={styles.grid2}>

@@ -1414,4 +1414,11 @@ export const en: I18nMessages = {
   'worktree.statusDone': 'Completed',
   'worktree.statusIdle': 'Idle',
   'worktree.externalAgentTag': 'External',
+  'popover.quotaAccounts': 'Accounts',
+  'popover.quotaAccountActive': 'Active',
+  'popover.quotaAccountCli': 'CLI Live',
+  'popover.quotaAccountCached': 'Cached',
+  'popover.quotaAccountNone': 'No Data',
+  'popover.quotaAccountResetPassed': 'Reset passed; switch account or bind a CLI profile to refresh',
+  'popover.quotaAccountNoSnapshot': 'No quota snapshot yet for this account'
 };

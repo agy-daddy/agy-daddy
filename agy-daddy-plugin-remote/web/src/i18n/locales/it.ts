@@ -843,5 +843,12 @@ export const it: I18nMessages = {
   'push.guideTitle': 'Attiva le notifiche per fine attività e approvazioni',
   'push.guideEnable': 'Attiva',
   'push.guideEnabling': 'Attivazione...',
-  'push.guideDismiss': 'Chiudi'
+  'push.guideDismiss': 'Chiudi',
+  'telemetry.accountsTitle': 'Account',
+  'telemetry.accountActive': 'Attivo',
+  'telemetry.accountCli': 'CLI live',
+  'telemetry.accountCached': 'In cache',
+  'telemetry.accountNone': 'Nessun dato',
+  'telemetry.accountResetPassed': 'Reset superato; cambia account o associa un profilo CLI',
+  'telemetry.accountNoSnapshot': 'Nessun dato quota per questo account'
 };

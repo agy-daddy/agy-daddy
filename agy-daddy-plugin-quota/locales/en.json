@@ -128,5 +128,20 @@
   "quota.rule.color.blue": "Blue",
   "quota.rule.color.purple": "Purple",
   "quota.rule.color.pink": "Pink",
-  "quota.rule.color.gray": "Gray"
+  "quota.rule.color.gray": "Gray",
+  "accounts.title": "Multi-Account Quota",
+  "accounts.refreshAll": "Refresh All",
+  "accounts.refreshingAll": "Refreshing...",
+  "accounts.badge.active": "Active",
+  "accounts.badge.cliProfile": "CLI Live",
+  "accounts.badge.cached": "Cached",
+  "accounts.badge.none": "No Snapshot",
+  "accounts.resetPassedHint": "Reset passed; switch account or bind a CLI profile to refresh",
+  "accounts.noSnapshotHint": "No quota snapshot yet. Run HOME=<dir> agy login to bind an isolated profile for live queries, or switch to this account.",
+  "accounts.bindProfile": "Bind Profile",
+  "accounts.unbindProfile": "Unbind",
+  "accounts.selectProfile": "Select CLI Profile...",
+  "accounts.noProfilesFound": "No signed-in CLI profiles found in configured directories",
+  "accounts.updatedAgo": "Updated {time}",
+  "accounts.rateLimited": "Account rate limited (HTTP {code})"
 }

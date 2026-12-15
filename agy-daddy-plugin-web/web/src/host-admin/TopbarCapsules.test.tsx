@@ -609,4 +609,43 @@ describe('TopbarCapsules popovers & MobileQrPopover', () => {
     expect(onOpenHostAdmin).toHaveBeenCalledWith('plugins', 'agy-daddy.remote');
     openSpy.mockRestore();
   });
+
+  it('QuotaPopoverBody renders multi-account switcher when >1 account and switches account pools', async () => {
+    const user = userEvent.setup();
+    renderTopbar({
+      panels: {
+        ...FULL_PANELS,
+        quota: {
+          available: true,
+          data: {
+            ...FULL_PANELS.quota!.data!,
+            accounts: [
+              {
+                accountId: 'acc-1',
+                email: 'work@example.com',
+                label: 'Work',
+                isActive: true,
+                source: 'rpc',
+                pools: [{ id: 'p-1', title: 'Gemini', tightestFraction: 0.84, fiveHourBucket: { remainingFraction: 0.84, percentText: '84%' } }],
+              },
+              {
+                accountId: 'acc-2',
+                email: 'personal@example.com',
+                label: 'Personal',
+                isActive: false,
+                source: 'cli-profile',
+                pools: [{ id: 'p-2', title: 'Claude', tightestFraction: 0.29, fiveHourBucket: { remainingFraction: 0.29, percentText: '29%' } }],
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    await user.click(screen.getByRole('button', { name: /Quota/i }));
+    expect(screen.getByTestId('popover-quota-accounts')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-popover-quota')).toHaveTextContent('Gemini Main Pool');
+    await user.click(screen.getByTestId('popover-quota-account-acc-2'));
+    expect(screen.getByTestId('topbar-popover-quota')).toHaveTextContent('29%');
+  });
 });

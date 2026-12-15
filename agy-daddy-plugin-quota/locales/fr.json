@@ -128,5 +128,20 @@
   "quota.rule.color.blue": "Bleu",
   "quota.rule.color.purple": "Violet",
   "quota.rule.color.pink": "Rose",
-  "quota.rule.color.gray": "Gris"
+  "quota.rule.color.gray": "Gris",
+  "accounts.title": "Quota multicompte",
+  "accounts.refreshAll": "Tout actualiser",
+  "accounts.refreshingAll": "Actualisation...",
+  "accounts.badge.active": "Actif",
+  "accounts.badge.cliProfile": "CLI en direct",
+  "accounts.badge.cached": "En cache",
+  "accounts.badge.none": "Aucune donnée",
+  "accounts.resetPassedHint": "Réinitialisation passée ; changez de compte ou liez un profil CLI pour actualiser",
+  "accounts.noSnapshotHint": "Aucun instantané. Exécutez HOME=<dir> agy login pour lier un profil isolé ou basculez sur ce compte.",
+  "accounts.bindProfile": "Lier le profil",
+  "accounts.unbindProfile": "Délier",
+  "accounts.selectProfile": "Choisir un profil CLI...",
+  "accounts.noProfilesFound": "Aucun profil CLI connecté trouvé",
+  "accounts.updatedAgo": "Mis à jour {time}",
+  "accounts.rateLimited": "Compte limité (HTTP {code})"
 }

@@ -1,7 +1,12 @@
 // @ts-check
 'use strict';
 
-const { buildModelQuotaSnapshot, DEFAULT_CAPSULE_COLOR_RULES } = require('./quota-engine');
+const {
+  buildModelQuotaSnapshot,
+  localizeQuotaSnapshot,
+  DEFAULT_CAPSULE_COLOR_RULES
+} = require('./quota-engine');
+const { extractLocaleFromState, normalizeQuotaLocale } = require('./quota-i18n');
 const { fetchAgyUsage, clearCliCaches } = require('./cli-usage-source');
 const { normalizeHiddenModels } = require('./model-visibility');
 const { serializeModelShortcuts } = require('./model-switcher');
@@ -24,6 +29,7 @@ const MAX_BACKOFF_MS = 900000;
 const MAX_RETRY_AFTER_MS = 3600000;
 const RPC_TIMEOUT_MS = 8000;
 const STATE_KEY = 'state:quota.snapshot@1';
+const LOCALE_STATE_KEY = 'state:host.locale@1';
 const STORAGE_SNAPSHOT_FILE = 'latest-snapshot.json';
 const STORAGE_CONSENT_FILE = 'cli-consent.json';
 const STORAGE_CYCLE_FILE = 'quota-cycle-state.json';
@@ -191,7 +197,26 @@ async function activate(host, options = {}) {
   let cliSignInHold = false;
   let cliSignInHoldMessage = '';
   let activeCliAbortController = null;
+  let cachedHostLocale = '';
   const cycleTracker = createQuotaCycleTracker();
+
+  /** @param {string} [explicitLocale] */
+  function resolveNodeLocale(explicitLocale) {
+    const explicit = normalizeQuotaLocale(explicitLocale, '');
+    if (explicit) return explicit;
+    if (cachedHostLocale) return cachedHostLocale;
+    try {
+      const raw = host.state?.get?.(LOCALE_STATE_KEY);
+      if (raw && typeof /** @type {any} */ (raw).then !== 'function') {
+        const fromState = extractLocaleFromState(raw);
+        if (fromState) {
+          cachedHostLocale = fromState;
+          return fromState;
+        }
+      }
+    } catch {}
+    return 'zh-CN';
+  }
 
   const cliFetcher = typeof options.cliUsageFetcher === 'function' ? options.cliUsageFetcher : fetchAgyUsage;
 
@@ -223,6 +248,7 @@ async function activate(host, options = {}) {
     if (!snapshot || !currentSettings.enableLocalQuotaShare) return snapshot;
     const summary = cycleTracker.updateFromSnapshot(snapshot, {
       nowMs,
+      locale: resolveNodeLocale(opts.locale),
       enabled: true,
       alertThreshold: currentSettings.localShareAlertThreshold,
       weights: currentSettings.localShareWeights,
@@ -317,10 +343,11 @@ async function activate(host, options = {}) {
     return persistSnapshotIfChanged(snapshot).catch(() => false);
   }
 
-  function buildBackoffSnapshot(nowMs, sourceOverride) {
+  function buildBackoffSnapshot(nowMs, sourceOverride, localeOverride) {
+    const targetLocale = resolveNodeLocale(localeOverride);
     const base = isValidQuotaSnapshot(latestSnapshot)
-      ? latestSnapshot
-      : buildModelQuotaSnapshot({ nowMs });
+      ? (latestSnapshot.locale === targetLocale ? latestSnapshot : localizeQuotaSnapshot(latestSnapshot, targetLocale, nowMs))
+      : buildModelQuotaSnapshot({ nowMs, locale: targetLocale });
     const next = {
       ...base,
       source: sourceOverride || base.source || (isCliActive() ? 'cli' : 'rpc'),
@@ -397,6 +424,13 @@ async function activate(host, options = {}) {
 
   // 冷启动被动水合（零主动 RPC）
   const initNowMs = getNowMs(options);
+  if (typeof host.state?.get === 'function') {
+    try {
+      const rawLoc = await Promise.resolve(host.state.get(LOCALE_STATE_KEY));
+      const initLoc = extractLocaleFromState(rawLoc);
+      if (initLoc) cachedHostLocale = initLoc;
+    } catch {}
+  }
   const storedCycleState = await readCycleState();
   if (storedCycleState) {
     cycleTracker.importState(storedCycleState);
@@ -412,7 +446,9 @@ async function activate(host, options = {}) {
 
   const initialPassive = (await readStateSnapshot()) || (await readStorageSnapshot());
   if (initialPassive) {
-    latestSnapshot = initialPassive;
+    latestSnapshot = cachedHostLocale && initialPassive.locale !== cachedHostLocale
+      ? localizeQuotaSnapshot(initialPassive, cachedHostLocale, initNowMs)
+      : initialPassive;
     const restored = toBackoffState(initialPassive.backoff, initNowMs);
     if (restored && restored.backoffUntilMs > initNowMs) {
       backoffState = restored;
@@ -424,6 +460,19 @@ async function activate(host, options = {}) {
         if (disposed) return;
         const incoming = unwrapStateValue(raw);
         applyPassiveSnapshot(incoming, Date.now());
+      }))
+    : () => {};
+
+  const stopLocaleSub = typeof host.state?.subscribe === 'function'
+    ? await Promise.resolve(host.state.subscribe(LOCALE_STATE_KEY, (raw) => {
+        if (disposed) return;
+        const nextLocale = extractLocaleFromState(raw);
+        if (!nextLocale || nextLocale === cachedHostLocale) return;
+        cachedHostLocale = nextLocale;
+        if (isValidQuotaSnapshot(latestSnapshot) && latestSnapshot.locale !== nextLocale) {
+          latestSnapshot = localizeQuotaSnapshot(latestSnapshot, nextLocale, Date.now());
+          try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
+        }
       }))
     : () => {};
 
@@ -475,8 +524,9 @@ async function activate(host, options = {}) {
   }
 
   async function refreshViaCli(nowMs, opts = {}) {
+    const activeLocale = resolveNodeLocale(opts.locale);
     if (cliSignInHold && !opts.force) {
-      const held = buildModelQuotaSnapshot({ nowMs });
+      const held = buildModelQuotaSnapshot({ nowMs, locale: activeLocale });
       held.backoff = null;
       held.source = 'cli';
       held.cliConsent = getConsentMeta();
@@ -526,10 +576,11 @@ async function activate(host, options = {}) {
     if (disposed || controller.signal.aborted || !isCliActive()) {
       return isValidQuotaSnapshot(latestSnapshot)
         ? latestSnapshot
-        : buildModelQuotaSnapshot({ nowMs });
+        : buildModelQuotaSnapshot({ nowMs, locale: activeLocale });
     }
 
     const ultraSubTier = await readUltraSubTier();
+    const snapLocale = resolveNodeLocale(opts.locale);
 
     if (cliRes && cliRes.ok) {
       cliSignInHold = false;
@@ -537,7 +588,8 @@ async function activate(host, options = {}) {
       const snapshot = buildModelQuotaSnapshot({
         quotaSummaryRes: cliRes.quotaSummaryRes,
         ultraSubTier,
-        nowMs
+        nowMs,
+        locale: snapLocale
       });
       snapshot.backoff = null;
       snapshot.source = 'cli';
@@ -546,7 +598,7 @@ async function activate(host, options = {}) {
         state: 'ok',
         version: cliRes.version || null
       };
-      applyLocalShareToSnapshot(snapshot, nowMs);
+      applyLocalShareToSnapshot(snapshot, nowMs, { locale: snapLocale });
       backoffState = null;
       latestSnapshot = snapshot;
       await persistSnapshot(snapshot);
@@ -565,7 +617,7 @@ async function activate(host, options = {}) {
     if (cliRes?.signInHold) {
       cliSignInHold = true;
       cliSignInHoldMessage = String(cliRes.error || '');
-      const snapshot = buildModelQuotaSnapshot({ ultraSubTier, nowMs });
+      const snapshot = buildModelQuotaSnapshot({ ultraSubTier, nowMs, locale: snapLocale });
       snapshot.backoff = null;
       snapshot.source = 'cli';
       snapshot.cliConsent = getConsentMeta();
@@ -582,7 +634,7 @@ async function activate(host, options = {}) {
     }
 
     const failureState = String(cliRes?.failureKind || 'error');
-    const snapshot = buildModelQuotaSnapshot({ ultraSubTier, nowMs });
+    const snapshot = buildModelQuotaSnapshot({ ultraSubTier, nowMs, locale: snapLocale });
     snapshot.backoff = null;
     snapshot.source = 'cli';
     snapshot.cliConsent = getConsentMeta();
@@ -599,7 +651,7 @@ async function activate(host, options = {}) {
     return snapshot;
   }
 
-  async function refreshViaRpc(nowMs) {
+  async function refreshViaRpc(nowMs, opts = {}) {
     let quotaSummaryRes = null;
     let userStatusRes = null;
     const rpcOpts = { timeoutMs: RPC_TIMEOUT_MS, retryOnTimeout: false };
@@ -631,12 +683,14 @@ async function activate(host, options = {}) {
 
     // 软消费可选 subscription 服务补齐 Ultra 子档（缺失时安全降级）
     const ultraSubTier = await readUltraSubTier();
+    const snapLocale = resolveNodeLocale(opts.locale);
 
     const snapshot = buildModelQuotaSnapshot({
       userStatusRes,
       quotaSummaryRes,
       ultraSubTier,
-      nowMs
+      nowMs,
+      locale: snapLocale
     });
     snapshot.backoff = null;
     snapshot.source = 'rpc';
@@ -644,7 +698,7 @@ async function activate(host, options = {}) {
     if (consentMeta) {
       snapshot.cliConsent = consentMeta;
     }
-    applyLocalShareToSnapshot(snapshot, nowMs);
+    applyLocalShareToSnapshot(snapshot, nowMs, { locale: snapLocale });
     backoffState = null;
     latestSnapshot = snapshot;
     await persistSnapshot(snapshot);
@@ -654,7 +708,7 @@ async function activate(host, options = {}) {
   async function refreshQuota(opts = {}) {
     const nowMs = getNowMs(opts);
     if (ensureActiveBackoff(nowMs)) {
-      return buildBackoffSnapshot(nowMs);
+      return buildBackoffSnapshot(nowMs, undefined, opts.locale);
     }
     const useCli = !opts.forceRpc && isCliActive();
     const targetSource = useCli ? 'cli' : 'rpc';
@@ -663,7 +717,7 @@ async function activate(host, options = {}) {
     }
 
     const run = (async () => {
-      return useCli ? await refreshViaCli(nowMs, opts) : await refreshViaRpc(nowMs);
+      return useCli ? await refreshViaCli(nowMs, opts) : await refreshViaRpc(nowMs, opts);
     })();
     inflightRefresh = run;
     inflightSource = targetSource;
@@ -681,8 +735,9 @@ async function activate(host, options = {}) {
   const serviceMethods = {
     async getSnapshot(opts = {}) {
       const nowMs = getNowMs(opts);
+      const targetLocale = resolveNodeLocale(opts.locale);
       if (ensureActiveBackoff(nowMs)) {
-        return buildBackoffSnapshot(nowMs);
+        return buildBackoffSnapshot(nowMs, undefined, targetLocale);
       }
 
       if (!opts.force) {
@@ -690,7 +745,7 @@ async function activate(host, options = {}) {
         if (stateSnap) {
           applyPassiveSnapshot(stateSnap, nowMs);
           if (ensureActiveBackoff(nowMs)) {
-            return buildBackoffSnapshot(nowMs);
+            return buildBackoffSnapshot(nowMs, undefined, targetLocale);
           }
         }
 
@@ -703,21 +758,42 @@ async function activate(host, options = {}) {
           nowMs >= Number(latestSnapshot.updatedAt) &&
           nowMs - Number(latestSnapshot.updatedAt) < cacheWindowMs
         ) {
+          if (latestSnapshot.locale !== targetLocale) {
+            const localized = localizeQuotaSnapshot(latestSnapshot, targetLocale, nowMs);
+            if (!opts.locale) {
+              latestSnapshot = localized;
+            }
+            return localized;
+          }
           return latestSnapshot;
         }
       }
 
-      return await refreshQuota(opts);
+      const snap = await refreshQuota(opts);
+      if (isValidQuotaSnapshot(snap) && snap.locale !== targetLocale) {
+        return localizeQuotaSnapshot(snap, targetLocale, nowMs);
+      }
+      return snap;
     },
     async refresh(opts = {}) {
       const nowMs = getNowMs(opts);
+      const targetLocale = resolveNodeLocale(opts.locale);
       if (ensureActiveBackoff(nowMs)) {
-        return buildBackoffSnapshot(nowMs);
+        return buildBackoffSnapshot(nowMs, undefined, targetLocale);
       }
-      return await refreshQuota(opts);
+      const snap = await refreshQuota(opts);
+      if (isValidQuotaSnapshot(snap) && snap.locale !== targetLocale) {
+        return localizeQuotaSnapshot(snap, targetLocale, nowMs);
+      }
+      return snap;
     },
     async getMobileSnapshot(opts = {}) {
-      const snap = await serviceMethods.getSnapshot(opts);
+      const nowMs = getNowMs(opts);
+      const targetLocale = resolveNodeLocale(opts.locale);
+      const rawSnap = await serviceMethods.getSnapshot(opts);
+      const snap = isValidQuotaSnapshot(rawSnap) && rawSnap.locale !== targetLocale
+        ? localizeQuotaSnapshot(rawSnap, targetLocale, nowMs)
+        : rawSnap;
       const serializeBucket = (b) => {
         if (!b) return null;
         const frac = typeof b.remainingFraction === 'number' && Number.isFinite(b.remainingFraction)
@@ -926,6 +1002,7 @@ async function activate(host, options = {}) {
       abortInflightCli();
     },
     stopStateSub,
+    stopLocaleSub,
     stopSettingsSub,
     stopSvc,
     stopSnapRoute,

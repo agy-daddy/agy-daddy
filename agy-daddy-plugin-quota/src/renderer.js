@@ -1,7 +1,13 @@
 'use strict';
 
 const {
+  formatQuotaPercentText,
   formatQuotaDisplayPercent,
+  formatQuotaResetMeta,
+  getLocalizedPoolTitle,
+  isLocalizedUnknownText,
+  reLocalizeCountdownText,
+  inferWindowMeta,
   resolveTopbarCountdowns,
   getQuotaAccentToken,
   DEFAULT_CAPSULE_COLOR_RULES,
@@ -24,58 +30,12 @@ const {
 const {
   createSidebarQuotaCard
 } = require('./sidebar-quota-card');
-const LOCALE_ZH_CN = require('../locales/zh-CN.json');
-const LOCALE_EN = require('../locales/en.json');
-
-function getLocaleDict(locale = 'zh-CN') {
-  const raw = String(locale || 'zh-CN').trim().toLowerCase();
-  if (!raw || raw.startsWith('zh')) return LOCALE_ZH_CN;
-  return LOCALE_EN;
-}
-
-/**
- * @param {string} locale
- * @param {string} key
- * @param {string | Record<string, any>} [fallbackOrVars]
- * @param {Record<string, any> | null} [varsArg]
- */
-function t(locale, key, fallbackOrVars = '', varsArg = null) {
-  const dict = getLocaleDict(locale);
-  let text = Object.prototype.hasOwnProperty.call(dict, key)
-    ? dict[key]
-    : (Object.prototype.hasOwnProperty.call(LOCALE_ZH_CN, key) ? LOCALE_ZH_CN[key] : null);
-  let vars = varsArg;
-  if (fallbackOrVars && typeof fallbackOrVars === 'object') {
-    vars = fallbackOrVars;
-  } else if (text === null) {
-    text = fallbackOrVars;
-  }
-  if (text === null || text === undefined) text = '';
-  if (vars && typeof vars === 'object') {
-    text = String(text).replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => (
-      Object.prototype.hasOwnProperty.call(vars, k) && vars[k] != null ? String(vars[k]) : ''
-    ));
-  }
-  return text;
-}
-
-function normalizeQuotaLocale(raw) {
-  const s = String(raw || '').trim().toLowerCase();
-  if (!s) return '';
-  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
-  if (s.startsWith('zh')) return 'zh-CN';
-  return '';
-}
-
-function extractLocaleFromState(raw) {
-  if (!raw) return '';
-  if (typeof raw === 'string') return normalizeQuotaLocale(raw);
-  if (typeof raw === 'object') {
-    const target = raw.value && typeof raw.value === 'object' ? raw.value : raw;
-    return normalizeQuotaLocale(target.locale || target.bcp47 || target.lang || target.language || '');
-  }
-  return '';
-}
+const {
+  getLocaleDict,
+  normalizeQuotaLocale,
+  extractLocaleFromState,
+  t
+} = require('./quota-i18n');
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
@@ -243,19 +203,59 @@ function normalizeQuotaSettings(raw = {}) {
   };
 }
 
-function formatPoolStatText(bucket, displayMode = 'remaining') {
+function formatPoolStatText(bucket, displayMode = 'remaining', locale = 'zh-CN') {
   if (!bucket) return '--';
   if (typeof bucket.remainingFraction === 'number' && Number.isFinite(bucket.remainingFraction)) {
-    return formatQuotaDisplayPercent(bucket.remainingFraction, displayMode);
+    return formatQuotaDisplayPercent(bucket.remainingFraction, displayMode, locale);
   }
-  if (displayMode === 'used' && bucket.usedPercentText) return bucket.usedPercentText;
-  return bucket.percentText || '--';
+  if (displayMode === 'used' && typeof bucket.usedFraction === 'number' && Number.isFinite(bucket.usedFraction)) {
+    return formatQuotaPercentText(bucket.usedFraction, locale);
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(bucket, 'remainingFraction') ||
+    Object.prototype.hasOwnProperty.call(bucket, 'fractionSource')
+  ) {
+    return formatQuotaDisplayPercent(null, displayMode, locale);
+  }
+  const rawText = (displayMode === 'used' && bucket.usedPercentText)
+    ? bucket.usedPercentText
+    : bucket.percentText;
+  if (!rawText) return '--';
+  if (isLocalizedUnknownText(rawText)) {
+    return t(locale, 'quota.unknown', 'Unknown');
+  }
+  return rawText;
+}
+
+function formatBucketCountdown(bucket, locale = 'zh-CN', nowMs = Date.now()) {
+  if (!bucket || typeof bucket !== 'object') return '';
+  if (bucket.hasResetTime === false) return '';
+  const hasResetIso = typeof bucket.resetTimeIso === 'string' && bucket.resetTimeIso.trim().length > 0;
+  const hasResetAtMs = typeof bucket.resetAtMs === 'number' && Number.isFinite(bucket.resetAtMs) && bucket.resetAtMs > 0;
+  if (hasResetIso || hasResetAtMs) {
+    const meta = formatQuotaResetMeta(hasResetIso ? bucket.resetTimeIso : bucket.resetAtMs, nowMs, locale);
+    if (meta.countdownText) return meta.countdownText;
+  }
+  if (bucket.isResetPassed) {
+    return t(locale, 'quota.resetPassed', 'Reset passed (pending)');
+  }
+  if (typeof bucket.countdownMs === 'number' && Number.isFinite(bucket.countdownMs)) {
+    if (bucket.countdownMs <= 0) {
+      return t(locale, 'quota.resetPassed', 'Reset passed (pending)');
+    }
+    const meta = formatQuotaResetMeta(nowMs + bucket.countdownMs, nowMs, locale);
+    if (meta.countdownText) return meta.countdownText;
+  }
+  if (typeof bucket.countdownText === 'string' && bucket.countdownText.trim()) {
+    return reLocalizeCountdownText(bucket.countdownText, locale);
+  }
+  return '';
 }
 
 /** @param {any} snapshot @param {boolean | Record<string, any> | null} [optionsOrShowCountdown] */
 function formatQuotaBadgeText(snapshot, optionsOrShowCountdown = true) {
+  const loc = (optionsOrShowCountdown && typeof optionsOrShowCountdown === 'object' && optionsOrShowCountdown.locale) || 'zh-CN';
   if (!snapshot) {
-    const loc = (optionsOrShowCountdown && typeof optionsOrShowCountdown === 'object' && optionsOrShowCountdown.locale) || 'zh-CN';
     return t(loc, 'unit.loading', '额度 --');
   }
   let countdownMode = 'both';
@@ -276,18 +276,23 @@ function formatQuotaBadgeText(snapshot, optionsOrShowCountdown = true) {
     }
   }
 
-  const g = snapshot.gemini ? `G:${formatPoolStatText(snapshot.gemini, displayMode)}` : 'G:--';
-  const c = snapshot.claude ? `C:${formatPoolStatText(snapshot.claude, displayMode)}` : 'C:--';
+  const g = snapshot.gemini ? `G:${formatPoolStatText(snapshot.gemini, displayMode, loc)}` : 'G:--';
+  const c = snapshot.claude ? `C:${formatPoolStatText(snapshot.claude, displayMode, loc)}` : 'C:--';
 
   let cd = '';
   if (countdownMode !== 'off') {
+    const badgeNowMs = (optionsOrShowCountdown && typeof optionsOrShowCountdown === 'object' && Number.isFinite(Number(optionsOrShowCountdown.nowMs)))
+      ? Number(optionsOrShowCountdown.nowMs)
+      : Date.now();
     const { fiveHour, weekly } = resolveTopbarCountdowns(snapshot);
     const parts = [];
-    if ((countdownMode === '5h' || countdownMode === 'both') && fiveHour?.countdownText) {
-      parts.push(`5H:${fiveHour.countdownText}`);
+    const fiveCd = formatBucketCountdown(fiveHour, loc, badgeNowMs);
+    const weekCd = formatBucketCountdown(weekly, loc, badgeNowMs);
+    if ((countdownMode === '5h' || countdownMode === 'both') && fiveCd) {
+      parts.push(`5H:${fiveCd}`);
     }
-    if ((countdownMode === 'weekly' || countdownMode === 'both') && weekly?.countdownText) {
-      parts.push(`W:${weekly.countdownText}`);
+    if ((countdownMode === 'weekly' || countdownMode === 'both') && weekCd) {
+      parts.push(`W:${weekCd}`);
     }
     if (parts.length > 0) {
       cd = ` (${parts.join(' · ')})`;
@@ -677,6 +682,7 @@ async function mount(ctx, options = {}) {
     document: docRef,
     window: winRef,
     t: (key, fb) => t(resolveActiveLocale(), key, fb),
+    formatCountdown: (bucket) => formatBucketCountdown(bucket, resolveActiveLocale(), nowFn()) || bucket?.resetTimeText || '',
     fractionTone,
     onFallback: (reason) => {
       sidebarFallbackActive = true;
@@ -869,10 +875,19 @@ async function mount(ctx, options = {}) {
     const isUsed = settings.quotaDisplayMode === 'used';
     if (typeof remainingFrac === 'number' && Number.isFinite(remainingFrac)) {
       return isUsed
-        ? t(locale, 'panel.summaryUsedMax', { pct: formatQuotaDisplayPercent(remainingFrac, 'used') })
-        : t(locale, 'panel.summaryRemainMin', { pct: formatQuotaDisplayPercent(remainingFrac, 'remaining') });
+        ? t(locale, 'panel.summaryUsedMax', { pct: formatQuotaDisplayPercent(remainingFrac, 'used', locale) })
+        : t(locale, 'panel.summaryRemainMin', { pct: formatQuotaDisplayPercent(remainingFrac, 'remaining', locale) });
     }
-    return isUsed ? (fallbackUsedText || '--') : (fallbackRemainText || '--');
+    const raw = isUsed ? fallbackUsedText : fallbackRemainText;
+    if (!raw || raw === '--') return '--';
+    if (isLocalizedUnknownText(raw)) return t(locale, 'quota.unknown', 'Unknown');
+    const pctMatch = String(raw).match(/(\d+(?:\.\d+)?%|<\s*0\.1%)/);
+    if (pctMatch) {
+      return isUsed
+        ? t(locale, 'panel.summaryUsedMax', { pct: pctMatch[1] })
+        : t(locale, 'panel.summaryRemainMin', { pct: pctMatch[1] });
+    }
+    return '--';
   }
 
   function renderPanel() {
@@ -902,10 +917,11 @@ async function mount(ctx, options = {}) {
       const ovText = formatSummaryChipText(latestSnapshot.tightestFraction, latestSnapshot.tightestPercentText, latestSnapshot.highestUsedPercentText, activeLocale);
       if (ovText && ovText !== '--') lines.push(t(activeLocale, 'panel.lowestAvail', { text: ovText }));
       for (const p of latestSnapshot.pools) {
-        const fiveTxt = p.fiveHourBucket ? `5h ${modeLabel}:${formatPoolStatText(p.fiveHourBucket, settings.quotaDisplayMode)}` : '';
-        const wkTxt = p.weeklyBucket ? `${t(activeLocale, 'panel.weeklyPrefix', { mode: modeLabel })}${formatPoolStatText(p.weeklyBucket, settings.quotaDisplayMode)}` : '';
+        const pTitle = getLocalizedPoolTitle(p, activeLocale);
+        const fiveTxt = p.fiveHourBucket ? `5h ${modeLabel}:${formatPoolStatText(p.fiveHourBucket, settings.quotaDisplayMode, activeLocale)}` : '';
+        const wkTxt = p.weeklyBucket ? `${t(activeLocale, 'panel.weeklyPrefix', { mode: modeLabel })}${formatPoolStatText(p.weeklyBucket, settings.quotaDisplayMode, activeLocale)}` : '';
         const poolSummary = formatSummaryChipText(p.tightestFraction, p.tightestPercentText, p.highestUsedPercentText, activeLocale);
-        lines.push(`${p.title} [${poolSummary}]: ${[fiveTxt, wkTxt].filter(Boolean).join(' | ')}`);
+        lines.push(`${pTitle} [${poolSummary}]: ${[fiveTxt, wkTxt].filter(Boolean).join(' | ')}`);
       }
       panelNode.textContent = lines.join('\n');
       return;
@@ -1237,7 +1253,8 @@ async function mount(ctx, options = {}) {
             if (sp.isAlert) spRow.setAttribute('data-tone', 'danger');
 
             const spHead = buildEl(panelDoc, 'div', 'ag-quota-share-row-head');
-            spHead.appendChild(buildEl(panelDoc, 'span', '', `${sp.poolTitle} · ${t(activeLocale, 'share.localLabel', '本机占比')} ${sp.localUsedPercent}%`));
+            const sharePoolTitle = getLocalizedPoolTitle({ id: sp.poolId, title: sp.poolTitle, sharedGroupKey: sp.sharedGroupKey }, activeLocale);
+            spHead.appendChild(buildEl(panelDoc, 'span', '', `${sharePoolTitle} · ${t(activeLocale, 'share.localLabel', '本机占比')} ${sp.localUsedPercent}%`));
 
             const copyBtn = buildEl(
               panelDoc,
@@ -1436,10 +1453,11 @@ async function mount(ctx, options = {}) {
     }
 
     for (const p of latestSnapshot.pools) {
+      const pTitle = getLocalizedPoolTitle(p, activeLocale);
       const card = buildEl(panelDoc, 'div', 'settings-card-box');
       const cardHead = buildEl(panelDoc, 'div', 'ag-card-title');
-      cardHead.appendChild(buildEl(panelDoc, 'span', '', p.title));
-      const poolChipText = formatSummaryChipText(p.tightestFraction, p.tightestPercentText, p.highestUsedPercentText);
+      cardHead.appendChild(buildEl(panelDoc, 'span', '', pTitle));
+      const poolChipText = formatSummaryChipText(p.tightestFraction, p.tightestPercentText, p.highestUsedPercentText, activeLocale);
       const poolChip = buildEl(panelDoc, 'span', 'ag-chip', poolChipText);
       const poolTone = fractionTone(p.tightestFraction);
       if (poolTone !== 'ok') poolChip.setAttribute('data-tone', poolTone);
@@ -1450,7 +1468,11 @@ async function mount(ctx, options = {}) {
       if (p.fiveHourBucket) rows.push({ prefix: `5h ${modeLabel}:`, bucket: p.fiveHourBucket });
       if (p.weeklyBucket) rows.push({ prefix: t(activeLocale, 'panel.weeklyPrefix', { mode: modeLabel }), bucket: p.weeklyBucket });
       if (!rows.length && Array.isArray(p.buckets)) {
-        for (const b of p.buckets) rows.push({ prefix: `${b.windowShort || b.windowKey} ${modeLabel}:`, bucket: b });
+        for (let bIdx = 0; bIdx < p.buckets.length; bIdx++) {
+          const b = p.buckets[bIdx];
+          const wShort = inferWindowMeta(b, bIdx, activeLocale).windowShort || b.windowShort || b.windowKey;
+          rows.push({ prefix: `${wShort} ${modeLabel}:`, bucket: b });
+        }
       }
 
       for (const r of rows) {
@@ -1460,16 +1482,17 @@ async function mount(ctx, options = {}) {
           : 0;
         const displayFrac = isUsedMode ? (1 - remFrac) : remFrac;
         const pctNum = Math.max(0, Math.min(100, Math.round(displayFrac * 100)));
-        const statText = formatPoolStatText(b, settings.quotaDisplayMode);
+        const statText = formatPoolStatText(b, settings.quotaDisplayMode, activeLocale);
         const barRow = buildEl(panelDoc, 'div', 'ag-bar-row');
         const meta = buildEl(panelDoc, 'div', 'ag-bar-meta');
         meta.appendChild(buildEl(panelDoc, 'span', '', `${r.prefix} ${statText}`));
-        meta.appendChild(buildEl(panelDoc, 'span', 'ag-muted', b.countdownText ? t(activeLocale, 'panel.resetPrefix', { text: b.countdownText }) : (b.resetTimeText || '')));
+        const cdText = formatBucketCountdown(b, activeLocale, nowFn());
+        meta.appendChild(buildEl(panelDoc, 'span', 'ag-muted', cdText ? t(activeLocale, 'panel.resetPrefix', { text: cdText }) : (b.resetTimeText || '')));
         barRow.appendChild(meta);
 
         const track = buildEl(panelDoc, 'div', 'ag-progress-track');
         track.setAttribute('role', 'progressbar');
-        track.setAttribute('aria-label', `${p.title} ${r.prefix}`);
+        track.setAttribute('aria-label', `${pTitle} ${r.prefix}`);
         track.setAttribute('aria-valuemin', '0');
         track.setAttribute('aria-valuemax', '100');
         track.setAttribute('aria-valuenow', String(pctNum));
@@ -1505,7 +1528,7 @@ async function mount(ctx, options = {}) {
     const minFrac = [latestSnapshot?.gemini?.remainingFraction, latestSnapshot?.claude?.remainingFraction]
       .filter((v) => typeof v === 'number')
       .sort((a, b) => a - b)[0];
-    const ruleMatch = evaluateCapsuleColorRules(latestSnapshot, settings.capsuleColorRules);
+    const ruleMatch = evaluateCapsuleColorRules(latestSnapshot, settings.capsuleColorRules, activeLocale);
     const accentColor = ruleMatch.matched ? ruleMatch.color : '';
     const unitTone = ruleMatch.matched ? ruleMatch.tone : '';
     const iconSvg = buildQuotaDotSvg(minFrac, accentColor);
@@ -1775,7 +1798,7 @@ async function mount(ctx, options = {}) {
         return snap;
       } catch (err) {
         if (force && !isDisposed) {
-          lastRefreshError = err?.message ? String(err.message) : '请求失败';
+          lastRefreshError = err?.message ? String(err.message) : t(resolveActiveLocale(), 'panel.requestFailed', 'Request failed');
           renderPanel();
         }
         return null;
@@ -1826,7 +1849,7 @@ async function mount(ctx, options = {}) {
   const stopUnit = ctx.topbar.registerUnit({
     id: 'quota',
     order: 30,
-    label: '额度 --',
+    label: t(resolveActiveLocale(), 'unit.loading', '额度 --'),
     iconSvg: buildQuotaDotSvg(null),
     render(node) {
       unitNode = node;

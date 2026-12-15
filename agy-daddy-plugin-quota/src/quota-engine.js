@@ -1,6 +1,121 @@
 // @ts-check
 'use strict';
 
+const { LOCALE_DICTS, t, normalizeQuotaLocale } = require('./quota-i18n');
+
+function escapeRegexLiteral(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const UNKNOWN_TEXT_SET = new Set(['未知', 'Unknown']);
+const RESET_PASSED_TEXT_SET = new Set(['已到重置时间（待确认）', '已到重置时间（待刷新）', 'Reset passed (pending)']);
+/** @type {Record<string, string>} */
+const KNOWN_POOL_TITLE_TO_KEY = {
+  'Gemini 主配额池': 'shared_gemini_main',
+  'Gemini Main Pool': 'shared_gemini_main',
+  'Claude / 3P 共享池': 'shared_3p_pool',
+  'Claude / 3P Shared Pool': 'shared_3p_pool',
+  'Argon 配额池': 'shared_gemini_argon',
+  'Argon Pool': 'shared_gemini_argon',
+  'Carbon 配额池': 'shared_gemini_carbon',
+  'Carbon Pool': 'shared_gemini_carbon'
+};
+const STD_POOL_KEYS = Object.freeze([
+  'shared_gemini_main',
+  'shared_3p_pool',
+  'shared_gemini_argon',
+  'shared_gemini_carbon'
+]);
+/** @type {RegExp[]} */
+const GROUP_FALLBACK_PATTERNS = [];
+/** @type {Array<{ key: string, vars: string[], re: RegExp }>} */
+const COUNTDOWN_PATTERNS = [];
+
+{
+  const seenGroupRes = new Set();
+  const seenCountdownRes = new Set();
+  const countdownDefs = [
+    { key: 'quota.countdown.daysHours', vars: ['days', 'hours'] },
+    { key: 'quota.countdown.hoursMins', vars: ['hours', 'mins'] },
+    { key: 'quota.countdown.mins', vars: ['mins'] },
+    { key: 'quota.countdown.secs', vars: ['secs'] }
+  ];
+
+  for (const dict of Object.values(LOCALE_DICTS)) {
+    if (!dict || typeof dict !== 'object') continue;
+    if (typeof dict['quota.unknown'] === 'string' && dict['quota.unknown'].trim()) {
+      UNKNOWN_TEXT_SET.add(dict['quota.unknown'].trim());
+    }
+    if (typeof dict['quota.resetPassed'] === 'string' && dict['quota.resetPassed'].trim()) {
+      RESET_PASSED_TEXT_SET.add(dict['quota.resetPassed'].trim());
+    }
+    for (const poolKey of STD_POOL_KEYS) {
+      const title = dict[`quota.pool.${poolKey}`];
+      if (typeof title === 'string' && title.trim()) {
+        KNOWN_POOL_TITLE_TO_KEY[title.trim()] = poolKey;
+      }
+    }
+    const groupTpl = dict['quota.group.fallback'];
+    if (typeof groupTpl === 'string' && groupTpl.includes('{index}')) {
+      const src = `^${escapeRegexLiteral(groupTpl.trim()).replace(/\\\{index\\\}/g, '(\\d+)')}$`;
+      if (!seenGroupRes.has(src)) {
+        seenGroupRes.add(src);
+        GROUP_FALLBACK_PATTERNS.push(new RegExp(src));
+      }
+    }
+    for (const def of countdownDefs) {
+      const tpl = dict[def.key];
+      if (typeof tpl !== 'string' || !tpl.trim()) continue;
+      let src = `^${escapeRegexLiteral(tpl.trim())}$`;
+      for (const v of def.vars) {
+        src = src.replace(new RegExp(`\\\\\\{${v}\\\\\\}`, 'g'), '(\\d+)');
+      }
+      const sig = `${def.key}::${src}`;
+      if (!seenCountdownRes.has(sig)) {
+        seenCountdownRes.add(sig);
+        COUNTDOWN_PATTERNS.push({ key: def.key, vars: def.vars, re: new RegExp(src) });
+      }
+    }
+  }
+}
+
+/**
+ * @param {any} rawText
+ * @returns {boolean}
+ */
+function isLocalizedUnknownText(rawText) {
+  if (typeof rawText !== 'string') return false;
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+  return UNKNOWN_TEXT_SET.has(trimmed);
+}
+
+/**
+ * Re-localize a pre-baked countdown string (e.g. from legacy/cached zh-CN snapshots) into `locale`.
+ * @param {any} rawText
+ * @param {string} [locale]
+ * @returns {string}
+ */
+function reLocalizeCountdownText(rawText, locale = 'zh-CN') {
+  if (typeof rawText !== 'string') return '';
+  const trimmed = rawText.trim();
+  if (!trimmed) return '';
+  if (RESET_PASSED_TEXT_SET.has(trimmed)) {
+    return t(locale, 'quota.resetPassed', 'Reset passed (pending)');
+  }
+  for (const entry of COUNTDOWN_PATTERNS) {
+    const m = trimmed.match(entry.re);
+    if (!m) continue;
+    /** @type {Record<string, number>} */
+    const vars = {};
+    for (let i = 0; i < entry.vars.length; i++) {
+      vars[entry.vars[i]] = Number(m[i + 1]);
+    }
+    return t(locale, entry.key, vars);
+  }
+  return trimmed;
+}
+
 function getModelPoolKey(raw) {
   if (!raw) return 'unknown';
   const text = typeof raw === 'object'
@@ -77,8 +192,10 @@ function parseQuotaFraction(rawQuota, options = {}) {
   return { fraction: null, hasValue: false, isExhausted: false, source: 'missing' };
 }
 
-function formatQuotaPercentText(fraction) {
-  if (fraction === null || fraction === undefined || !Number.isFinite(Number(fraction))) return '未知';
+function formatQuotaPercentText(fraction, locale = 'zh-CN') {
+  if (fraction === null || fraction === undefined || !Number.isFinite(Number(fraction))) {
+    return t(locale, 'quota.unknown', 'Unknown');
+  }
   const f = Math.max(0, Math.min(1, Number(fraction)));
   if (f === 0) return '0%';
   const pct = f * 100;
@@ -95,11 +212,11 @@ function computeUsedFraction(remainingFraction) {
   return Math.max(0, Math.min(1, Number((1 - clamped).toFixed(6))));
 }
 
-function formatQuotaDisplayPercent(remainingFraction, displayMode = 'remaining') {
+function formatQuotaDisplayPercent(remainingFraction, displayMode = 'remaining', locale = 'zh-CN') {
   if (displayMode === 'used') {
-    return formatQuotaPercentText(computeUsedFraction(remainingFraction));
+    return formatQuotaPercentText(computeUsedFraction(remainingFraction), locale);
   }
-  return formatQuotaPercentText(remainingFraction);
+  return formatQuotaPercentText(remainingFraction, locale);
 }
 
 function resolveTopbarCountdowns(snapshot) {
@@ -154,8 +271,11 @@ function resolveTopbarCountdowns(snapshot) {
   };
 }
 
-function formatQuotaResetMeta(resetTimeIso, nowMs = Date.now()) {
-  if (!resetTimeIso || typeof resetTimeIso !== 'string') {
+function formatQuotaResetMeta(resetTimeIso, nowMs = Date.now(), locale = 'zh-CN') {
+  const isoStr = typeof resetTimeIso === 'number' && Number.isFinite(resetTimeIso)
+    ? new Date(resetTimeIso).toISOString()
+    : resetTimeIso;
+  if (!isoStr || typeof isoStr !== 'string') {
     return {
       hasResetTime: false,
       resetTimeIso: null,
@@ -166,7 +286,7 @@ function formatQuotaResetMeta(resetTimeIso, nowMs = Date.now()) {
       isResetPassed: false
     };
   }
-  const parsedMs = Date.parse(resetTimeIso);
+  const parsedMs = Date.parse(isoStr);
   if (!Number.isFinite(parsedMs)) {
     return {
       hasResetTime: false,
@@ -184,10 +304,10 @@ function formatQuotaResetMeta(resetTimeIso, nowMs = Date.now()) {
   if (diffMs <= 0) {
     return {
       hasResetTime: true,
-      resetTimeIso,
+      resetTimeIso: isoStr,
       resetAtMs: parsedMs,
       resetTimeText,
-      countdownText: '已到重置时间（待确认）',
+      countdownText: t(locale, 'quota.resetPassed', 'Reset passed (pending)'),
       countdownMs: 0,
       isResetPassed: true
     };
@@ -198,14 +318,14 @@ function formatQuotaResetMeta(resetTimeIso, nowMs = Date.now()) {
   const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
   let countdownText;
-  if (days > 0) countdownText = `${days}天${hours}小时`;
-  else if (hours > 0) countdownText = `${hours}小时${mins}分`;
-  else if (mins > 0) countdownText = `${mins}分`;
-  else countdownText = `${Math.max(1, secs)}秒`;
+  if (days > 0) countdownText = t(locale, 'quota.countdown.daysHours', { days, hours });
+  else if (hours > 0) countdownText = t(locale, 'quota.countdown.hoursMins', { hours, mins });
+  else if (mins > 0) countdownText = t(locale, 'quota.countdown.mins', { mins });
+  else countdownText = t(locale, 'quota.countdown.secs', { secs: Math.max(1, secs) });
 
   return {
     hasResetTime: true,
-    resetTimeIso,
+    resetTimeIso: isoStr,
     resetAtMs: parsedMs,
     resetTimeText,
     countdownText,
@@ -214,7 +334,7 @@ function formatQuotaResetMeta(resetTimeIso, nowMs = Date.now()) {
   };
 }
 
-function classifyModelQuotaAvailability(config) {
+function classifyModelQuotaAvailability(config, locale = 'zh-CN') {
   if (!config || typeof config !== 'object') {
     return { noPermission: false, unavailable: false, reason: null };
   }
@@ -224,22 +344,56 @@ function classifyModelQuotaAvailability(config) {
   return {
     noPermission: disabled,
     unavailable: disabled,
-    reason: disabled ? (config.unavailabilityReason || config.tagDescription || tagTitle || '无访问权限') : null
+    reason: disabled ? (config.unavailabilityReason || config.tagDescription || tagTitle || t(locale, 'quota.noPermission', 'No access')) : null
   };
 }
 
-function inferWindowMeta(bucket = {}, idx = 0) {
-  const idStr = String(bucket.window || bucket.bucketId || bucket.id || '').toLowerCase();
+function inferWindowMeta(bucket = {}, idx = 0, locale = 'zh-CN') {
+  const idStr = String(bucket.windowKey || bucket.window || bucket.bucketId || bucket.id || '').toLowerCase();
   if (idStr.includes('week') || idStr.includes('7d')) {
-    return { windowKey: 'weekly', windowShort: '周', windowLabel: '7天周期配额' };
+    return {
+      windowKey: 'weekly',
+      windowShort: t(locale, 'quota.window.weeklyShort', 'W'),
+      windowLabel: t(locale, 'quota.window.weeklyLabel', '7-day cycle quota')
+    };
   }
   if (idStr.includes('5h') || idStr.includes('session') || idx === 0) {
-    return { windowKey: '5h', windowShort: '5h', windowLabel: '5小时滚动配额' };
+    return {
+      windowKey: '5h',
+      windowShort: t(locale, 'quota.window.fiveHourShort', '5h'),
+      windowLabel: t(locale, 'quota.window.fiveHourLabel', '5-hour rolling quota')
+    };
   }
-  return { windowKey: idStr || `win-${idx}`, windowShort: `W${idx + 1}`, windowLabel: `窗口 ${idx + 1}` };
+  return {
+    windowKey: idStr || `win-${idx}`,
+    windowShort: t(locale, 'quota.window.genericShort', { index: idx + 1 }),
+    windowLabel: t(locale, 'quota.window.genericLabel', { index: idx + 1 })
+  };
 }
 
-function computePoolWindowMeta(buckets = []) {
+function getLocalizedPoolTitle(pool, locale = 'zh-CN') {
+  if (!pool || typeof pool !== 'object') return '';
+  const groupKey = String(pool.sharedGroupKey || '');
+  const poolId = String(pool.id || '');
+  const rawTitle = String(pool.title || '').trim();
+  const matchedKey = KNOWN_POOL_TITLE_TO_KEY[rawTitle]
+    || (STD_POOL_KEYS.includes(groupKey) ? groupKey : '')
+    || (STD_POOL_KEYS.includes(poolId) ? poolId : '');
+  if (matchedKey) {
+    if (!rawTitle || rawTitle === matchedKey || KNOWN_POOL_TITLE_TO_KEY[rawTitle] || poolId === matchedKey) {
+      return t(locale, `quota.pool.${matchedKey}`, rawTitle || matchedKey);
+    }
+  }
+  for (const re of GROUP_FALLBACK_PATTERNS) {
+    const groupMatch = rawTitle.match(re);
+    if (groupMatch) {
+      return t(locale, 'quota.group.fallback', { index: Number(groupMatch[1]) });
+    }
+  }
+  return rawTitle || poolId;
+}
+
+function computePoolWindowMeta(buckets = [], locale = 'zh-CN') {
   const numeric = buckets.filter((b) => typeof b.remainingFraction === 'number' && !Number.isNaN(b.remainingFraction));
   numeric.sort((a, b) => a.remainingFraction - b.remainingFraction);
   const tightestBucket = numeric[0] || null;
@@ -252,13 +406,18 @@ function computePoolWindowMeta(buckets = []) {
     weeklyBucket,
     tightestBucket,
     tightestFraction,
-    tightestPercentText: tightestFraction !== null ? `剩余最少 ${formatQuotaPercentText(tightestFraction)}` : '--',
+    tightestPercentText: tightestFraction !== null
+      ? t(locale, 'panel.summaryRemainMin', { pct: formatQuotaPercentText(tightestFraction, locale) })
+      : '--',
     highestUsedFraction,
-    highestUsedPercentText: highestUsedFraction !== null ? `已用最多 ${formatQuotaPercentText(highestUsedFraction)}` : '--'
+    highestUsedPercentText: highestUsedFraction !== null
+      ? t(locale, 'panel.summaryUsedMax', { pct: formatQuotaPercentText(highestUsedFraction, locale) })
+      : '--'
   };
 }
 
 function buildModelQuotaSnapshot(input = {}) {
+  const locale = normalizeQuotaLocale(input.locale, 'zh-CN');
   const nowMs = Number.isFinite(Number(input.nowMs)) ? Number(input.nowMs) : Date.now();
   const userStatusRoot = input.userStatusRes?.userStatus || input.userStatusRes || null;
   const rawConfigs = Array.isArray(input.cascadeModelConfigs)
@@ -275,29 +434,32 @@ function buildModelQuotaSnapshot(input = {}) {
     const g = rawGroups[i] || {};
     const buckets = (Array.isArray(g.buckets) ? g.buckets : []).map((b, bIdx) => {
       const frac = parseQuotaFraction(b, { unavailable: Boolean(b?.disabled), schemaKind: 'quota_summary_bucket' });
-      const resetMeta = formatQuotaResetMeta(b?.resetTime || b?.reset_time || null, nowMs);
-      const wMeta = inferWindowMeta(b, bIdx);
+      const resetMeta = formatQuotaResetMeta(b?.resetTime || b?.reset_time || null, nowMs, locale);
+      const wMeta = inferWindowMeta(b, bIdx, locale);
       const usedFraction = computeUsedFraction(frac.fraction);
       return {
         bucketId: b.bucketId || b.id || `bucket-${bIdx}`,
         ...wMeta,
         ...(typeof b.windowMinutes === 'number' && Number.isFinite(b.windowMinutes) ? { windowMinutes: b.windowMinutes } : {}),
         remainingFraction: frac.fraction,
-        percentText: formatQuotaPercentText(frac.fraction),
+        percentText: formatQuotaPercentText(frac.fraction, locale),
         usedFraction,
-        usedPercentText: formatQuotaPercentText(usedFraction),
+        usedPercentText: formatQuotaPercentText(usedFraction, locale),
         isExhausted: frac.isExhausted,
         fractionSource: frac.source,
         ...resetMeta
       };
     });
-    const title = String(g.displayName || g.name || g.groupId || `配额组 ${i + 1}`).trim();
-    const wSlots = computePoolWindowMeta(buckets);
+    const rawTitle = String(g.displayName || g.name || g.groupId || t(locale, 'quota.group.fallback', { index: i + 1 })).trim();
+    const poolId = g.groupId || `group-${i}`;
+    const sharedGroupKey = getSharedQuotaGroupKey(rawTitle);
+    const title = getLocalizedPoolTitle({ id: poolId, title: rawTitle, sharedGroupKey }, locale);
+    const wSlots = computePoolWindowMeta(buckets, locale);
     const primaryBucket = wSlots.tightestBucket || wSlots.fiveHourBucket || buckets[0] || null;
     pools.push({
-      id: g.groupId || `group-${i}`,
+      id: poolId,
       title,
-      sharedGroupKey: getSharedQuotaGroupKey(title),
+      sharedGroupKey,
       buckets,
       primaryBucket,
       ...wSlots
@@ -308,21 +470,18 @@ function buildModelQuotaSnapshot(input = {}) {
   const poolAgg = new Map();
   for (const c of rawConfigs) {
     if (!c || typeof c !== 'object') continue;
-    const avail = classifyModelQuotaAvailability(c);
+    const avail = classifyModelQuotaAvailability(c, locale);
     if (avail.unavailable) continue;
     const qi = c.quotaInfo || {};
     const parsed = parseQuotaFraction(qi, { schemaKind: 'codeium_quota_info' });
-    const resetMeta = formatQuotaResetMeta(qi.resetTime || qi.reset_time || null, nowMs);
+    const resetMeta = formatQuotaResetMeta(qi.resetTime || qi.reset_time || null, nowMs, locale);
     const groupKey = getSharedQuotaGroupKey(c);
-    const titleMap = {
-      shared_gemini_main: 'Gemini 主配额池',
-      shared_3p_pool: 'Claude / 3P 共享池',
-      shared_gemini_argon: 'Argon 配额池',
-      shared_gemini_carbon: 'Carbon 配额池'
-    };
+    const defaultPoolTitle = ['shared_gemini_main', 'shared_3p_pool', 'shared_gemini_argon', 'shared_gemini_carbon'].includes(groupKey)
+      ? t(locale, `quota.pool.${groupKey}`, groupKey)
+      : '';
     const prev = poolAgg.get(groupKey) || {
       id: groupKey,
-      title: titleMap[groupKey] || c.label || groupKey,
+      title: defaultPoolTitle || c.label || groupKey,
       sharedGroupKey: groupKey,
       minFraction: null,
       resetMeta: null
@@ -342,17 +501,17 @@ function buildModelQuotaSnapshot(input = {}) {
       const bucket = {
         bucketId: `${p.id}-5h`,
         windowKey: '5h',
-        windowShort: '5h',
-        windowLabel: '5小时滚动配额',
+        windowShort: t(locale, 'quota.window.fiveHourShort', '5h'),
+        windowLabel: t(locale, 'quota.window.fiveHourLabel', '5-hour rolling quota'),
         remainingFraction: p.minFraction,
-        percentText: formatQuotaPercentText(p.minFraction),
+        percentText: formatQuotaPercentText(p.minFraction, locale),
         usedFraction,
-        usedPercentText: formatQuotaPercentText(usedFraction),
+        usedPercentText: formatQuotaPercentText(usedFraction, locale),
         isExhausted: p.minFraction === 0,
         fractionSource: 'codeium_quota_info',
-        ...(p.resetMeta || formatQuotaResetMeta(null, nowMs))
+        ...(p.resetMeta || formatQuotaResetMeta(null, nowMs, locale))
       };
-      const wSlots = computePoolWindowMeta([bucket]);
+      const wSlots = computePoolWindowMeta([bucket], locale);
       pools.push({
         id: p.id,
         title: p.title,
@@ -373,6 +532,7 @@ function buildModelQuotaSnapshot(input = {}) {
 
   return {
     ok: true,
+    locale,
     ultraSubTier,
     quotaMultiplier: ultraSubTier === '20x' ? 20 : (ultraSubTier === '5x' ? 5 : 1),
     pools,
@@ -387,10 +547,165 @@ function buildModelQuotaSnapshot(input = {}) {
       weekly: claudePool?.weeklyBucket || null
     },
     tightestFraction,
-    tightestPercentText: tightestFraction !== null ? `剩余最少 ${formatQuotaPercentText(tightestFraction)}` : '--',
+    tightestPercentText: tightestFraction !== null
+      ? t(locale, 'panel.summaryRemainMin', { pct: formatQuotaPercentText(tightestFraction, locale) })
+      : '--',
     highestUsedFraction,
-    highestUsedPercentText: highestUsedFraction !== null ? `已用最多 ${formatQuotaPercentText(highestUsedFraction)}` : '--',
+    highestUsedPercentText: highestUsedFraction !== null
+      ? t(locale, 'panel.summaryUsedMax', { pct: formatQuotaPercentText(highestUsedFraction, locale) })
+      : '--',
     updatedAt: nowMs
+  };
+}
+
+/**
+ * Re-localize an existing snapshot's display text fields from its structured fields
+ * (remainingFraction, resetTimeIso/resetAtMs, windowKey, sharedGroupKey, tightestFraction)
+ * without mutating the input snapshot or altering updatedAt.
+ * @param {any} snapshot
+ * @param {string} [locale]
+ * @param {number} [nowMs]
+ * @returns {any}
+ */
+function localizeQuotaSnapshot(snapshot, locale = 'zh-CN', nowMs = Date.now()) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  const normLocale = normalizeQuotaLocale(locale, 'zh-CN');
+  const effectiveNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  /** @type {WeakMap<object, any>} */
+  const bucketMap = new WeakMap();
+
+  const localizeBucket = (bucket, idx = 0) => {
+    if (!bucket || typeof bucket !== 'object') return bucket;
+    if (bucketMap.has(bucket)) return bucketMap.get(bucket);
+    const hasFrac = typeof bucket.remainingFraction === 'number' && Number.isFinite(bucket.remainingFraction);
+    const remFrac = hasFrac ? Math.max(0, Math.min(1, bucket.remainingFraction)) : null;
+    const usedFrac = remFrac !== null
+      ? computeUsedFraction(remFrac)
+      : (typeof bucket.usedFraction === 'number' && Number.isFinite(bucket.usedFraction) ? bucket.usedFraction : null);
+    const wMeta = inferWindowMeta(bucket, idx, normLocale);
+
+    let resetPatch = {};
+    if (bucket.hasResetTime === false) {
+      resetPatch = { countdownText: null };
+    } else if (typeof bucket.resetTimeIso === 'string' && bucket.resetTimeIso.trim()) {
+      resetPatch = formatQuotaResetMeta(bucket.resetTimeIso, effectiveNowMs, normLocale);
+    } else if (typeof bucket.resetAtMs === 'number' && Number.isFinite(bucket.resetAtMs) && bucket.resetAtMs > 0) {
+      resetPatch = formatQuotaResetMeta(bucket.resetAtMs, effectiveNowMs, normLocale);
+    } else if (bucket.isResetPassed) {
+      resetPatch = { countdownText: t(normLocale, 'quota.resetPassed', 'Reset passed (pending)') };
+    } else if (typeof bucket.countdownMs === 'number' && Number.isFinite(bucket.countdownMs)) {
+      resetPatch = bucket.countdownMs <= 0
+        ? { countdownText: t(normLocale, 'quota.resetPassed', 'Reset passed (pending)') }
+        : { countdownText: formatQuotaResetMeta(effectiveNowMs + bucket.countdownMs, effectiveNowMs, normLocale).countdownText };
+    } else if (typeof bucket.countdownText === 'string' && bucket.countdownText.trim()) {
+      resetPatch = { countdownText: reLocalizeCountdownText(bucket.countdownText, normLocale) };
+    }
+
+    const localized = {
+      ...bucket,
+      ...wMeta,
+      percentText: hasFrac
+        ? formatQuotaPercentText(remFrac, normLocale)
+        : (Object.prototype.hasOwnProperty.call(bucket, 'remainingFraction') || isLocalizedUnknownText(bucket.percentText)
+          ? formatQuotaPercentText(null, normLocale)
+          : (bucket.percentText || '--')),
+      usedPercentText: usedFrac !== null
+        ? formatQuotaPercentText(usedFrac, normLocale)
+        : (Object.prototype.hasOwnProperty.call(bucket, 'remainingFraction') || isLocalizedUnknownText(bucket.usedPercentText)
+          ? formatQuotaPercentText(null, normLocale)
+          : (bucket.usedPercentText || '--')),
+      ...resetPatch
+    };
+    bucketMap.set(bucket, localized);
+    return localized;
+  };
+
+  const pools = Array.isArray(snapshot.pools)
+    ? snapshot.pools.map((p) => {
+        if (!p || typeof p !== 'object') return p;
+        const localizedBuckets = Array.isArray(p.buckets)
+          ? p.buckets.map((b, bIdx) => localizeBucket(b, bIdx))
+          : p.buckets;
+        const fiveHourBucket = p.fiveHourBucket ? localizeBucket(p.fiveHourBucket, 0) : p.fiveHourBucket;
+        const weeklyBucket = p.weeklyBucket ? localizeBucket(p.weeklyBucket, 1) : p.weeklyBucket;
+        const primaryBucket = p.primaryBucket ? localizeBucket(p.primaryBucket, 0) : p.primaryBucket;
+        const tightestBucket = p.tightestBucket ? localizeBucket(p.tightestBucket, 0) : p.tightestBucket;
+        const tightestFrac = typeof p.tightestFraction === 'number' && Number.isFinite(p.tightestFraction)
+          ? p.tightestFraction
+          : null;
+        const highestUsedFrac = tightestFrac !== null
+          ? computeUsedFraction(tightestFrac)
+          : (typeof p.highestUsedFraction === 'number' && Number.isFinite(p.highestUsedFraction) ? p.highestUsedFraction : null);
+        return {
+          ...p,
+          title: getLocalizedPoolTitle(p, normLocale),
+          ...(Array.isArray(localizedBuckets) ? { buckets: localizedBuckets } : {}),
+          fiveHourBucket,
+          weeklyBucket,
+          primaryBucket,
+          tightestBucket,
+          tightestPercentText: tightestFrac !== null
+            ? t(normLocale, 'panel.summaryRemainMin', { pct: formatQuotaPercentText(tightestFrac, normLocale) })
+            : '--',
+          highestUsedPercentText: highestUsedFrac !== null
+            ? t(normLocale, 'panel.summaryUsedMax', { pct: formatQuotaPercentText(highestUsedFrac, normLocale) })
+            : '--'
+        };
+      })
+    : snapshot.pools;
+
+  const tightestFrac = typeof snapshot.tightestFraction === 'number' && Number.isFinite(snapshot.tightestFraction)
+    ? snapshot.tightestFraction
+    : null;
+  const highestUsedFrac = tightestFrac !== null
+    ? computeUsedFraction(tightestFrac)
+    : (typeof snapshot.highestUsedFraction === 'number' && Number.isFinite(snapshot.highestUsedFraction) ? snapshot.highestUsedFraction : null);
+
+  let localShare = snapshot.localShare;
+  if (localShare && typeof localShare === 'object' && Array.isArray(localShare.pools)) {
+    localShare = {
+      ...localShare,
+      pools: localShare.pools.map((sp) => {
+        if (!sp || typeof sp !== 'object') return sp;
+        const wMeta = inferWindowMeta({ windowKey: sp.windowKey || 'weekly' }, 1, normLocale);
+        return {
+          ...sp,
+          poolTitle: getLocalizedPoolTitle({ id: sp.poolId, title: sp.poolTitle, sharedGroupKey: sp.sharedGroupKey }, normLocale) || sp.poolTitle,
+          windowLabel: wMeta.windowLabel
+        };
+      })
+    };
+  }
+
+  return {
+    ...snapshot,
+    locale: normLocale,
+    ...(Array.isArray(pools) ? { pools } : {}),
+    gemini: snapshot.gemini ? localizeBucket(snapshot.gemini, 0) : snapshot.gemini,
+    claude: snapshot.claude ? localizeBucket(snapshot.claude, 0) : snapshot.claude,
+    ...(snapshot.geminiWindows && typeof snapshot.geminiWindows === 'object'
+      ? {
+          geminiWindows: {
+            fiveHour: snapshot.geminiWindows.fiveHour ? localizeBucket(snapshot.geminiWindows.fiveHour, 0) : snapshot.geminiWindows.fiveHour,
+            weekly: snapshot.geminiWindows.weekly ? localizeBucket(snapshot.geminiWindows.weekly, 1) : snapshot.geminiWindows.weekly
+          }
+        }
+      : {}),
+    ...(snapshot.claudeWindows && typeof snapshot.claudeWindows === 'object'
+      ? {
+          claudeWindows: {
+            fiveHour: snapshot.claudeWindows.fiveHour ? localizeBucket(snapshot.claudeWindows.fiveHour, 0) : snapshot.claudeWindows.fiveHour,
+            weekly: snapshot.claudeWindows.weekly ? localizeBucket(snapshot.claudeWindows.weekly, 1) : snapshot.claudeWindows.weekly
+          }
+        }
+      : {}),
+    tightestPercentText: tightestFrac !== null
+      ? t(normLocale, 'panel.summaryRemainMin', { pct: formatQuotaPercentText(tightestFrac, normLocale) })
+      : '--',
+    highestUsedPercentText: highestUsedFrac !== null
+      ? t(normLocale, 'panel.summaryUsedMax', { pct: formatQuotaPercentText(highestUsedFrac, normLocale) })
+      : '--',
+    ...(localShare !== undefined ? { localShare } : {})
   };
 }
 
@@ -409,28 +724,47 @@ const DEFAULT_CAPSULE_COLOR_RULES = Object.freeze([
   'any:remaining<=35:#f59e0b'
 ]);
 
-const CAPSULE_RULE_TARGETS = Object.freeze([
-  { id: 'any', label: '任意限额' },
-  { id: 'any_5h', label: '任意 5H' },
-  { id: 'any_weekly', label: '任意 Week' },
-  { id: 'gemini', label: 'Gemini（任意窗口）' },
-  { id: 'gemini_5h', label: 'Gemini 5H' },
-  { id: 'gemini_weekly', label: 'Gemini Week' },
-  { id: 'claude', label: 'Claude / 3P（任意窗口）' },
-  { id: 'claude_5h', label: 'Claude 5H' },
-  { id: 'claude_weekly', label: 'Claude Week' }
+const RULE_TARGET_IDS = Object.freeze([
+  'any',
+  'any_5h',
+  'any_weekly',
+  'gemini',
+  'gemini_5h',
+  'gemini_weekly',
+  'claude',
+  'claude_5h',
+  'claude_weekly'
 ]);
 
-const CAPSULE_COLOR_PRESETS = Object.freeze([
-  { id: 'red', label: '红色', hex: '#ef4444' },
-  { id: 'amber', label: '琥珀橙', hex: '#f59e0b' },
-  { id: 'yellow', label: '黄色', hex: '#eab308' },
-  { id: 'green', label: '绿色', hex: '#22c55e' },
-  { id: 'blue', label: '蓝色', hex: '#3b82f6' },
-  { id: 'purple', label: '紫色', hex: '#8b5cf6' },
-  { id: 'pink', label: '玫红', hex: '#ec4899' },
-  { id: 'gray', label: '灰色', hex: '#71717a' }
+const RULE_COLOR_PRESET_DEFS = Object.freeze([
+  { id: 'red', hex: '#ef4444' },
+  { id: 'amber', hex: '#f59e0b' },
+  { id: 'yellow', hex: '#eab308' },
+  { id: 'green', hex: '#22c55e' },
+  { id: 'blue', hex: '#3b82f6' },
+  { id: 'purple', hex: '#8b5cf6' },
+  { id: 'pink', hex: '#ec4899' },
+  { id: 'gray', hex: '#71717a' }
 ]);
+
+function getCapsuleRuleTargets(locale = 'zh-CN') {
+  return RULE_TARGET_IDS.map((id) => ({
+    id,
+    label: t(locale, `quota.rule.target.${id}`, id)
+  }));
+}
+
+function getCapsuleColorPresets(locale = 'zh-CN') {
+  return RULE_COLOR_PRESET_DEFS.map((c) => ({
+    id: c.id,
+    label: t(locale, `quota.rule.color.${c.id}`, c.id),
+    hex: c.hex
+  }));
+}
+
+const CAPSULE_RULE_TARGETS = Object.freeze(getCapsuleRuleTargets('zh-CN'));
+
+const CAPSULE_COLOR_PRESETS = Object.freeze(getCapsuleColorPresets('zh-CN'));
 
 const COLOR_ALIAS_MAP = Object.freeze({
   red: '#ef4444',
@@ -528,7 +862,7 @@ function serializeCapsuleColorRule(rule) {
   return `${target}:${metric}${symbol}${clamped}:${color}`;
 }
 
-function parseCapsuleColorRule(raw) {
+function parseCapsuleColorRule(raw, locale = 'zh-CN') {
   if (!raw) return null;
   let target = '';
   let metric = 'remaining';
@@ -570,8 +904,8 @@ function parseCapsuleColorRule(raw) {
   const threshold = Math.max(0, Math.min(100, Number(thresholdRaw.toFixed(1))));
   const { op, symbol } = normalizeOperator(opRaw, metric);
   const opDisplay = symbol === '<=' ? '≤' : (symbol === '>=' ? '≥' : symbol);
-  const metricLabel = metric === 'used' ? '已用' : '剩余';
-  const targetLabel = TARGET_LABEL_MAP[target] || target;
+  const metricLabel = t(locale, metric === 'used' ? 'quota.rule.metric.used' : 'quota.rule.metric.remaining', metric);
+  const targetLabel = t(locale, `quota.rule.target.${target}`, TARGET_LABEL_MAP[target] || target);
   return {
     target,
     targetLabel,
@@ -655,13 +989,13 @@ function compareRuleThreshold(valPct, operator, threshold) {
   return false;
 }
 
-function evaluateCapsuleColorRules(snapshot, rulesInput) {
+function evaluateCapsuleColorRules(snapshot, rulesInput, locale = 'zh-CN') {
   if (!snapshot || typeof snapshot !== 'object') {
     return { matched: false, color: '', tone: '', rule: null };
   }
   const rawList = Array.isArray(rulesInput) ? rulesInput : DEFAULT_CAPSULE_COLOR_RULES;
   for (const rawRule of rawList) {
-    const rule = parseCapsuleColorRule(rawRule);
+    const rule = parseCapsuleColorRule(rawRule, locale);
     if (!rule) continue;
     const candidates = collectBucketsForTarget(snapshot, rule.target);
     for (const item of candidates) {
@@ -702,6 +1036,13 @@ module.exports = {
   resolveRuleColorHex,
   normalizeRuleTarget,
   serializeCapsuleColorRule,
+  getLocalizedPoolTitle,
+  isLocalizedUnknownText,
+  reLocalizeCountdownText,
+  localizeQuotaSnapshot,
+  inferWindowMeta,
+  getCapsuleRuleTargets,
+  getCapsuleColorPresets,
   parseCapsuleColorRule,
   evaluateCapsuleColorRules
 };

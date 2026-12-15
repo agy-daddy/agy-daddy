@@ -248,7 +248,15 @@
       "name": "额度监控",
       "description": {
         "zh-CN": "顶栏 Gemini/Claude 配额双池胶囊与 5h/周倒计时详情浮窗",
-        "en": "Topbar Gemini/Claude dual-pool quota capsule and 5h/weekly reset countdown popover"
+        "zh-TW": "頂欄 Gemini/Claude 配額雙池膠囊與 5h/週倒數詳情浮窗",
+        "en": "Topbar Gemini/Claude dual-pool quota capsule and 5h/weekly reset countdown popover",
+        "ja": "トップバーの Gemini/Claude デュアルプールクォータカプセルと 5時間/週間リセットカウントダウン詳細ポップオーバー",
+        "ko": "상단 바 Gemini/Claude 듀얼 풀 할당량 캡슐 및 5시간/주간 초기화 카운트다운 팝오버",
+        "es": "Cápsula de cuota dual Gemini/Claude en la barra superior y ventana emergente de cuenta regresiva 5h/semanal",
+        "pt": "Cápsula de cota dupla Gemini/Claude na barra superior e popover de contagem regressiva de 5h/semanal",
+        "fr": "Capsule de quota double Gemini/Claude dans la barre supérieure et fenêtre de compte à rebours 5h/hebdomadaire",
+        "ru": "Капсула двойного пула квот Gemini/Claude в верхней панели и всплывающее окно обратного отсчёта 5ч/неделя",
+        "it": "Capsula quota doppia Gemini/Claude nella barra superiore e popover conto alla rovescia 5h/settimanale"
       },
       "layer": 3,
       "category": "observability",
@@ -272,10 +280,18 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-quota",
       "localRepo": "agy-daddy-plugin-quota",
-      "manifestSha512": "sha512-ld058MJDckDlMaLECjVKaDzRILp84U8F1SxnWQ5j6rXyYO5aDM4IuAB8j7mTJyaNSmIwfWhPB71fef2cMgalZA==",
+      "manifestSha512": "sha512-yMImQsC4zpxvrPyKRTu5f+gBozczNF0xPz7AlQ5AbeLuB6MyIbfb8mWIC/4Mm/WUqCk2kPi7EHWpqyHG+Q6XuA==",
       "displayName": {
         "zh-CN": "额度监控",
-        "en": "Quota Monitor"
+        "zh-TW": "額度監控",
+        "en": "Quota Monitor",
+        "ja": "クォータモニター",
+        "ko": "할당량 모니터",
+        "es": "Monitor de cuota",
+        "pt": "Monitor de cota",
+        "fr": "Moniteur de quota",
+        "ru": "Монитор квот",
+        "it": "Monitor quota"
       }
     },
     {

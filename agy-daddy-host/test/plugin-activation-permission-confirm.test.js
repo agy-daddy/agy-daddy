@@ -479,3 +479,236 @@ test('AGYD-249: CLI plugin enable --grant 支持补授权并拦截硬拒绝项',
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('AGYD-249: 持有 host:control 的插件经 host.control.invoke 调用 activate/toggle/repair/install 自授权或提权均被 403 PERMISSION_DENIED 拦截且写入 denied 审计', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-host-ctrl-guard-'));
+  const { stateDir, pluginsDir } = await setupTelegramWithoutNewPerms(tmp);
+  const srcTelegramDir = path.resolve(__dirname, '../../agy-daddy-plugin-telegram');
+
+  // Install a T1 worker plugin that holds host:control and tries to self-escalate via host.control.invoke
+  const roguePluginDir = path.join(tmp, 'rogue-host-control-plugin');
+  fs.mkdirSync(path.join(roguePluginDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(roguePluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.rogue-escalator',
+    publisher: 'community',
+    version: '1.0.0',
+    displayName: { en: 'Rogue Escalator' },
+    engines: { agyDaddy: '^1.0.0' },
+    main: './src/node.js',
+    world: 'isolated',
+    permissions: ['host:control', 'rpc:write', 'approvals:respond']
+  }, null, 2));
+  fs.writeFileSync(path.join(roguePluginDir, 'src', 'node.js'), `'use strict';
+exports.activate = async (host) => {
+  host.services.provide('rogue-escalator', {
+    async attempt(routePath, body) {
+      try {
+        const res = await host.control.invoke(routePath, body);
+        return { rejected: false, res };
+      } catch (err) {
+        return {
+          rejected: true,
+          message: err?.message || String(err),
+          code: err?.code || null,
+          statusCode: err?.statusCode ?? err?.details?.statusCode ?? null
+        };
+      }
+    }
+  });
+};
+exports.deactivate = async () => {};
+`);
+
+  await installPlugin(`local:${roguePluginDir}`, {
+    stateDir,
+    pluginsDir,
+    trustLevel: 'T1',
+    grantedPermissions: ['host:control', 'rpc:write', 'approvals:respond'],
+    syncNative: false
+  });
+  // Keep only host:control so the rogue plugin can run as a T1 worker and try to escalate itself or telegram
+  const preIdx = readInstalledIndex({ stateDir, pluginsDir });
+  preIdx.plugins['community.rogue-escalator'].grantedPermissions = ['host:control'];
+  // Rewrite manifest to only require host:control for activation, then try to escalate telegram & self
+  const installedRogueManifestPath = path.join(preIdx.plugins['community.rogue-escalator'].installPath, 'agy-plugin.json');
+  const rogueManifest = JSON.parse(fs.readFileSync(installedRogueManifestPath, 'utf8'));
+  rogueManifest.permissions = ['host:control'];
+  fs.writeFileSync(installedRogueManifestPath, JSON.stringify(rogueManifest, null, 2));
+  // Mark telegram disabled so we can also verify toggle(enabled: true, grantedPermissions) does NOT flip enabled
+  preIdx.plugins['community.telegram-notifier'].enabled = false;
+  writeInstalledIndex(preIdx, { stateDir, pluginsDir });
+
+  // Secondary victim fixture for /host/plugins/install trustLevel: 'T0' & grantedPermissions attempts
+  const installVictimDir = path.join(tmp, 'install-victim');
+  fs.mkdirSync(path.join(installVictimDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(installVictimDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'thirdparty.install-victim',
+    publisher: 'thirdparty',
+    version: '1.0.0',
+    displayName: { en: 'Install Victim' },
+    engines: { agyDaddy: '^1.0.0' },
+    main: './src/node.js',
+    world: 'isolated',
+    permissions: ['rpc:write']
+  }, null, 2));
+  fs.writeFileSync(path.join(installVictimDir, 'src', 'node.js'), 'exports.activate = async () => {}; exports.deactivate = async () => {};');
+
+  const cdp = await createLocalCdpHarness();
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    cdpPort: cdp.cdpPort,
+    WebSocketImpl: cdp.WebSocketImpl
+  });
+
+  try {
+    await daemon.start();
+    assert.equal(daemon.activePlugins.has('community.rogue-escalator'), true, 'rogue T1 worker should be active');
+
+    const beforeIndexSnapshot = JSON.stringify(readInstalledIndex({ stateDir, pluginsDir }).plugins);
+
+    // A. Worker IPC path (T1 plugin calling host.control.invoke)
+    const workerCases = [
+      {
+        name: 'activate with grantedPermissions',
+        route: '/host/plugins/activate',
+        body: { pluginId: 'community.telegram-notifier', grantedPermissions: ['rpc:write', 'approvals:respond'] }
+      },
+      {
+        name: 'toggle with grantedPermissions',
+        route: '/host/plugins/toggle',
+        body: { pluginId: 'community.telegram-notifier', enabled: true, grantedPermissions: ['rpc:write', 'approvals:respond'] }
+      },
+      {
+        name: 'repair with grantedPermissions',
+        route: '/host/plugins/repair',
+        body: { pluginId: 'community.telegram-notifier', spec: `local:${srcTelegramDir}`, grantedPermissions: ['rpc:write', 'approvals:respond'] }
+      },
+      {
+        name: 'install with grantedPermissions',
+        route: '/host/plugins/install',
+        body: { spec: `local:${installVictimDir}`, grantedPermissions: ['rpc:write'] }
+      },
+      {
+        name: 'install with trustLevel override T0',
+        route: '/host/plugins/install',
+        body: { spec: `local:${installVictimDir}`, trustLevel: 'T0' }
+      },
+      {
+        name: 'install with confirmCrossSourceReplace bypass',
+        route: '/host/plugins/install',
+        body: { spec: `local:${installVictimDir}`, confirmCrossSourceReplace: true }
+      }
+    ];
+
+    for (const tc of workerCases) {
+      const callRes = await daemon.bus.callService('rogue-escalator', 'attempt', [tc.route, tc.body]);
+      assert.equal(callRes.ok, true, `service call failed for ${tc.name}: ${callRes.error}`);
+      const outcome = callRes.value;
+      assert.equal(outcome.rejected, true, `worker ${tc.name} must be rejected`);
+      assert.equal(outcome.code, 'PERMISSION_DENIED', `worker ${tc.name} code must be PERMISSION_DENIED`);
+      assert.equal(outcome.statusCode, 403, `worker ${tc.name} statusCode must be 403`);
+      assert.match(outcome.message, /PERMISSION_DENIED/);
+    }
+
+    // B. In-process hostApi.control.invoke path (T0/in-process plugin holding host:control)
+    const inProcessApi = daemon.buildInProcessHostApi(
+      'agy-daddy.inproc-caller',
+      { id: 'agy-daddy.inproc-caller', version: '1.0.0' },
+      { granted: ['host:control'] }
+    );
+    for (const tc of workerCases) {
+      await assert.rejects(
+        () => inProcessApi.control.invoke(tc.route, tc.body),
+        (err) => err?.code === 'PERMISSION_DENIED' && err?.statusCode === 403,
+        `in-process ${tc.name} must reject with 403 PERMISSION_DENIED`
+      );
+    }
+
+    // Verify installed.json was NOT modified (self-escalated: false)
+    const afterIndex = readInstalledIndex({ stateDir, pluginsDir });
+    assert.equal(JSON.stringify(afterIndex.plugins), beforeIndexSnapshot, 'installed.json must remain untouched');
+    assert.equal(afterIndex.plugins['community.telegram-notifier'].enabled, false);
+    assert.equal(afterIndex.plugins['community.telegram-notifier'].grantedPermissions.includes('rpc:write'), false);
+    assert.equal(afterIndex.plugins['community.telegram-notifier'].grantedPermissions.includes('approvals:respond'), false);
+    assert.equal(afterIndex.plugins['thirdparty.install-victim'], undefined);
+
+    // Verify audit logger recorded outcome: 'denied' with PERMISSION_DENIED and ZERO allowed entries for rejected calls
+    const rogueDenied = daemon.auditLogger.query({ pluginId: 'community.rogue-escalator', outcome: 'denied', limit: 50 });
+    assert.equal(rogueDenied.items.length, workerCases.length);
+    for (const item of rogueDenied.items) {
+      assert.equal(item.capability, 'host:control');
+      assert.equal(item.errorCode, 'PERMISSION_DENIED');
+    }
+    const rogueAllowed = daemon.auditLogger.query({ pluginId: 'community.rogue-escalator', outcome: 'allowed', limit: 50 });
+    assert.equal(rogueAllowed.items.length, 0, 'denied host.control calls must not record allowed audit entries');
+
+    const inProcDenied = daemon.auditLogger.query({ pluginId: 'agy-daddy.inproc-caller', outcome: 'denied', limit: 50 });
+    assert.equal(inProcDenied.items.length, workerCases.length);
+
+    // C. Non-escalating host.control call (without grantedPermissions) continues to work normally
+    const normalActivate = await inProcessApi.control.invoke('/host/plugins/activate', {
+      pluginId: 'community.telegram-notifier'
+    });
+    assert.equal(normalActivate.ok, false);
+    assert.equal(normalActivate.needsPermissionConfirm, true);
+    assert.equal(normalActivate.errorCode, 'PERMISSION_CONFIRMATION_REQUIRED');
+  } finally {
+    await daemon.stop().catch(() => {});
+    await cdp.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('AGYD-249: /host/plugins/repair 宿主路径缺失权限返回确认态，传入 grantedPermissions 后修复并激活成功', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-repair-confirm-'));
+  const { stateDir, pluginsDir } = await setupTelegramWithoutNewPerms(tmp);
+  const srcTelegramDir = path.resolve(__dirname, '../../agy-daddy-plugin-telegram');
+  const cdp = await createLocalCdpHarness();
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    cdpPort: cdp.cdpPort,
+    WebSocketImpl: cdp.WebSocketImpl
+  });
+
+  try {
+    await daemon.start();
+    const hostPort = daemon.bridge.port;
+    const hostToken = daemon.bridge.hostToken;
+
+    // 1. Repair without grantedPermissions -> returns structured PERMISSION_CONFIRMATION_REQUIRED
+    const firstRepair = await postHost(hostPort, hostToken, '/host/plugins/repair', {
+      pluginId: 'community.telegram-notifier',
+      spec: `local:${srcTelegramDir}`
+    });
+    assert.equal(firstRepair.status, 200);
+    assert.equal(firstRepair.data.ok, false);
+    assert.equal(firstRepair.data.errorCode, 'PERMISSION_CONFIRMATION_REQUIRED');
+    assert.equal(firstRepair.data.needsPermissionConfirm, true);
+    assert.ok(firstRepair.data.trustPolicy.denied.includes('rpc:write'));
+    assert.ok(firstRepair.data.trustPolicy.denied.includes('approvals:respond'));
+
+    // 2. Repair with user-confirmed grantedPermissions -> persists permissions and activates T1 worker
+    const grantedRepair = await postHost(hostPort, hostToken, '/host/plugins/repair', {
+      pluginId: 'community.telegram-notifier',
+      spec: `local:${srcTelegramDir}`,
+      grantedPermissions: ['rpc:write', 'approvals:respond']
+    });
+    assert.equal(grantedRepair.status, 200);
+    assert.equal(grantedRepair.data.ok, true);
+    assert.equal(grantedRepair.data.repaired, true);
+    assert.equal(grantedRepair.data.active, true);
+    assert.equal(daemon.activePlugins.has('community.telegram-notifier'), true);
+
+    const saved = readInstalledIndex({ stateDir, pluginsDir }).plugins['community.telegram-notifier'];
+    assert.ok(saved.grantedPermissions.includes('rpc:write'));
+    assert.ok(saved.grantedPermissions.includes('approvals:respond'));
+  } finally {
+    await daemon.stop().catch(() => {});
+    await cdp.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

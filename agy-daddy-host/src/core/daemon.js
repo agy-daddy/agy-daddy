@@ -927,6 +927,60 @@ class AgyDaddyDaemon extends EventEmitter {
     });
   }
 
+  /**
+   * 拦截经由 host.control（插件侧）发起的权限授予、信任等级覆盖或确认绕过调用。
+   * 仅允许宿主 UI / CLI（非 via === 'host.control'）携带用户显式确认触发。
+   * @param {string} routePath
+   * @param {Record<string, any>} body
+   * @param {Record<string, any>} [meta]
+   */
+  assertHostControlPermissionBoundary(routePath, body = {}, meta = {}) {
+    if (meta?.via !== 'host.control') return;
+    const rawGranted = body?.grantedPermissions;
+    const hasGrantedPermissions = Array.isArray(rawGranted)
+      ? rawGranted.length > 0
+      : (rawGranted !== undefined && rawGranted !== null);
+    const hasTrustLevelOverride = routePath === '/host/plugins/install'
+      && body?.trustLevel !== undefined
+      && body?.trustLevel !== null
+      && String(body.trustLevel).trim() !== '';
+    const hasCrossSourceBypass = routePath === '/host/plugins/install'
+      && body?.confirmCrossSourceReplace === true;
+
+    if (!hasGrantedPermissions && !hasTrustLevelOverride && !hasCrossSourceBypass) {
+      return;
+    }
+
+    const reasons = [];
+    if (hasGrantedPermissions) reasons.push('grant permissions');
+    if (hasTrustLevelOverride) reasons.push('override trustLevel');
+    if (hasCrossSourceBypass) reasons.push('bypass cross-source confirmation');
+
+    const callerPluginId = String(meta?.pluginId || 'unknown');
+    const callerActive = this.activePlugins.get(callerPluginId) || null;
+    const callerIdxRec = readInstalledIndex(this.options).plugins?.[callerPluginId] || null;
+    const callerTrustLevel = callerActive?.trustLevel || callerActive?.record?.trustLevel || callerIdxRec?.trustLevel || 'T2';
+    const targetSuffix = body?.pluginId
+      ? `:${String(body.pluginId).trim()}`
+      : (body?.spec ? `:${String(body.spec).trim()}` : '');
+
+    this.recordCapabilityAudit(callerPluginId, callerTrustLevel, {
+      capability: 'host:control',
+      action: 'invoke',
+      target: `${routePath}${targetSuffix}`,
+      outcome: 'denied',
+      errorCode: 'PERMISSION_DENIED'
+    });
+
+    throw Object.assign(
+      new Error(`PERMISSION_DENIED: host.control cannot ${reasons.join(' or ')} via ${routePath}`),
+      {
+        code: 'PERMISSION_DENIED',
+        statusCode: 403
+      }
+    );
+  }
+
   createPluginRedactorApi(pluginId) {
     const daemon = this;
     if (!daemon.pluginRedactorDisposers.has(pluginId)) {
@@ -1656,13 +1710,14 @@ class AgyDaddyDaemon extends EventEmitter {
         pluginId,
         perms,
         async (normalized, body) => {
+          const res = await daemon.bridge.invokeHostRoute(normalized, body, { pluginId, via: 'host.control' });
           auditFn({
             capability: 'host:control',
             action: 'invoke',
             target: normalized,
             outcome: 'allowed'
           });
-          return await daemon.bridge.invokeHostRoute(normalized, body, { pluginId, via: 'host.control' });
+          return res;
         }
       ),
       settings: {
@@ -2264,13 +2319,14 @@ class AgyDaddyDaemon extends EventEmitter {
                 code: 'HOST_CONTROL_ROUTE_BLOCKED'
               });
             }
+            const controlRes = await this.bridge.invokeHostRoute(normalized, payload?.body || {}, { pluginId, via: 'host.control' });
             this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
               capability: 'host:control',
               action: 'invoke',
               target: normalized,
               outcome: 'allowed'
             });
-            reply(await this.bridge.invokeHostRoute(normalized, payload?.body || {}, { pluginId, via: 'host.control' }));
+            reply(controlRes);
           } else if (action === 'registerHook') {
             const hookId = payload?.hookId;
             const hookName = String(payload?.hookName || '').trim();
@@ -3455,7 +3511,8 @@ class AgyDaddyDaemon extends EventEmitter {
         return handleMarketplaceError(err);
       }
     });
-    this.bridge.registerHostRoute('/host/plugins/toggle', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/toggle', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/toggle', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const nextEnabled = body?.enabled !== false;
@@ -3557,7 +3614,8 @@ class AgyDaddyDaemon extends EventEmitter {
         ...payload
       };
     });
-    this.bridge.registerHostRoute('/host/plugins/activate', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/activate', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/activate', body, meta);
       if (body?.all === true || (!body?.pluginId && body?.all !== false)) {
         const res = await this.ensureEnabledPluginsActivated({
           resetCircuit: body?.resetCircuit !== false,
@@ -3575,7 +3633,8 @@ class AgyDaddyDaemon extends EventEmitter {
       });
       return { ...this.buildPluginManagePayload(), ...res };
     });
-    this.bridge.registerHostRoute('/host/plugins/repair', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/repair', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/repair', body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       let repairRes;
@@ -3632,7 +3691,8 @@ class AgyDaddyDaemon extends EventEmitter {
         repair: repairRes
       };
     });
-    this.bridge.registerHostRoute('/host/plugins/install', async (body) => {
+    this.bridge.registerHostRoute('/host/plugins/install', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/install', body, meta);
       let spec = String(body?.spec || '').trim();
       const sourceId = body?.sourceId ? String(body.sourceId).trim() : '';
       if (!spec && !sourceId) throw new Error('spec is required');

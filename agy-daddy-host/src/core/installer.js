@@ -903,6 +903,70 @@ function setPluginEnabled(pluginId, enabled, options = {}) {
   return index.plugins[safeId];
 }
 
+function grantPluginPermissions(pluginId, permissions = [], options = {}) {
+  const safeId = assertSafePluginId(pluginId);
+  const index = readInstalledIndex(options);
+  const record = index.plugins[safeId];
+  if (!record) {
+    throw new Error(`Plugin not installed: ${safeId}`);
+  }
+  if (!record.installPath || !fs.existsSync(record.installPath)) {
+    throw new Error(`Plugin install path missing for ${safeId}`);
+  }
+  const manifest = readManifestFromDir(record.installPath);
+  const trustLevel = record.trustLevel || 'T2';
+  const existingGranted = Array.isArray(record.grantedPermissions) ? record.grantedPermissions : [];
+  const currentPolicy = evaluateTrustPolicy(manifest, trustLevel, existingGranted);
+  const requested = Array.isArray(permissions)
+    ? Array.from(new Set(permissions.map((p) => String(p || '').trim()).filter(Boolean)))
+    : [];
+
+  const ungrantable = requested.filter(
+    (perm) => !currentPolicy.needsConfirmation.includes(perm) && !currentPolicy.granted.includes(perm)
+  );
+  if (ungrantable.length > 0) {
+    throw Object.assign(
+      new Error(`Permission grant denied for ${safeId} (${trustLevel}): ${ungrantable.join(', ')}`),
+      {
+        code: 'PERMISSION_DENIED',
+        trustPolicy: currentPolicy
+      }
+    );
+  }
+
+  const mergedGranted = Array.from(new Set([...existingGranted, ...requested]));
+  const nextPolicy = evaluateTrustPolicy(manifest, trustLevel, mergedGranted);
+  const hardDenied = nextPolicy.denied.filter((perm) => !nextPolicy.needsConfirmation.includes(perm));
+  if (hardDenied.length > 0) {
+    throw Object.assign(
+      new Error(`Trust policy blocked permissions for ${safeId} (${nextPolicy.trustLevel}): ${hardDenied.join(', ')}`),
+      {
+        code: 'PERMISSION_DENIED',
+        trustPolicy: nextPolicy
+      }
+    );
+  }
+
+  const updated = {
+    ...record,
+    trustLevel: nextPolicy.trustLevel,
+    badge: nextPolicy.badge,
+    world: nextPolicy.world,
+    nodeIsolation: nextPolicy.nodeIsolation,
+    autoUpdateAllowed: nextPolicy.autoUpdateAllowed,
+    grantedPermissions: nextPolicy.granted,
+    updatedAt: new Date().toISOString()
+  };
+  index.plugins[safeId] = updated;
+  writeInstalledIndex(index, options);
+  return {
+    ok: true,
+    plugin: updated,
+    manifest,
+    trustPolicy: nextPolicy
+  };
+}
+
 function rollbackPlugin(pluginId, options = {}) {
   const safeId = assertSafePluginId(pluginId);
   const pluginsDir = getPluginsDir(options);
@@ -1304,7 +1368,10 @@ async function repairPluginInstall(pluginId, repairOpts = {}, options = {}) {
     ...options,
     copy: Boolean(repairOpts.copy),
     trustLevel: record.trustLevel,
-    grantedPermissions: Array.isArray(record.grantedPermissions) ? record.grantedPermissions : [],
+    grantedPermissions: Array.from(new Set([
+      ...(Array.isArray(record.grantedPermissions) ? record.grantedPermissions : []),
+      ...(Array.isArray(repairOpts.grantedPermissions) ? repairOpts.grantedPermissions : [])
+    ])),
     enabled: record.enabled !== false
   });
   return {
@@ -1454,6 +1521,7 @@ module.exports = {
   linkPlugin,
   enablePlugin: (id, opts) => setPluginEnabled(id, true, opts),
   disablePlugin: (id, opts) => setPluginEnabled(id, false, opts),
+  grantPluginPermissions,
   rollbackPlugin,
   inspectPluginInstallHealth,
   repairPluginInstall,

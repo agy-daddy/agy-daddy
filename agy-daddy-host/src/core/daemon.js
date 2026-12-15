@@ -27,6 +27,7 @@ const {
   installPlugin,
   enablePlugin,
   disablePlugin,
+  grantPluginPermissions,
   uninstallPlugin,
   rollbackPlugin,
   inspectPluginInstallHealth,
@@ -43,6 +44,12 @@ const {
   validateSettingsValues,
   redactWriteOnlySettings
 } = require('../contracts/manifest-validator');
+
+function isConfirmableTrustPolicy(trustPolicy) {
+  const denied = Array.isArray(trustPolicy?.denied) ? trustPolicy.denied : [];
+  const needsConfirm = new Set(Array.isArray(trustPolicy?.needsConfirmation) ? trustPolicy.needsConfirmation : []);
+  return denied.length > 0 && denied.every((perm) => needsConfirm.has(perm));
+}
 const {
   assertWorkerIpcAllowed,
   assertHostCommandAllowed,
@@ -2780,10 +2787,13 @@ class AgyDaddyDaemon extends EventEmitter {
     const manifest = readManifestFromDir(record.installPath);
     const trustPolicy = evaluateTrustPolicy(manifest, record.trustLevel || 'T2', record.grantedPermissions || []);
     if (!trustPolicy.allowed) {
+      const confirmable = isConfirmableTrustPolicy(trustPolicy);
       const permErr = Object.assign(new Error(`Permission denied for ${manifest.id}: ${trustPolicy.denied.join(', ')}`), {
-        code: 'PERMISSION_DENIED'
+        code: confirmable ? 'PERMISSION_CONFIRMATION_REQUIRED' : 'PERMISSION_DENIED',
+        needsPermissionConfirm: confirmable,
+        trustPolicy
       });
-      if (opts.skipFailureRecord === true) {
+      if (opts.skipFailureRecord === true || confirmable) {
         this.recordPluginDiagnostic(manifest.id, permErr, 'activate');
       } else {
         this.recordPluginFailure(manifest.id, permErr, 'activate');
@@ -3039,6 +3049,9 @@ class AgyDaddyDaemon extends EventEmitter {
       const isolationReport = manifest
         ? buildPluginCapabilityReport(manifest, effectiveTrust, this.resolvePluginIsolationMeta(rec.id, activeEntry))
         : null;
+      const pendingPermissions = !activeEntry && manifest && isConfirmableTrustPolicy(effectiveTrust)
+        ? effectiveTrust.denied
+        : [];
       byId.set(rec.id, {
         id: rec.id,
         displayName: this.pickLocaleText(manifest?.displayName, rec.id),
@@ -3054,6 +3067,8 @@ class AgyDaddyDaemon extends EventEmitter {
         nativeInfo,
         hasRollback: fs.existsSync(rollbackDir),
         permissions: Array.isArray(rec.grantedPermissions) ? rec.grantedPermissions : (manifest?.permissions || []),
+        pendingPermissions,
+        needsPermissionConfirm: pendingPermissions.length > 0,
         isolationReport,
         sourceKind: rec.sourceKind || 'local',
         sourceSpec: rec.sourceSpec || '',
@@ -3500,7 +3515,8 @@ class AgyDaddyDaemon extends EventEmitter {
       const updatedRec = enablePlugin(pluginId, this.options);
       const reload = await this.activatePluginById(pluginId, {
         resetCircuit: true,
-        enableIfDisabled: false
+        enableIfDisabled: false,
+        ...(Array.isArray(body?.grantedPermissions) ? { grantedPermissions: body.grantedPermissions } : {})
       });
 
       const activeManifest = this.readPluginManifestSafe(pluginId, updatedRec);
@@ -3527,11 +3543,16 @@ class AgyDaddyDaemon extends EventEmitter {
       }
 
       const payload = this.buildPluginManagePayload();
+      /** @type {any} */
+      const reloadAny = reload;
       return {
         ok: true,
         plugin: updatedRec,
         reload,
         ...(reload?.ok === false && reload?.error ? { activationError: reload.error } : {}),
+        ...(reloadAny?.errorCode ? { errorCode: reloadAny.errorCode } : {}),
+        ...(reloadAny?.needsPermissionConfirm ? { needsPermissionConfirm: true } : {}),
+        ...(reloadAny?.trustPolicy ? { trustPolicy: reloadAny.trustPolicy } : {}),
         hostRestartRequired: Boolean(this.pendingHostRestart?.required),
         ...payload
       };
@@ -3549,7 +3570,8 @@ class AgyDaddyDaemon extends EventEmitter {
       if (!pluginId) throw new Error('pluginId is required');
       const res = await this.activatePluginById(pluginId, {
         resetCircuit: body?.resetCircuit !== false,
-        enableIfDisabled: body?.enableIfDisabled !== false
+        enableIfDisabled: body?.enableIfDisabled !== false,
+        ...(Array.isArray(body?.grantedPermissions) ? { grantedPermissions: body.grantedPermissions } : {})
       });
       return { ...this.buildPluginManagePayload(), ...res };
     });
@@ -3564,7 +3586,8 @@ class AgyDaddyDaemon extends EventEmitter {
             mode: body?.mode,
             spec: body?.spec,
             localPath: body?.localPath,
-            copy: Boolean(body?.copy)
+            copy: Boolean(body?.copy),
+            ...(Array.isArray(body?.grantedPermissions) ? { grantedPermissions: body.grantedPermissions } : {})
           },
           {
             ...this.options,
@@ -3572,6 +3595,17 @@ class AgyDaddyDaemon extends EventEmitter {
           }
         );
       } catch (err) {
+        if (err?.code === 'PERMISSION_CONFIRMATION_REQUIRED') {
+          return {
+            ...this.buildPluginManagePayload(),
+            ok: false,
+            pluginId,
+            errorCode: 'PERMISSION_CONFIRMATION_REQUIRED',
+            needsPermissionConfirm: true,
+            ...(err?.trustPolicy ? { trustPolicy: err.trustPolicy } : {}),
+            error: err?.message || String(err)
+          };
+        }
         return {
           ...this.buildPluginManagePayload(),
           ok: false,
@@ -4481,6 +4515,28 @@ class AgyDaddyDaemon extends EventEmitter {
       this.resetPluginCircuit(pluginId);
     }
 
+    if (Array.isArray(opts.grantedPermissions) && opts.grantedPermissions.length > 0 && indexRec) {
+      try {
+        const grantRes = grantPluginPermissions(pluginId, opts.grantedPermissions, this.options);
+        record = grantRes.plugin;
+      } catch (err) {
+        this.recordPluginDiagnostic(pluginId, err, 'activate');
+        this.updateLiveSessionFile();
+        await this.syncPluginMetaToSessions();
+        return {
+          ok: false,
+          pluginId,
+          active: false,
+          circuitReset,
+          errorCode: err?.code || 'PERMISSION_DENIED',
+          needsPermissionConfirm: false,
+          ...(err?.trustPolicy ? { trustPolicy: err.trustPolicy } : {}),
+          error: err?.message || String(err),
+          health: this.getPluginHealth(pluginId)
+        };
+      }
+    }
+
     await this.deactivatePlugin(pluginId);
 
     if (!record.installPath || !fs.existsSync(record.installPath)) {
@@ -4510,11 +4566,15 @@ class AgyDaddyDaemon extends EventEmitter {
       this.updateLiveSessionFile();
       await this.injector.reloadPlugin(pluginId, null);
       await this.syncPluginMetaToSessions();
+      const needsPermissionConfirm = Boolean(err?.needsPermissionConfirm || err?.code === 'PERMISSION_CONFIRMATION_REQUIRED');
       return {
         ok: false,
         pluginId,
         active: false,
         circuitReset,
+        ...(err?.code ? { errorCode: err.code } : {}),
+        ...(needsPermissionConfirm ? { needsPermissionConfirm: true } : {}),
+        ...(err?.trustPolicy ? { trustPolicy: err.trustPolicy } : {}),
         error: err?.message || String(err),
         health: this.getPluginHealth(pluginId)
       };

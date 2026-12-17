@@ -2909,6 +2909,7 @@ test('AGYD-248: 全部 8 项修饰键开关、零拦截透传、热更新同步�
   viewport.clientHeight = 500;
   viewport.getBoundingClientRect = () => ({ top: 0, left: 0, bottom: 500, right: 800, width: 800, height: 500 });
   const turnList = harness.mockDoc.querySelector('[data-testid="turn-cards-container"]');
+  viewport.appendChild(turnList);
   ['Turn 1 alpha', 'Turn 2 alpha', 'Turn 3 alpha'].forEach((label, idx) => {
     const card = createMockElement('div', harness.mockDoc);
     card.setAttribute('data-testid', 'turn-card');

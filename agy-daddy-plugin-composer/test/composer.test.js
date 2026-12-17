@@ -2658,6 +2658,8 @@ test('回归：幽灵提示快捷键焦点与装饰节点守卫 + 高危命令�
     // 构造嵌套命令卡片与确认按钮（在监听就绪后挂载，验证 <pre> 提取与重复扫描去重）
     const msgCard = createMockElement('div', doc);
     msgCard.setAttribute('data-testid', 'agent-response');
+    const turnCards = createMockElement('div', doc);
+    turnCards.setAttribute('data-testid', 'turn-cards-container');
     const cmdCard = createMockElement('div', doc);
     const preEl = createMockElement('pre', doc);
     preEl.textContent = '/bin/rm -rf /tmp/danger';
@@ -2667,7 +2669,8 @@ test('回归：幽灵提示快捷键焦点与装饰节点守卫 + 高危命令�
     actionBar.appendChild(runBtn);
     cmdCard.appendChild(preEl);
     cmdCard.appendChild(actionBar);
-    msgCard.appendChild(cmdCard);
+    turnCards.appendChild(cmdCard);
+    msgCard.appendChild(turnCards);
     doc.body.appendChild(msgCard);
 
     // 1. 重复 scanActionButtons 只发出 1 次高危事件

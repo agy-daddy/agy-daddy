@@ -4573,6 +4573,8 @@ class AgyDaddyDaemon extends EventEmitter {
         this.injector.antigravityVersion = hubMeta;
       }
     }
+    // Note: when host?.version is absent in non-hub mode, intentionally keep the
+    // previously recorded injector.antigravityVersion rather than resetting it.
     if (opts.skipActivateInactive !== true) {
       await this.ensureEnabledPluginsActivated({
         resetCircuit: Boolean(opts.resetCircuitOnLaunch),

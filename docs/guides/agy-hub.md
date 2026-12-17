@@ -56,20 +56,20 @@ HTTP_PROXY=http://127.0.0.1:18766 HTTPS_PROXY=http://127.0.0.1:18766 agy --hub
 | # | 插件 ID | 信任等级 | 形态 | Hub 模式状态 | 说明 / 原因 |
 |---|---|---|---|---|---|
 | 1 | `agy-daddy.proxy` | `T0` | 纯 Node | 可用 | 弃用观察期默认关闭；`agy --hub` 无 Electron 启动参数，需通过 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量生效 |
-| 2 | `agy-daddy.zh-cn` | `T0` | Node + Renderer | 可用 | 已适配 `>=2.41.0` `sidebar.conversationRows` 等锚点，支持 10 语言切换与 CoT 翻译 |
+| 2 | `agy-daddy.zh-cn` | `T0` | Node + Renderer | 可用 | 已适配 `>=2.41.0` `sidebar.conversationRows` 等锚点，实测 `2.41.1` `chat.thinkingTrigger` 命中 `[data-testid="worked-for-collapsible"]`，支持 10 语言切换与 CoT 翻译 |
 | 3 | `agy-daddy.cli` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain` 与 `ListConversations` 回退 |
 | 4 | `agy-daddy.context` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain` 与 `ListConversations` 回退 |
 | 5 | `agy-daddy.usage` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/{brain,conversations}` 与 `ListConversations` 回退 |
 | 6 | `agy-daddy.chat-nav` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain` 与 `ListConversations`（`session-batch.js` + `node.js`） |
 | 7 | `agy-daddy.quota` | `T0` | Node + Renderer | 可用 | 使用 `GetAvailableModels` / `GetUserStatus` / `RetrieveUserQuotaSummary`（Hub 实测可用），无 Electron 依赖 |
-| 8 | `agy-daddy.composer` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain` 与 `ListConversations` 回退 |
+| 8 | `agy-daddy.composer` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain` 与 `ListConversations` 回退；`2.41.1` `chat.actionButtons` 已收紧至 `inline-permission-card` / `turn-cards-container`，不误命中设置弹窗按钮 |
 | 9 | `agy-daddy.remote` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain`（`mobile-workspace.js`）与 `ListConversations` |
 | 10 | `agy-daddy.web` | `T0` | 纯 Node | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain`（`workspace-service.js`）与 `ListConversations` |
 | 11 | `agy-daddy.theme` | `T0` | Node + Renderer | 可用 | 纯 CSS/DOM 主题注入，无 Electron 或旧版 RPC 依赖 |
 | 12 | `agy-daddy.design` | `T1` | 外部插件 | 跳过-T1 策略限制 | `trustLevel: T1`，Hub 无 `isolatedWorld` 时按安全策略默认跳过（`HUB_REQUIRES_ISOLATED_WORLD`） |
 | 13 | `agy-daddy.pet` | `T0` | Node + Renderer | 部分可用-桌面浮窗降级 | 页面内宠物与状态监控可用（已补 `ListConversations` 回退）；不支持 `ui:desktop-overlay` 或非本机场景时原生桌面浮窗自动优雅降级隐藏，不报错 |
-| 14 | `agy-daddy.sidebar` | `T0` | Node + Renderer | 可用 | 已适配 `>=2.41.0` `sidebar.root` 与 `ListConversations` |
-| 15 | `agy-daddy.viewer` | `T0` | Node + Renderer | 可用 | 已适配 `>=2.41.0` `fileViewer.header` 兜底选择器，并补齐 `workspace-roots.js` `ListConversations` 回退 |
+| 14 | `agy-daddy.sidebar` | `T0` | Node + Renderer | 可用 | 已适配 `>=2.41.0` `sidebar.root`（`div[role="navigation"][aria-label="Sidebar"]`）、`sidebar.conversationRows`、`composer.*` 与 `ListConversations` |
+| 15 | `agy-daddy.viewer` | `T0` | Node + Renderer | 部分可用-仅 File Viewer 打开态挂载 | 已移除过宽兜底并收紧 `takeover-controller.js` 仅认 `[data-side-panel-focus-scope]` 内显式 `File Viewer header`（不污染 `#root` 或 Review/Terminal 标题栏），已补 `workspace-roots.js` `ListConversations` 回退；`2.41.1` 自动化探测未触发文件打开态，`fileViewer.header` 仅在打开 File Viewer 时挂载 |
 | 16 | `agy-daddy.customizations` | `T0` | Node + Renderer | 可用 | 已补齐 `core.js` `ListConversations` 回退，无 Electron 硬依赖 |
 | 17 | `agy-daddy.approvals` | `T0` | Node + Renderer | 可用 | 基于 `HandleCascadeUserInteraction` 等标准 Connect-RPC，无 Electron 硬依赖 |
 | 18 | `community.telegram-notifier` | `T1` | 纯 Node | 可用 | 纯 Node 插件（无前端注入），已在 Stage 1 补齐 `ListConversations` 兼容 |

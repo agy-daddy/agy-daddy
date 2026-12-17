@@ -4138,14 +4138,14 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
       .find((r) => r.getAttribute('data-worktree-branch') === 'feat/alpha');
     assert.ok(featWtRow, 'Feature worktree row must exist');
     featWtRow.querySelector('button[data-action="worktree-menu"]').click();
-    const wtMenuZh = await waitFor(() => sr.querySelector('.agy-sb-wt-wrap .agy-sb-menu'));
+    const wtMenuZh = await waitFor(() => sr.querySelector('.agy-sb-menu'));
     assert.equal(wtMenuZh.querySelector('button[data-action="remove-worktree"]')?.textContent, zhDict['action.removeWorktree']);
 
     // Switch host locale to English -> worktree toolbar & menu update dynamically
     sidebarApi.setLocale({ lang: 'en', bcp47: 'en-US', locale: 'en-US' });
     await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === enDict['action.newGroup']);
     assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, enDict['action.newGroup']);
-    const wtMenuEn = sr.querySelector('.agy-sb-wt-wrap .agy-sb-menu');
+    const wtMenuEn = sr.querySelector('.agy-sb-menu');
     assert.equal(wtMenuEn.querySelector('button[data-action="remove-worktree"]')?.textContent, enDict['action.removeWorktree']);
     await sidebarApi.refreshRelativeTimeLabels(plus2Min);
     const freshRowEn = sr.querySelector('[data-node-type="session"][data-session-id="ses-fresh"]');
@@ -4165,7 +4165,7 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
     await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === zhDict['action.newGroup']);
     assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, zhDict['action.newGroup']);
     assert.equal(
-      sr.querySelector('.agy-sb-wt-wrap .agy-sb-menu button[data-action="remove-worktree"]')?.textContent,
+      sr.querySelector('.agy-sb-menu button[data-action="remove-worktree"]')?.textContent,
       zhDict['action.removeWorktree']
     );
 

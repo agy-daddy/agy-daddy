@@ -230,6 +230,42 @@ test('mock selector engine honours ancestor constraints (regression for false-gr
   assert.equal(orphanButton.matches('[data-testid="turn-cards-container"] button'), false);
 });
 
+test('2.41.1 negative cases: closed settings, non-File-Viewer aux headers, and dialog buttons must not false-match', () => {
+  const registry = loadAnchorsRegistry();
+  const doc = createMockDocument();
+
+  // Aux pane open on Review tab (not File Viewer) + titlebar toggle button
+  const titlebar = doc.createElement('div');
+  titlebar.id = 'root';
+  const auxToggle = doc.createElement('button');
+  auxToggle.setAttribute('data-testid', 'toggle-aux-sidebar');
+  titlebar.appendChild(auxToggle);
+  const reviewHeader = doc.createElement('div');
+  reviewHeader.className = 'group/file-row';
+  reviewHeader.setAttribute('aria-label', 'Review header');
+  titlebar.appendChild(reviewHeader);
+  doc.body.appendChild(titlebar);
+
+  // Settings dialog open with buttons, but no inline permission card or turn-cards-container
+  const settingsDialog = doc.createElement('div');
+  settingsDialog.setAttribute('role', 'dialog');
+  settingsDialog.setAttribute('aria-label', 'Settings');
+  const settingsBtn = doc.createElement('button');
+  settingsBtn.textContent = 'Close';
+  settingsDialog.appendChild(settingsBtn);
+  doc.body.appendChild(settingsDialog);
+
+  for (const sel of resolveAnchorSelectors('fileViewer.header', '2.41.1', registry).selectors) {
+    assert.equal(doc.querySelector(sel), null, `fileViewer.header must not match: ${sel}`);
+  }
+  for (const sel of resolveAnchorSelectors('chat.actionButtons', '2.41.1', registry).selectors) {
+    assert.equal(doc.querySelectorAll(sel).length, 0, `chat.actionButtons must not match dialog button: ${sel}`);
+  }
+  for (const sel of resolveAnchorSelectors('settings.content', '2.41.1', registry).selectors) {
+    assert.equal(doc.querySelector(sel), null, `settings.content must not match without scroller/main: ${sel}`);
+  }
+});
+
 test('discoverFromHubDaemonFiles and daemon resolveHubLsVersion read lsVersion from hub_<port>.json', () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-hub-lsver-'));
   try {

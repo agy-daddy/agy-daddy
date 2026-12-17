@@ -39,6 +39,14 @@ function buildFixtureDocument(fixtureJson) {
       settingsDialog.appendChild(el);
     } else if (spec.attrs && (spec.attrs['data-lexical-editor'] || spec.attrs['data-testid'] === 'input-send-button' || spec.attrs['data-testid'] === 'send-button')) {
       box.appendChild(el);
+    } else if (
+      spec.tag === 'button' &&
+      spec.attrs &&
+      (spec.attrs['data-testid'] === 'agent-response' || spec.attrs['data-testid'] === 'turn-cards-container')
+    ) {
+      const turnCards = doc.querySelector('div[data-testid="turn-cards-container"]');
+      const vp = doc.querySelector('[data-testid="autoscroll-viewport"]') || doc.body;
+      (turnCards || vp).appendChild(el);
     } else if (spec.attrs && (spec.attrs['data-testid'] === 'turn-cards-container' || spec.attrs['data-testid'] === 'agent-response')) {
       const vp = doc.querySelector('[data-testid="autoscroll-viewport"]') || doc.body;
       vp.appendChild(el);

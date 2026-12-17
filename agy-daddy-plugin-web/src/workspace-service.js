@@ -524,12 +524,16 @@ function createWorkspaceService({
   allowedRoots = [],
   getAllowedRoots = null,
   brainDir = path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
+  brainDirs = null,
   maxReadBytes = DEFAULT_MAX_BYTES,
   maxWriteBytes = DEFAULT_MAX_BYTES,
   worktreeDiscovery = null,
   hasRunningSessionInPath = null,
   hostGit = null
 } = {}) {
+  const candidateBrainDirs = Array.isArray(brainDirs) && brainDirs.length > 0
+    ? brainDirs.map((d) => String(d || '').trim()).filter(Boolean)
+    : [brainDir];
   const defaultReadLimit = Number.isFinite(Number(maxReadBytes)) && Number(maxReadBytes) >= 0
     ? Math.floor(Number(maxReadBytes))
     : DEFAULT_MAX_BYTES;
@@ -1353,29 +1357,36 @@ function createWorkspaceService({
       return outsideError();
     }
 
-    let realBrainDir;
-    try {
-      realBrainDir = resolveRealPath(brainDir);
-    } catch (err) {
-      if (err && err.code === 'ENOENT') {
-        return { ok: true, missingBrain: true, realSessionDir: null };
+    let sawAnyBrainDir = false;
+    for (const candidateDir of candidateBrainDirs) {
+      let realBrainDir;
+      try {
+        realBrainDir = resolveRealPath(candidateDir);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          continue;
+        }
+        return outsideError();
       }
-      return outsideError();
+      sawAnyBrainDir = true;
+
+      const resolvedSession = resolveWithinBase({
+        realBase: realBrainDir,
+        relPath: sessionId,
+        mustExist: true
+      });
+      if (resolvedSession.ok) {
+        return { ok: true, missingBrain: false, realSessionDir: resolvedSession.realTarget };
+      }
+      if (resolvedSession.statusCode !== 404) {
+        return resolvedSession;
+      }
     }
 
-    const resolvedSession = resolveWithinBase({
-      realBase: realBrainDir,
-      relPath: sessionId,
-      mustExist: true
-    });
-    if (!resolvedSession.ok) {
-      if (resolvedSession.statusCode === 404) {
-        return { ok: true, missingBrain: true, realSessionDir: null };
-      }
-      return resolvedSession;
+    if (!sawAnyBrainDir) {
+      return { ok: true, missingBrain: true, realSessionDir: null };
     }
-
-    return { ok: true, missingBrain: false, realSessionDir: resolvedSession.realTarget };
+    return { ok: true, missingBrain: true, realSessionDir: null };
   }
 
   function listArtifacts(sessionId) {

@@ -122,7 +122,16 @@
       "description": "对话步骤中的确认与命令执行区域",
       "versions": [
         {
-          "range": ">=2.0.0",
+          "range": ">=2.41.0",
+          "selectors": [
+            "[data-testid=\"turn-cards-container\"] button",
+            "[data-testid=\"autoscroll-viewport\"] button",
+            "[data-testid=\"agent-response\"] button",
+            "[role=\"dialog\"] button"
+          ]
+        },
+        {
+          "range": ">=2.0.0 <2.41.0",
           "selectors": [
             "[data-testid=\"agent-response\"] button",
             "[data-testid=\"turn-cards-container\"] button",
@@ -135,7 +144,18 @@
       "description": "左侧会话列表行元素",
       "versions": [
         {
-          "range": ">=2.39.0",
+          "range": ">=2.41.0",
+          "selectors": [
+            "[data-testid=\"conversation-list-sidebar\"] [data-testid^=\"conversation-row\"]",
+            "[data-testid=\"conversation-list-sidebar\"] a[href]",
+            "[data-testid=\"conversation-list-sidebar\"] [role=\"listitem\"]",
+            "[data-testid=\"conversation-list-sidebar\"] [role=\"button\"]",
+            "[data-testid=\"conversation-list-sidebar\"] button",
+            "[data-testid=\"conversation-row-sidebar\"]"
+          ]
+        },
+        {
+          "range": ">=2.39.0 <2.41.0",
           "selectors": [
             "[data-testid=\"conversation-row-sidebar\"]",
             "[data-testid=\"conversation-list-sidebar\"] [data-testid^=\"conversation-row\"]",
@@ -156,7 +176,21 @@
       "description": "左侧边栏根节点",
       "versions": [
         {
-          "range": ">=2.40.0",
+          "range": ">=2.41.0",
+          "selectors": [
+            "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"])",
+            "div.bg-sidebar:has([data-testid=\"sidebar-navigation-items\"])",
+            "aside:has([data-testid=\"conversation-list-sidebar\"])",
+            "aside:has([data-testid=\"sidebar-navigation-items\"])",
+            "nav:has([data-testid=\"conversation-list-sidebar\"])",
+            "div.bg-sidebar",
+            "aside.bg-sidebar",
+            "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
+            "aside[data-testid=\"sidebar-panel\"]"
+          ]
+        },
+        {
+          "range": ">=2.40.0 <2.41.0",
           "selectors": [
             "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"])",
             "div.bg-sidebar:has([data-testid=\"sidebar-navigation-items\"])",
@@ -194,7 +228,19 @@
       "description": "右侧边栏文件查看器标题栏",
       "versions": [
         {
-          "range": ">=2.0.0",
+          "range": ">=2.41.0",
+          "selectors": [
+            "[aria-label=\"File Viewer header\"]",
+            "[aria-label=\"文件查看器标题栏\"]",
+            "[data-testid=\"file-viewer-header\"]",
+            "[data-testid=\"aux-sidebar-header\"]",
+            "[data-testid=\"artifact-viewer-header\"]",
+            "aside:has([data-testid=\"toggle-aux-sidebar\"]) > div:first-child",
+            "div:has([data-testid=\"toggle-aux-sidebar\"])"
+          ]
+        },
+        {
+          "range": ">=2.0.0 <2.41.0",
           "selectors": [
             "[aria-label=\"File Viewer header\"]",
             "[aria-label=\"文件查看器标题栏\"]"
@@ -206,7 +252,18 @@
       "description": "Antigravity 原生设置弹窗根容器",
       "versions": [
         {
-          "range": ">=2.39.0",
+          "range": ">=2.41.0",
+          "selectors": [
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"])",
+            "[role=\"dialog\"]:has([data-testid=\"settings-nav-item-Account\"])",
+            "[data-testid=\"settings-dialog\"]",
+            "[role=\"dialog\"][aria-label*=\"Settings\"]",
+            "[role=\"dialog\"][aria-label*=\"设置\"]",
+            "[role=\"dialog\"]"
+          ]
+        },
+        {
+          "range": ">=2.39.0 <2.41.0",
           "selectors": [
             "[data-testid=\"settings-dialog\"]",
             "[role=\"dialog\"]:has([data-testid=\"settings-nav-item-Account\"])",
@@ -247,7 +304,17 @@
       "description": "Antigravity 原生设置弹窗右侧内容面板",
       "versions": [
         {
-          "range": ">=2.0.0",
+          "range": ">=2.41.0",
+          "selectors": [
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) main",
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) [role=\"tabpanel\"]",
+            "[data-testid=\"settings-content\"]",
+            "[role=\"dialog\"] main",
+            "[role=\"dialog\"] [role=\"tabpanel\"]"
+          ]
+        },
+        {
+          "range": ">=2.0.0 <2.41.0",
           "selectors": [
             "[data-testid=\"settings-content\"]",
             "[role=\"dialog\"] main",

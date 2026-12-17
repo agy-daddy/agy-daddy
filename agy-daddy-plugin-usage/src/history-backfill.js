@@ -216,6 +216,23 @@ async function discoverConversationCandidates({
         const ts = Math.max(tsMod, tsCreate);
         upsert(cascadeId, ts, tsCreate || tsMod, 'rpc', 'desktop');
       }
+      if (Object.keys(summaries).length === 0) {
+        try {
+          const listResp = await rpc.call('product.v1.ConversationService/ListConversations', {
+            pageSize: 200,
+            includeArchived: true
+          });
+          const convs = Array.isArray(listResp?.conversations) ? listResp.conversations : [];
+          for (const conv of convs) {
+            const cascadeId = String(conv?.conversationId || conv?.cascadeId || conv?.id || '').trim();
+            if (!cascadeId) continue;
+            const tsMod = parseTimestampMs(conv?.lastModifiedTime || conv?.updatedAt);
+            const tsCreate = parseTimestampMs(conv?.createdTime || conv?.createdAt);
+            const ts = Math.max(tsMod, tsCreate);
+            upsert(cascadeId, ts, tsCreate || tsMod, 'rpc', 'hub');
+          }
+        } catch {}
+      }
     } catch {}
   }
 

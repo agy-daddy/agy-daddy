@@ -2446,9 +2446,17 @@ async function activate(host) {
       : seeds;
   }
 
-  const brainDir = process.env.AGY_DADDY_BRAIN_DIR
+  const explicitBrainDir = process.env.AGY_DADDY_BRAIN_DIR
     ? path.resolve(process.env.AGY_DADDY_BRAIN_DIR)
-    : path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+    : '';
+  const brainDir = explicitBrainDir || path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+  const brainDirs = explicitBrainDir
+    ? [explicitBrainDir]
+    : [
+        path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
+        path.join(os.homedir(), '.gemini', 'antigravity-ide', 'brain'),
+        path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain')
+      ];
 
   const webPush = createWebPushManager({
     storage: host.storage,
@@ -2461,6 +2469,7 @@ async function activate(host) {
   const mobileWorkspace = createMobileWorkspaceService({
     getAllowedRoots: getEffectiveAllowedRoots,
     brainDir,
+    brainDirs,
     worktreeDiscovery,
     hostGit: host?.git || null,
     hasRunningSessionInPath: async (targetPath) => {

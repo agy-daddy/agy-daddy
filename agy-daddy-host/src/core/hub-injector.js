@@ -25,6 +25,11 @@ function isHubAllowedPlugin(entry) {
   return resolveTrustLevel(entry) === 'T0';
 }
 
+function resolveHubAntigravityVersion(version, fallback = '2.41.1') {
+  const clean = typeof version === 'string' ? version.trim() : '';
+  return clean || fallback;
+}
+
 class HubProxyInjector extends EventEmitter {
   /**
    * @param {{
@@ -43,7 +48,7 @@ class HubProxyInjector extends EventEmitter {
    */
   constructor(options = {}) {
     super();
-    this.antigravityVersion = options.antigravityVersion || '2.41.1';
+    this.antigravityVersion = resolveHubAntigravityVersion(options.antigravityVersion, '2.41.1');
     this.anchorsRegistry = options.anchorsRegistry || loadAnchorsRegistry();
     this.healthAnchors = options.healthAnchors || loadHealthAnchorsRegistry();
     this.bridge = options.bridge || null;
@@ -80,6 +85,13 @@ class HubProxyInjector extends EventEmitter {
 
   getHostToken() {
     return String(this.getHostTokenFn() || this.bridge?.hostToken || '');
+  }
+
+  setAntigravityVersion(version) {
+    const clean = typeof version === 'string' ? version.trim() : '';
+    if (clean) {
+      this.antigravityVersion = clean;
+    }
   }
 
   getResolvedAnchors() {

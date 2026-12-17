@@ -229,9 +229,21 @@ async function detectActiveWorkspaceRoot(options = {}) {
         }
       );
       const rawSummaries = resp?.trajectorySummaries || resp?.trajectories || {};
-      const entries = Array.isArray(rawSummaries)
+      let entries = Array.isArray(rawSummaries)
         ? rawSummaries
         : (isPlainObj(rawSummaries) ? Object.values(rawSummaries) : []);
+      if (entries.length === 0) {
+        try {
+          const listResp = await rpcCaller.call(
+            'product.v1.ConversationService/ListConversations',
+            { pageSize: 100, includeArchived: false },
+            { timeoutMs: Number(options.rpcTimeoutMs) > 0 ? Number(options.rpcTimeoutMs) : 6000 }
+          );
+          if (Array.isArray(listResp?.conversations) && listResp.conversations.length > 0) {
+            entries = listResp.conversations;
+          }
+        } catch {}
+      }
 
       entries.sort((a, b) => {
         const runningA = String(a?.status || '').includes('RUNNING') ? 1 : 0;

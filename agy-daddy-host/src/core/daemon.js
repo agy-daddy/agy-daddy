@@ -16,7 +16,7 @@ const { ApprovalQueue } = require('./approval-queue');
 const { PluginDataStore, safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { FourRealmBus } = require('./bus');
 const { DynamicBridgeServer } = require('./bridge');
-const { createRpcTransport, createScopedRpcClient } = require('./rpc');
+const { createRpcTransport, createScopedRpcClient, discoverFromHubDaemonFiles } = require('./rpc');
 const { loadAnchorsRegistry } = require('./anchors');
 const { CdpInjector, DEFAULT_HOST_BUNDLE_PATH, runWithConcurrency } = require('./injector');
 const { HubProxyInjector, HUB_SKIP_REASON } = require('./hub-injector');
@@ -4565,7 +4565,14 @@ class AgyDaddyDaemon extends EventEmitter {
 
   async injectActiveTargets(opts = {}) {
     const host = (this.options.inspectHostProcess || inspectAntigravityHostProcess)(this.options);
-    if (host?.version) this.injector.antigravityVersion = host.version;
+    if (host?.version) {
+      this.injector.antigravityVersion = host.version;
+    } else if (this.hubProxyMode && !this.options.antigravityVersion) {
+      const hubMeta = this.resolveHubLsVersion(this.options.hubProxy?.hubPort || 4400);
+      if (hubMeta) {
+        this.injector.antigravityVersion = hubMeta;
+      }
+    }
     if (opts.skipActivateInactive !== true) {
       await this.ensureEnabledPluginsActivated({
         resetCircuit: Boolean(opts.resetCircuitOnLaunch),
@@ -5237,6 +5244,12 @@ class AgyDaddyDaemon extends EventEmitter {
         const hubPort = Number(this.options.hubProxy?.hubPort || 4400);
         const proxyPort = Number(this.options.hubProxy?.proxyPort || 0);
         const upstreamHost = String(this.options.hubProxy?.upstreamHost || '127.0.0.1');
+        if (!this.options.antigravityVersion) {
+          const detectedLsVersion = this.resolveHubLsVersion(hubPort);
+          if (detectedLsVersion) {
+            this.injector.antigravityVersion = detectedLsVersion;
+          }
+        }
         this.hubProxyServer = new HubProxyServer({
           hubPort,
           upstreamHost,
@@ -5280,6 +5293,25 @@ class AgyDaddyDaemon extends EventEmitter {
       await this.stop();
       throw err;
     }
+  }
+
+  resolveHubLsVersion(hubPort = 4400) {
+    try {
+      const home = this.options.homeDir || os.homedir();
+      const cliDaemonDir = path.join(home, '.gemini', 'antigravity-cli', 'daemon');
+      const exactFile = path.join(cliDaemonDir, `hub_${Number(hubPort)}.json`);
+      if (fs.existsSync(exactFile)) {
+        const parsed = JSON.parse(fs.readFileSync(exactFile, 'utf8'));
+        const lsVer = typeof parsed?.lsVersion === 'string' ? parsed.lsVersion.trim() : '';
+        if (lsVer) return lsVer;
+      }
+      const discovered = discoverFromHubDaemonFiles({
+        homeDir: home,
+        daemonDirs: [cliDaemonDir]
+      });
+      if (discovered?.lsVersion) return discovered.lsVersion;
+    } catch {}
+    return null;
   }
 
   async browseExecutableFile(opts = {}) {

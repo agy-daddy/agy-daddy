@@ -1263,5 +1263,16 @@ export const api = {
       method: 'POST',
       confirmable: false,
       body: JSON.stringify(payload)
+    }),
+
+  dismissQuotaAlert: (alertId: string) =>
+    requestJson<{
+      ok: boolean;
+      dismissed?: boolean;
+      activeAlerts?: Array<Record<string, unknown>>;
+    }>('/api/v1/quota/alerts/dismiss', {
+      method: 'POST',
+      confirmable: false,
+      body: JSON.stringify({ id: alertId })
     })
 };

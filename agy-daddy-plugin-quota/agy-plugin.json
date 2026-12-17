@@ -50,8 +50,12 @@
         "realm": "node"
       }
     },
+    "events": [
+      "quota:alert@1"
+    ],
     "states": [
-      "state:quota.snapshot@1"
+      "state:quota.snapshot@1",
+      "state:quota.alerts@1"
     ]
   },
   "consumes": {

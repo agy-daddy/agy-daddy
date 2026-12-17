@@ -19,6 +19,7 @@ import styles from './WebPetOverlay.module.css';
 export interface WebPetOverlayProps {
   petData: PetStateResponse | null;
   onSelectSession: (cascadeId: string) => void;
+  onOpenQuota?: () => void;
   onOpenSettings: () => void;
   onRefreshPet: () => void;
 }
@@ -46,6 +47,7 @@ function bufferToBase64(buf: ArrayBuffer): string {
 export function WebPetOverlay({
   petData,
   onSelectSession,
+  onOpenQuota,
   onOpenSettings,
   onRefreshPet,
 }: WebPetOverlayProps) {
@@ -165,6 +167,7 @@ export function WebPetOverlay({
     if (!attn) return [];
     const raw: PetAttentionItem[] = [
       ...(attn.pendingApprovals ?? []),
+      ...(attn.quotaAlerts ?? []),
       ...(attn.errors ?? []),
       ...(attn.unreadReplies ?? []),
       ...(attn.activeBubble ? [attn.activeBubble] : []),
@@ -311,14 +314,18 @@ export function WebPetOverlay({
       const remaining = notifications.filter((item) => item.id !== bubble.id);
       setSelectedBubbleId(remaining[0]?.id ?? null);
       setDismissedBubbleIds((prev) => (prev.includes(bubble.id) ? prev : [...prev, bubble.id]));
-      onSelectSession(bubble.cascadeId);
+      if (bubble.kind === 'quota-alert') {
+        onOpenQuota?.();
+      } else {
+        onSelectSession(bubble.cascadeId);
+      }
       void apiClient.interactPet?.({
         action: 'bubble-click',
         bubbleId: bubble.id,
         cascadeId: bubble.cascadeId,
       }).catch(() => {});
     },
-    [notifications, onSelectSession],
+    [notifications, onOpenQuota, onSelectSession],
   );
 
   const handleBubbleDismiss = useCallback(
@@ -402,7 +409,8 @@ export function WebPetOverlay({
     activeBubble &&
       (activeBubble.priority === 'high' ||
         activeBubble.requiresAction ||
-        activeBubble.kind === 'approval'),
+        activeBubble.kind === 'approval' ||
+        (activeBubble.kind === 'quota-alert' && activeBubble.severity === 'critical')),
   );
 
   const badgeLabel =
@@ -410,9 +418,44 @@ export function WebPetOverlay({
       ? activeBubble.interactionType === 'askQuestion'
         ? t('pet.askQuestionBadge')
         : t('pet.approvalBadge')
-      : activeBubble?.kind === 'error'
-        ? t('pet.errorBadge')
-        : t('pet.replyBadge');
+      : activeBubble?.kind === 'quota-alert'
+        ? activeBubble.severity === 'critical'
+          ? t('pet.quotaCriticalBadge')
+          : t('pet.quotaWarnBadge')
+        : activeBubble?.kind === 'error'
+          ? t('pet.errorBadge')
+          : t('pet.replyBadge');
+
+  const activeBubbleTitle = (() => {
+    if (!activeBubble) return '';
+    if (activeBubble.kind === 'quota-alert' && (activeBubble.poolTitle || activeBubble.poolId)) {
+      const poolName = String(activeBubble.poolTitle || activeBubble.poolId || 'Quota');
+      const winLabel =
+        activeBubble.windowKey === 'weekly'
+          ? t('popover.quotaWindowWeekly')
+          : t('popover.quotaWindow5h');
+      const accountPrefix = activeBubble.accountLabel ? `[${activeBubble.accountLabel}] ` : '';
+      return `${accountPrefix}${poolName} (${winLabel})`;
+    }
+    return activeBubble.sessionTitle || activeBubble.cascadeId;
+  })();
+
+  const activeBubbleSummary = (() => {
+    if (!activeBubble) return '';
+    if (activeBubble.kind === 'quota-alert') {
+      const isLocalShare = activeBubble.alertKind === 'local_share_high';
+      const pct = isLocalShare ? activeBubble.usedPercent : activeBubble.remainingPercent;
+      const threshold = activeBubble.threshold;
+      if (typeof pct === 'number' && Number.isFinite(pct) && typeof threshold === 'number' && Number.isFinite(threshold)) {
+        const base = t(isLocalShare ? 'quotaAlert.localShareBody' : 'quotaAlert.remainingBody', {
+          percent: Math.round(pct),
+          threshold: Math.round(threshold),
+        });
+        return activeBubble.countdownText ? `${base} · ${activeBubble.countdownText}` : base;
+      }
+    }
+    return activeBubble.summary;
+  })();
 
   const statusText =
     petState.motion.animState === 'sleeping'
@@ -457,7 +500,7 @@ export function WebPetOverlay({
             data-testid="web-pet-bubble"
             role="button"
             tabIndex={0}
-            aria-label={`${activeBubble.sessionTitle || activeBubble.cascadeId}: ${activeBubble.summary}`}
+            aria-label={`${activeBubbleTitle}: ${activeBubbleSummary}`}
             onClick={() => handleBubbleFocus(activeBubble)}
             onKeyDown={handleBubbleKeyDown}
           >
@@ -474,9 +517,11 @@ export function WebPetOverlay({
                 )}
                 <span
                   className={`${styles.bubbleBadge} ${
-                    activeBubble.kind === 'approval'
+                    activeBubble.kind === 'approval' ||
+                    (activeBubble.kind === 'quota-alert' && activeBubble.severity !== 'critical')
                       ? styles.bubbleBadgeApproval
-                      : activeBubble.kind === 'error'
+                      : activeBubble.kind === 'error' ||
+                          (activeBubble.kind === 'quota-alert' && activeBubble.severity === 'critical')
                         ? styles.bubbleBadgeError
                         : ''
                   }`}
@@ -497,10 +542,10 @@ export function WebPetOverlay({
             </div>
             <div className={styles.bubbleBody} data-testid="web-pet-bubble-focus">
               <span className={styles.bubbleTitle}>
-                {activeBubble.sessionTitle || activeBubble.cascadeId}
+                {activeBubbleTitle}
               </span>
-              <span className={styles.bubbleSummary} title={activeBubble.summary}>
-                {activeBubble.summary}
+              <span className={styles.bubbleSummary} title={activeBubbleSummary}>
+                {activeBubbleSummary}
               </span>
             </div>
             {notifications.length > 1 && (

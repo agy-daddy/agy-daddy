@@ -86,7 +86,8 @@ export function parseCliArgs(argv = process.argv.slice(2), cwd = process.cwd()) 
     help: false,
     owner: 'release-qa',
     issue: 'AGYD-RELEASE-QA',
-    cdpPort: 9222
+    cdpPort: 'auto',
+    cdpPortProvided: false
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -151,11 +152,18 @@ export function parseCliArgs(argv = process.argv.slice(2), cwd = process.cwd()) 
         opts.issue = String(consumeValue()).trim() || 'AGYD-RELEASE-QA';
         break;
       case '--cdp-port': {
-        const port = Number(consumeValue());
+        const rawPort = String(consumeValue()).trim();
+        if (rawPort.toLowerCase() === 'auto') {
+          opts.cdpPort = 'auto';
+          opts.cdpPortProvided = false;
+          break;
+        }
+        const port = Number(rawPort);
         if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-          throw new Error(`--cdp-port 必须为合法端口号 (1-65535)，收到: ${nextVal}`);
+          throw new Error(`--cdp-port 必须为合法端口号 (1-65535) 或 auto，收到: ${nextVal}`);
         }
         opts.cdpPort = port;
+        opts.cdpPortProvided = true;
         break;
       }
       default:
@@ -178,6 +186,7 @@ export function buildDryRunPlan(opts) {
     vmRequired,
     timeoutMs: opts.timeoutMs,
     cdpPort: opts.cdpPort,
+    cdpPortMode: opts.cdpPort === 'auto' ? 'auto-discover' : 'explicit',
     stages: opts.only.map((id) => ({
       ...STAGE_METADATA[id],
       selected: true
@@ -203,7 +212,7 @@ export function formatUsage() {
     '                                             Comma-separated subset of stages',
     '  --dry-run                                  Print execution plan without touching VM',
     '  --timeout <ms>                             Outer hard timeout in ms (default: 600000)',
-    '  --cdp-port <port>                          Guest Antigravity CDP port (default: 9222)',
+    '  --cdp-port <port|auto>                     Guest Antigravity CDP port or auto-discover (default: auto)',
     '  --owner <name>                             VM lock owner label (default: release-qa)',
     '  --issue <id>                               VM lock issue label (default: AGYD-RELEASE-QA)',
     '  --json                                     Print structured JSON result to stdout',

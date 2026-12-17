@@ -636,6 +636,7 @@ const ConnectedSheets = memo(function ConnectedSheets() {
     activeSheet: st.activeSheet,
     telemetryTab: st.telemetryTab,
     telemetry: st.telemetry,
+    quotaAlerts: st.quotaAlerts,
     models: st.models,
     bootstrapModels: st.bootstrap?.models,
     bootstrapModelGroups: st.bootstrap?.modelGroups,
@@ -847,6 +848,8 @@ const ConnectedSheets = memo(function ConnectedSheets() {
           open={true}
           activeTab={s.telemetryTab}
           telemetry={s.telemetry}
+          quotaAlerts={s.quotaAlerts}
+          onDismissQuotaAlert={(id: string) => remoteStore.dismissQuotaAlert(id)}
           modelName={localizedModelFull}
           permissionLevel={s.permissionLevel}
           hasActiveSession={Boolean(s.activeSessionId)}

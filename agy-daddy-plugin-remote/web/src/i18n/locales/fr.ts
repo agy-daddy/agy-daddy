@@ -850,5 +850,11 @@ export const fr: I18nMessages = {
   'telemetry.accountCached': 'En cache',
   'telemetry.accountNone': 'Aucune donnée',
   'telemetry.accountResetPassed': 'Réinitialisation passée ; changez de compte ou liez un profil CLI',
-  'telemetry.accountNoSnapshot': 'Aucun instantané de quota pour ce compte'
+  'telemetry.accountNoSnapshot': 'Aucun instantané de quota pour ce compte',
+  'quotaAlert.viewAction': 'Voir le quota',
+  'quotaAlert.warningTitle': 'Alerte quota · {pool}',
+  'quotaAlert.criticalTitle': 'Quota critique · {pool}',
+  'quotaAlert.remainingBody': '{percent}% restant (≤ {threshold}%)',
+  'quotaAlert.localShareBody': 'Part locale {percent}% (≥ {threshold}%)',
+  'quotaAlert.dismiss': 'Ignorer'
 };

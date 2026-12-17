@@ -65,7 +65,7 @@ node scripts/release-qa/run-release-suite.mjs \
 | `--only <list>` | 逗号分隔阶段：`healthcheck,preflight,anchors,injection,native` | 全部 5 项 |
 | `--dry-run` | 仅输出执行计划，不加锁也不操作 VM | `false` |
 | `--timeout <ms>` | 外层硬超时（毫秒） | `600000` (10m) |
-| `--cdp-port <port>` | 客户机 Antigravity CDP 端口 | `9222` |
+| `--cdp-port <port\|auto>` | 客户机 Antigravity CDP 端口；默认自动发现随机调试端口，`--cdp-port <port>` 仅作显式覆盖 | `auto` |
 | `--json` | 将最终 `report.json` 结构打印到标准输出 | `false` |
 
 ---
@@ -95,8 +95,8 @@ node scripts/release-qa/run-release-suite.mjs \
    - 原因：虚拟机未启动，或客户机未开启 SSH。
    - 排查：执行 `terminal-mac start </dev/null` 启动虚拟机，等待约 20 秒后重试；若提示 SSH 未开启，按 `.agents/skills/vm-ui-verification/SKILL.md` 检查客户机「系统设置 → 通用 → 共享 → 远程登录」。
 3. **`CDP_UNAVAILABLE` / `CDP_PORT_CLOSED`（退出码 `2`）**：
-   - 原因：客户机 Antigravity 未以 `--remote-debugging-port=9222` 启动。
-   - 排查：在客户机内通过 `agy-daddy` Launcher 或带 `--remote-debugging-port=9222` 参数重启 Antigravity 后重跑。
+   - 原因：客户机 Antigravity 未运行，或运行中未以 `--remote-debugging-port=0` 等调试参数启动（默认 `auto` 自动发现未找到可用端口，或显式传入的 `--cdp-port <port>` 未监听）。
+   - 排查：遵循 `SECURITY.md` 随机端口策略，在客户机内通过 `agy-daddy` Launcher 或带 `--remote-debugging-port=0` 参数重启 Antigravity 后重跑（不建议使用固定 `9222`；如需手动指定已监听端口，可显式传入 `--cdp-port <port>` 覆盖）。
 4. **`ANCHOR_DRIFT_DETECTED`（退出码 `1`）**：
    - 原因：Antigravity 上游更新导致 `agy-daddy-host/data/anchors.json` 中核心选择器 0 匹配。
    - 排查：打开 `REPORT.md` 查看具体缺失的锚点键名与候选选择器，对照客户机最新 DOM 更新 `anchors.json` 并补充单测。

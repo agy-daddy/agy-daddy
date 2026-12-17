@@ -9,10 +9,11 @@ const http = require('node:http');
 const net = require('node:net');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
+const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 
 const { DynamicBridgeServer } = require('../src/core/bridge');
-const { HubProxyServer } = require('../src/core/hub-proxy');
+const { HubProxyServer, buildThinBootstrapScript } = require('../src/core/hub-proxy');
 const { HubProxyInjector, HUB_SKIP_REASON } = require('../src/core/hub-injector');
 const { AgyDaddyDaemon } = require('../src/core/daemon');
 const { runHubCommand, extractBootstrapToken } = require('../src/core/hub-cli');
@@ -56,7 +57,15 @@ function createMockUpstreamHub() {
           res.writeHead(403, { 'Content-Type': 'text/plain' }).end('Forbidden Origin');
           return;
         }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (body.includes('"reject-me"')) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'invalid bootstrapToken' }));
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': 'upstream_session=keep-me; Path=/; HttpOnly'
+        });
         res.end(JSON.stringify({ ok: true, sessionToken: 'sess-mock-123' }));
         return;
       }
@@ -226,6 +235,23 @@ test('HubProxyServer: gzip HTML 注入、SPA 路由、流式 RPC、Origin 校验
     });
     assert.equal(okAuth.statusCode, 200);
     assert.equal(JSON.parse(okAuth.body).ok, true);
+    const setCookies = [].concat(okAuth.headers['set-cookie'] || []);
+    assert.ok(setCookies.some((c) => /^agy_daddy_hub_sid=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict$/.test(c)),
+      'valid upstream /auth 2xx should issue HttpOnly SameSite=Strict session cookie');
+    assert.ok(setCookies.includes('upstream_session=keep-me; Path=/; HttpOnly'),
+      'upstream Set-Cookie must be preserved');
+    let sessionCookie = setCookies.find((c) => c.startsWith('agy_daddy_hub_sid=')).split(';')[0];
+
+    // 3b. 上游 /auth 非 2xx 时不得签发本地会话 cookie
+    const rejectedAuth = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: '/auth',
+      headers: { origin: `http://127.0.0.1:${info.port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ bootstrapToken: 'reject-me' })
+    });
+    assert.equal(rejectedAuth.statusCode, 401);
+    assert.equal(rejectedAuth.headers['set-cookie'], undefined);
 
     // 4. 流式 RPC 不缓冲透传
     const streamRes = await rawHttpRequest({
@@ -239,46 +265,152 @@ test('HubProxyServer: gzip HTML 注入、SPA 路由、流式 RPC、Origin 校验
     assert.match(streamRes.body, /"chunk":1/);
     assert.match(streamRes.body, /"chunk":2/);
 
-    // 5. 同源 host-renderer.js 与一次性 bootNonce 校验
-    const rendererRes = await rawHttpRequest({ port: info.port, path: '/__agy_daddy/host-renderer.js' });
-    assert.equal(rendererRes.statusCode, 200);
-    assert.match(rendererRes.body, /__TEST_HOST_RENDERER__/);
+    // 5. 未登录 GET / 不写会话表；bootstrap 与 host-renderer.js 必须有有效会话 cookie
+    const sessionsBeforeUnauthGet = proxy.sessions.size;
+    for (let i = 0; i < 5; i++) {
+      await rawHttpRequest({ port: info.port, path: '/' });
+    }
+    assert.equal(proxy.sessions.size, sessionsBeforeUnauthGet, 'unauthenticated GET / must not grow session table');
 
-    const htmlForNonce = await rawHttpRequest({ port: info.port, path: '/' });
-    const nonceMatch = htmlForNonce.body.match(/var bootNonce = "([a-f0-9]+)"/);
-    assert.ok(nonceMatch, 'bootstrap script should include bootNonce');
-    const bootNonce = nonceMatch[1];
-
-    const evilBoot = await rawHttpRequest({
+    const unauthBoot = await rawHttpRequest({
       port: info.port,
       method: 'POST',
       path: '/__agy_daddy/bootstrap',
-      headers: { origin: 'https://evil.com', 'content-type': 'application/json' },
-      body: JSON.stringify({ bootNonce })
+      headers: { origin: `http://127.0.0.1:${info.port}`, 'content-type': 'application/json' },
+      body: '{}'
     });
-    assert.equal(evilBoot.statusCode, 403);
+    assert.equal(unauthBoot.statusCode, 401);
+    assert.ok(!unauthBoot.body.includes(bridge.hostToken));
+    assert.ok(!unauthBoot.body.includes('plugins'));
+
+    const forgedCookieBoot = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: '/__agy_daddy/bootstrap',
+      headers: {
+        origin: `http://127.0.0.1:${info.port}`,
+        'content-type': 'application/json',
+        cookie: `agy_daddy_hub_sid=${crypto.randomBytes(32).toString('hex')}`
+      },
+      body: '{}'
+    });
+    assert.equal(forgedCookieBoot.statusCode, 401);
+
+    const queryTokenBoot = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: `/__agy_daddy/bootstrap?agy_daddy_hub_sid=${sessionCookie.split('=')[1]}`,
+      headers: { origin: `http://127.0.0.1:${info.port}`, 'content-type': 'application/json' },
+      body: '{}'
+    });
+    assert.equal(queryTokenBoot.statusCode, 401, 'session id in URL query must not authenticate');
+
+    const okBootBeforeExpiry = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: '/__agy_daddy/bootstrap',
+      headers: {
+        origin: `http://127.0.0.1:${info.port}`,
+        'content-type': 'application/json',
+        cookie: sessionCookie
+      },
+      body: '{}'
+    });
+    assert.equal(okBootBeforeExpiry.statusCode, 200);
+    const sid = sessionCookie.split('=')[1];
+    const sessionEntry = proxy.sessions.get(sid);
+    assert.ok(sessionEntry);
+    sessionEntry.lastSeenAt = Date.now() - 13 * 60 * 60 * 1000;
+    const afterExpiryBoot = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: '/__agy_daddy/bootstrap',
+      headers: {
+        origin: `http://127.0.0.1:${info.port}`,
+        'content-type': 'application/json',
+        cookie: sessionCookie
+      },
+      body: '{}'
+    });
+    assert.equal(afterExpiryBoot.statusCode, 401, 'expired session must be rejected');
+
+    // 过期后重新登录换取新会话，继续校验后续场景
+    const reAuth = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: '/auth',
+      headers: { origin: `http://127.0.0.1:${info.port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ bootstrapToken: 'abc' })
+    });
+    assert.equal(reAuth.statusCode, 200);
+    sessionCookie = [].concat(reAuth.headers['set-cookie'] || [])
+      .find((c) => c.startsWith('agy_daddy_hub_sid=')).split(';')[0];
+
+    const evilOriginWithCookie = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: '/__agy_daddy/bootstrap',
+      headers: {
+        origin: 'https://evil.com',
+        'content-type': 'application/json',
+        cookie: sessionCookie
+      },
+      body: '{}'
+    });
+    assert.equal(evilOriginWithCookie.statusCode, 403, 'valid cookie must not bypass Origin check');
+
+    const noJsonContentType = await rawHttpRequest({
+      port: info.port,
+      method: 'POST',
+      path: '/__agy_daddy/bootstrap',
+      headers: {
+        origin: `http://127.0.0.1:${info.port}`,
+        'content-type': 'text/plain',
+        cookie: sessionCookie
+      },
+      body: '{}'
+    });
+    assert.equal(noJsonContentType.statusCode, 415);
+
+    const unauthRenderer = await rawHttpRequest({ port: info.port, path: '/__agy_daddy/host-renderer.js' });
+    assert.equal(unauthRenderer.statusCode, 401, 'host bundle must not be served without session');
+    assert.ok(!unauthRenderer.body.includes('__TEST_HOST_RENDERER__'));
+
+    const rendererRes = await rawHttpRequest({
+      port: info.port,
+      path: '/__agy_daddy/host-renderer.js',
+      headers: { cookie: sessionCookie }
+    });
+    assert.equal(rendererRes.statusCode, 200);
+    assert.match(rendererRes.body, /__TEST_HOST_RENDERER__/);
 
     const okBoot = await rawHttpRequest({
       port: info.port,
       method: 'POST',
       path: '/__agy_daddy/bootstrap',
-      headers: { origin: `http://127.0.0.1:${info.port}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ bootNonce })
+      headers: {
+        origin: `http://127.0.0.1:${info.port}`,
+        'content-type': 'application/json',
+        cookie: sessionCookie
+      },
+      body: '{}'
     });
     assert.equal(okBoot.statusCode, 200);
     const bootJson = JSON.parse(okBoot.body);
     assert.equal(bootJson.bridgePort, bridge.port);
     assert.equal(bootJson.hostToken, bridge.hostToken);
 
-    // 一次性 bootNonce 不可重放
-    const replayBoot = await rawHttpRequest({
+    // 本地会话 cookie 不得转发给上游，上游自带 cookie 仍应透传
+    const upstreamReceivedBefore = upstream.receivedRequests.length;
+    await rawHttpRequest({
       port: info.port,
-      method: 'POST',
-      path: '/__agy_daddy/bootstrap',
-      headers: { origin: `http://127.0.0.1:${info.port}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ bootNonce })
+      path: '/rpc/echo',
+      headers: { origin: `http://127.0.0.1:${info.port}`, cookie: `${sessionCookie}; upstream_session=keep-me` }
     });
-    assert.equal(replayBoot.statusCode, 403);
+    const forwardedReq = upstream.receivedRequests[upstreamReceivedBefore];
+    assert.ok(forwardedReq, 'upstream should receive the forwarded request');
+    assert.equal(forwardedReq.headers.cookie, 'upstream_session=keep-me',
+      'local session cookie must be stripped before forwarding');
 
     // 6. WebSocket Upgrade 合法 Origin 透传 + 恶意 Origin 拒绝
     const wsKey = crypto.randomBytes(16).toString('base64');
@@ -557,6 +689,96 @@ setInterval(() => {}, 1000);
     await upstream.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+});
+
+test('thin bootstrap: 未登录时有限重试，登录后自动挂载；超时仅提示一次', async () => {
+  const scriptBody = buildThinBootstrapScript().replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '');
+
+  function runBootstrap({ maxAttempts, baseDelayMs, fetchImpl, warn }) {
+    const loadedScripts = [];
+    const bootOptions = [];
+    const sandbox = {
+      window: {
+        createHostRuntime: (opts) => { bootOptions.push(opts); }
+      },
+      document: {
+        head: {
+          appendChild(node) {
+            loadedScripts.push(node.src);
+            setTimeout(() => node.onload && node.onload(), 0);
+          }
+        },
+        createElement() {
+          return { src: '', async: false, onload: null, onerror: null };
+        }
+      },
+      fetch: fetchImpl,
+      console: { warn },
+      setTimeout,
+      clearTimeout,
+      Promise,
+      Object,
+      Array,
+      Math,
+      Error,
+      String,
+      JSON
+    };
+    const patched = scriptBody
+      .replace(/var MAX_ATTEMPTS = \d+;/, `var MAX_ATTEMPTS = ${maxAttempts};`)
+      .replace(/var BASE_DELAY_MS = \d+;/, `var BASE_DELAY_MS = ${baseDelayMs};`)
+      .replace(/var MAX_DELAY_MS = \d+;/, `var MAX_DELAY_MS = ${baseDelayMs};`);
+    vm.runInNewContext(patched, sandbox);
+    return { loadedScripts, bootOptions };
+  }
+
+  // 1. 前两次 401（页面尚未完成 /auth），随后 200，应自动完成挂载
+  let calls = 0;
+  const payload = {
+    ok: true,
+    hubProxyMode: true,
+    bridgePort: 12345,
+    hostToken: 'host-token-mock',
+    plugins: [{ id: 'agy-daddy.demo', script: 'globalThis.__DEMO_MOUNTED__ = true;' }]
+  };
+  const warnings = [];
+  const success = runBootstrap({
+    maxAttempts: 5,
+    baseDelayMs: 5,
+    warn: (...args) => warnings.push(args.join(' ')),
+    fetchImpl: async () => {
+      calls++;
+      if (calls <= 2) return { status: 401, ok: false, json: async () => ({}) };
+      return { status: 200, ok: true, json: async () => payload };
+    }
+  });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(calls, 3, 'bootstrap should retry after 401 and stop after success');
+  assert.deepEqual(success.loadedScripts, ['/__agy_daddy/host-renderer.js']);
+  assert.equal(success.bootOptions.length, 1);
+  assert.equal(success.bootOptions[0].bridgePort, 12345);
+  assert.equal(success.bootOptions[0].hubProxyMode, true);
+  assert.equal(warnings.length, 0, 'successful retry must not warn');
+
+  // 2. 持续 401，达到上限后停止重试且只提示一次
+  let failCalls = 0;
+  const exhaustedWarnings = [];
+  const exhausted = runBootstrap({
+    maxAttempts: 3,
+    baseDelayMs: 5,
+    warn: (...args) => exhaustedWarnings.push(args.join(' ')),
+    fetchImpl: async () => {
+      failCalls++;
+      return { status: 401, ok: false, json: async () => ({}) };
+    }
+  });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(failCalls, 4, 'initial attempt + 3 retries then stop');
+  assert.equal(exhausted.loadedScripts.length, 0);
+  assert.equal(exhaustedWarnings.length, 1);
+  assert.match(exhaustedWarnings[0], /#t=<bootstrapToken>/);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(failCalls, 4, 'must not keep polling after exhausting retries');
 });
 
 test('host-runtime (hubProxyMode): 设置页显示 T1/T2 跳过原因并接收 SSE 下行事件', async () => {

@@ -10,7 +10,12 @@ const crypto = require('crypto');
 
 const MAX_HTML_BYTES = 32 * 1024 * 1024;
 const MAX_BOOTSTRAP_BODY_BYTES = 64 * 1024;
-const BOOT_NONCE_TTL_MS = 60 * 1000;
+const SESSION_COOKIE_NAME = 'agy_daddy_hub_sid';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_SESSIONS = 256;
+const BOOTSTRAP_RETRY_ATTEMPTS = 40;
+const BOOTSTRAP_RETRY_BASE_MS = 300;
+const BOOTSTRAP_RETRY_MAX_MS = 1500;
 
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
@@ -38,13 +43,18 @@ function decompressBody(buffer, contentEncoding) {
   return buffer;
 }
 
-function buildThinBootstrapScript(bootNonce) {
-  const nonceJson = JSON.stringify(String(bootNonce || ''));
+function buildThinBootstrapScript() {
   return `<script data-agy-daddy-hub-bootstrap="1">(function(){
 'use strict';
 if (window.__AGY_DADDY_HUB_BOOTSTRAPPED__) return;
 window.__AGY_DADDY_HUB_BOOTSTRAPPED__ = true;
-var bootNonce = ${nonceJson};
+var attempt = 0;
+var MAX_ATTEMPTS = ${BOOTSTRAP_RETRY_ATTEMPTS};
+var BASE_DELAY_MS = ${BOOTSTRAP_RETRY_BASE_MS};
+var MAX_DELAY_MS = ${BOOTSTRAP_RETRY_MAX_MS};
+function delay(ms) {
+  return new Promise(function(resolve) { setTimeout(resolve, ms); });
+}
 function loadScript(src) {
   return new Promise(function(resolve, reject) {
     var s = document.createElement('script');
@@ -63,15 +73,23 @@ function runPluginScript(code) {
     return Promise.reject(err);
   }
 }
-fetch('/__agy_daddy/bootstrap', {
-  method: 'POST',
-  credentials: 'same-origin',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ bootNonce: bootNonce })
-}).then(function(res) {
-  if (!res.ok) throw new Error('Bootstrap failed: ' + res.status);
-  return res.json();
-}).then(function(payload) {
+function requestBootstrap() {
+  return fetch('/__agy_daddy/bootstrap', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}'
+  }).then(function(res) {
+    if (res.status === 401 || res.status === 403) {
+      var err = new Error('Bootstrap unauthorized: ' + res.status);
+      err.retryable = true;
+      throw err;
+    }
+    if (!res.ok) throw new Error('Bootstrap failed: ' + res.status);
+    return res.json();
+  });
+}
+function mount(payload) {
   if (!payload || !payload.ok) throw new Error('Invalid bootstrap payload');
   var plugins = Array.isArray(payload.plugins) ? payload.plugins : [];
   var bootOpts = Object.assign({}, payload);
@@ -91,16 +109,28 @@ fetch('/__agy_daddy/bootstrap', {
     });
     return chain;
   });
-}).catch(function(err) {
-  if (typeof console !== 'undefined' && console.warn) {
-    console.warn('[agy-daddy hub] bootstrap error:', err && err.message ? err.message : err);
+}
+function retryOrWarn(err) {
+  if (err && err.retryable && attempt < MAX_ATTEMPTS) {
+    attempt++;
+    var wait = Math.min(BASE_DELAY_MS * Math.pow(1.25, attempt), MAX_DELAY_MS);
+    delay(wait).then(run);
+    return;
   }
-});
+  if (typeof console !== 'undefined' && console.warn) {
+    console.warn('[agy-daddy hub] bootstrap unavailable:', err && err.message ? err.message : err,
+      '（请使用带 #t=<bootstrapToken> 的反代地址完成登录后刷新页面）');
+  }
+}
+function run() {
+  requestBootstrap().then(mount).catch(retryOrWarn);
+}
+run();
 })();</script>`;
 }
 
-function injectHtmlBootstrap(html, bootNonce) {
-  const snippet = buildThinBootstrapScript(bootNonce);
+function injectHtmlBootstrap(html) {
+  const snippet = buildThinBootstrapScript();
   const lower = html.toLowerCase();
   const bodyCloseIdx = lower.lastIndexOf('</body>');
   if (bodyCloseIdx !== -1) {
@@ -111,6 +141,37 @@ function injectHtmlBootstrap(html, bootNonce) {
     return html.slice(0, htmlCloseIdx) + snippet + html.slice(htmlCloseIdx);
   }
   return html + snippet;
+}
+
+function appendSetCookie(existing, cookie) {
+  if (!existing) return [cookie];
+  return Array.isArray(existing) ? [...existing, cookie] : [existing, cookie];
+}
+
+function parseCookieHeader(header) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (!name) continue;
+    out[name] = part.slice(idx + 1).trim();
+  }
+  return out;
+}
+
+function stripSessionCookie(header) {
+  const parts = String(header || '').split(';').map((part) => part.trim()).filter(Boolean);
+  const kept = parts.filter((part) => !part.startsWith(`${SESSION_COOKIE_NAME}=`));
+  return kept.join('; ');
+}
+
+function stripSessionCookieValue(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripSessionCookie(item)).filter(Boolean);
+  }
+  return stripSessionCookie(value);
 }
 
 class HubProxyServer {
@@ -131,8 +192,8 @@ class HubProxyServer {
     this.hostBundlePath = options.hostBundlePath || path.resolve(__dirname, '..', '..', 'dist', 'host-renderer.js');
     this.bridge = options.bridge || null;
     this.getBootstrapPayload = typeof options.getBootstrapPayload === 'function' ? options.getBootstrapPayload : null;
-    /** @type {Map<string, { createdAt: number }>} */
-    this.bootNonces = new Map();
+    /** @type {Map<string, { createdAt: number, lastSeenAt: number }>} */
+    this.sessions = new Map();
     /** @type {string[]} */
     this.registeredOrigins = [];
     /** @type {http.Server | null} */
@@ -162,25 +223,43 @@ class HubProxyServer {
     return raw === `http://127.0.0.1:${this.port}` || raw === `http://localhost:${this.port}`;
   }
 
-  issueBootNonce() {
+  pruneSessions() {
     const now = Date.now();
-    for (const [key, entry] of this.bootNonces.entries()) {
-      if (now - entry.createdAt > BOOT_NONCE_TTL_MS) {
-        this.bootNonces.delete(key);
+    for (const [key, entry] of this.sessions.entries()) {
+      if (now - entry.lastSeenAt > SESSION_TTL_MS) {
+        this.sessions.delete(key);
       }
     }
-    const nonce = crypto.randomBytes(24).toString('hex');
-    this.bootNonces.set(nonce, { createdAt: now });
-    return nonce;
   }
 
-  consumeBootNonce(nonce) {
-    const key = String(nonce || '').trim();
-    if (!key) return false;
-    const entry = this.bootNonces.get(key);
+  issueSession() {
+    this.pruneSessions();
+    if (this.sessions.size >= MAX_SESSIONS) {
+      const oldest = this.sessions.keys().next();
+      if (!oldest.done) this.sessions.delete(oldest.value);
+    }
+    const now = Date.now();
+    const sid = crypto.randomBytes(32).toString('hex');
+    this.sessions.set(sid, { createdAt: now, lastSeenAt: now });
+    return sid;
+  }
+
+  buildSessionCookie(sid) {
+    return `${SESSION_COOKIE_NAME}=${sid}; Path=/; HttpOnly; SameSite=Strict`;
+  }
+
+  hasValidSession(req) {
+    const cookies = parseCookieHeader(req.headers?.cookie);
+    const sid = String(cookies[SESSION_COOKIE_NAME] || '');
+    if (!sid) return false;
+    const entry = this.sessions.get(sid);
     if (!entry) return false;
-    this.bootNonces.delete(key);
-    return Date.now() - entry.createdAt <= BOOT_NONCE_TTL_MS;
+    if (Date.now() - entry.lastSeenAt > SESSION_TTL_MS) {
+      this.sessions.delete(sid);
+      return false;
+    }
+    entry.lastSeenAt = Date.now();
+    return true;
   }
 
   rewriteForwardHeaders(reqHeaders, { forceIdentityEncoding = false, keepUpgrade = false } = {}) {
@@ -191,6 +270,13 @@ class HubProxyServer {
       const key = rawKey.toLowerCase();
       if (!keepUpgrade && HOP_BY_HOP_HEADERS.has(key)) continue;
       if (key === 'host' || key === 'origin' || key === 'referer') continue;
+      if (key === 'cookie') {
+        const forwardedCookie = stripSessionCookieValue(val);
+        if (Array.isArray(forwardedCookie) ? forwardedCookie.length > 0 : forwardedCookie) {
+          out.cookie = forwardedCookie;
+        }
+        continue;
+      }
       out[key] = val;
     }
     out.host = `127.0.0.1:${this.hubPort}`;
@@ -247,6 +333,11 @@ class HubProxyServer {
         res.writeHead(405, { 'Content-Type': 'text/plain', Allow: 'GET, HEAD' }).end('Method Not Allowed');
         return;
       }
+      if (!this.hasValidSession(req)) {
+        res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+          .end('Unauthorized: hub session required');
+        return;
+      }
       let source;
       try {
         source = fs.readFileSync(this.hostBundlePath, 'utf8');
@@ -279,19 +370,24 @@ class HubProxyServer {
           .end(JSON.stringify({ ok: false, error: 'Forbidden Origin' }));
         return;
       }
-      let parsed = {};
+      if (!this.hasValidSession(req)) {
+        res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+          .end(JSON.stringify({ ok: false, error: 'Unauthorized: hub session required' }));
+        return;
+      }
+      const contentType = String(req.headers['content-type'] || '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        res.writeHead(415, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ ok: false, error: 'Content-Type must be application/json' }));
+        return;
+      }
       try {
         const raw = (await this.readRequestBody(req)).toString('utf8').trim();
-        parsed = raw ? JSON.parse(raw) : {};
+        if (raw) JSON.parse(raw);
       } catch (err) {
         const status = err?.statusCode || 400;
         res.writeHead(status, { 'Content-Type': 'application/json' })
           .end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
-        return;
-      }
-      if (!this.consumeBootNonce(parsed?.bootNonce)) {
-        res.writeHead(403, { 'Content-Type': 'application/json' })
-          .end(JSON.stringify({ ok: false, error: 'Invalid or expired bootNonce' }));
         return;
       }
       const payload = this.getBootstrapPayload ? await this.getBootstrapPayload() : {};
@@ -332,6 +428,7 @@ class HubProxyServer {
     const forwardHeaders = this.rewriteForwardHeaders(req.headers, {
       forceIdentityEncoding: mayBeHtml
     });
+    const isAuthRequest = req.method === 'POST' && pathname === '/auth';
 
     const upReq = http.request({
       host: this.upstreamHost,
@@ -345,7 +442,11 @@ class HubProxyServer {
       const isHtml = contentType.includes('text/html') && req.method !== 'HEAD' && statusCode !== 204 && statusCode !== 304;
 
       if (!isHtml) {
-        res.writeHead(statusCode, upRes.headers);
+        const outHeaders = { ...upRes.headers };
+        if (isAuthRequest && statusCode >= 200 && statusCode < 300) {
+          outHeaders['set-cookie'] = appendSetCookie(outHeaders['set-cookie'], this.buildSessionCookie(this.issueSession()));
+        }
+        res.writeHead(statusCode, outHeaders);
         upRes.pipe(res);
         return;
       }
@@ -374,12 +475,15 @@ class HubProxyServer {
           const rawBuf = Buffer.concat(chunks);
           const decoded = decompressBody(rawBuf, upRes.headers['content-encoding']);
           const html = decoded.toString('utf8');
-          const injected = injectHtmlBootstrap(html, this.issueBootNonce());
+          const injected = injectHtmlBootstrap(html);
           const outHeaders = { ...upRes.headers };
           delete outHeaders['content-encoding'];
           delete outHeaders['content-length'];
           delete outHeaders['transfer-encoding'];
           outHeaders['content-length'] = String(Buffer.byteLength(injected, 'utf8'));
+          if (isAuthRequest && statusCode >= 200 && statusCode < 300) {
+            outHeaders['set-cookie'] = appendSetCookie(outHeaders['set-cookie'], this.buildSessionCookie(this.issueSession()));
+          }
           res.writeHead(statusCode, outHeaders);
           res.end(injected);
         } catch (err) {
@@ -498,7 +602,7 @@ class HubProxyServer {
       }
     }
     this.registeredOrigins = [];
-    this.bootNonces.clear();
+    this.sessions.clear();
 
     if (!this.server) return;
     const srv = this.server;

@@ -2894,6 +2894,50 @@ test('bottom view toggle entries: Enhanced footer switches to Native and Native 
   }
 });
 
+test('dispose during an in-flight settings.open does not surface an unhandled rejection', async () => {
+  const { doc, aside } = seedSidebarDocument([
+    { cascadeId: '11111111-1111-1111-1111-111111111111', title: 'Dispose Chat' }
+  ]);
+  const harness = createMockHostHarness({
+    document: doc,
+    onRpc: (method) => (method === 'GetAllCascadeTrajectories'
+      ? {
+          trajectorySummaries: {
+            '11111111-1111-1111-1111-111111111111': {
+              summary: 'Dispose Chat',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              lastModifiedTime: '2026-12-01T08:00:00Z'
+            }
+          }
+        }
+      : { ok: true })
+  });
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on('unhandledRejection', onRejection);
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    // Enhanced footer settings button issues ctx.settings.open without awaiting
+    // it; unload immediately so the host rejects the still-pending request.
+    sr.querySelector('.agy-sb-footer button[data-action="open-settings"]').click();
+    await harness.unloadPlugin('agy-daddy.sidebar');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(rejections, [], 'in-flight settings.open rejection must be observed by the plugin');
+  } finally {
+    process.removeListener('unhandledRejection', onRejection);
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    await harness.cleanup();
+  }
+});
+
 test('session title auto-refresh: updates newly generated session from cascadeId placeholder to generated title automatically without manual refresh', async () => {
   const newUuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
   let titleReady = false;
@@ -4138,14 +4182,14 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
       .find((r) => r.getAttribute('data-worktree-branch') === 'feat/alpha');
     assert.ok(featWtRow, 'Feature worktree row must exist');
     featWtRow.querySelector('button[data-action="worktree-menu"]').click();
-    const wtMenuZh = await waitFor(() => sr.querySelector('.agy-sb-menu'));
+    const wtMenuZh = await waitFor(() => sr.querySelector('.agy-sb-worktree-wrap .agy-sb-menu'));
     assert.equal(wtMenuZh.querySelector('button[data-action="remove-worktree"]')?.textContent, zhDict['action.removeWorktree']);
 
     // Switch host locale to English -> worktree toolbar & menu update dynamically
     sidebarApi.setLocale({ lang: 'en', bcp47: 'en-US', locale: 'en-US' });
     await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === enDict['action.newGroup']);
     assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, enDict['action.newGroup']);
-    const wtMenuEn = sr.querySelector('.agy-sb-menu');
+    const wtMenuEn = sr.querySelector('.agy-sb-worktree-wrap .agy-sb-menu');
     assert.equal(wtMenuEn.querySelector('button[data-action="remove-worktree"]')?.textContent, enDict['action.removeWorktree']);
     await sidebarApi.refreshRelativeTimeLabels(plus2Min);
     const freshRowEn = sr.querySelector('[data-node-type="session"][data-session-id="ses-fresh"]');
@@ -4165,7 +4209,7 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
     await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === zhDict['action.newGroup']);
     assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, zhDict['action.newGroup']);
     assert.equal(
-      sr.querySelector('.agy-sb-menu button[data-action="remove-worktree"]')?.textContent,
+      sr.querySelector('.agy-sb-worktree-wrap .agy-sb-menu button[data-action="remove-worktree"]')?.textContent,
       zhDict['action.removeWorktree']
     );
 

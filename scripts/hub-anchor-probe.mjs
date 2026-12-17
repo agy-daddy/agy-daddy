@@ -147,6 +147,79 @@ function summarise(anchorName, selectors, probeResult) {
   };
 }
 
+function buildSummary(anchorNames, states) {
+  return Object.fromEntries(
+    anchorNames.map((name) => {
+      const perState = Object.entries(states).map(([state, anchors]) => [state, anchors[name]?.hit || false]);
+      const hitAnyState = perState.some(([, hit]) => hit);
+      const notApplicableReason = !hitAnyState && DATA_DEPENDENT_ANCHORS.has(name)
+        ? DATA_DEPENDENT_ANCHORS.get(name)
+        : null;
+      return [name, {
+        hitAnyState,
+        notApplicable: Boolean(notApplicableReason),
+        reason: notApplicableReason,
+        states: Object.fromEntries(perState)
+      }];
+    })
+  );
+}
+
+// False-positive controls: an anchor must not merely "find something", it has
+// to find the right thing. These run against the live DOM in the states where
+// the overly broad selectors used to over-match.
+async function probeNegativeChecks(client, registry) {
+  const selectors = {
+    fileViewer: selectorsFor(registry, 'fileViewer.header'),
+    actionButtons: selectorsFor(registry, 'chat.actionButtons'),
+    settingsContent: selectorsFor(registry, 'settings.content')
+  };
+  return client.evalJs(`(() => {
+    const selectors = ${JSON.stringify(selectors)};
+    const dialogOpen = Boolean(document.querySelector('[role="dialog"]'));
+    const describe = (el) => ({
+      tag: el.tagName.toLowerCase(),
+      id: el.id || '',
+      testid: el.getAttribute('data-testid') || '',
+      ariaLabel: el.getAttribute('aria-label') || ''
+    });
+    const out = {
+      state: { dialogOpen, fileViewerOpen: Boolean(document.querySelector('[data-side-panel-focus-scope]')) },
+      fileViewerHeader: { matches: [], rootViolations: [] },
+      actionButtonsInDialog: { matches: [] },
+      settingsContent: { matches: [], dialogOpenMatchCount: 0 }
+    };
+    for (const sel of selectors.fileViewer) {
+      let els = [];
+      try { els = Array.from(document.querySelectorAll(sel)); } catch { continue; }
+      for (const el of els) {
+        out.fileViewerHeader.matches.push({ selector: sel, ...describe(el) });
+        const isRoot = el.id === 'root' || el === document.body;
+        const isLayoutAncestor = el.contains(document.querySelector('[data-testid="autoscroll-viewport"]'))
+          || el.contains(document.querySelector('.surface-composer'));
+        if (isRoot || isLayoutAncestor) out.fileViewerHeader.rootViolations.push({ selector: sel, ...describe(el) });
+      }
+    }
+    if (dialogOpen) {
+      const dialog = document.querySelector('[role="dialog"]');
+      for (const sel of selectors.actionButtons) {
+        let els = [];
+        try { els = Array.from(document.querySelectorAll(sel)); } catch { continue; }
+        for (const el of els) {
+          if (dialog.contains(el)) out.actionButtonsInDialog.matches.push({ selector: sel, ...describe(el) });
+        }
+      }
+    }
+    for (const sel of selectors.settingsContent) {
+      let els = [];
+      try { els = Array.from(document.querySelectorAll(sel)); } catch { continue; }
+      for (const el of els) out.settingsContent.matches.push({ selector: sel, ...describe(el) });
+    }
+    out.settingsContent.dialogOpenMatchCount = dialogOpen ? out.settingsContent.matches.length : 0;
+    return out;
+  })()`);
+}
+
 async function openSettings(client) {
   return client.evalJs(`(() => {
     const btn = document.querySelector('[data-testid="settings-button"]');
@@ -305,31 +378,19 @@ export async function runProbe(options = {}) {
       }
     }
 
+    let negativeChecks = null;
     if (await openSettings(client)) {
       await sleep(2500);
       await record('settings');
+      negativeChecks = await probeNegativeChecks(client, registry);
       await closeSettings(client);
       await sleep(1000);
     }
+    if (!negativeChecks) negativeChecks = await probeNegativeChecks(client, registry);
 
-    const summary = Object.fromEntries(
-      anchorNames.map((name) => {
-        const perState = Object.entries(states).map(([state, anchors]) => [state, anchors[name]?.hit || false]);
-        const hitAnyState = perState.some(([, hit]) => hit);
-        const notApplicableReason = !hitAnyState && DATA_DEPENDENT_ANCHORS.has(name)
-          ? DATA_DEPENDENT_ANCHORS.get(name)
-          : null;
-        return [name, {
-          hitAnyState,
-          notApplicable: Boolean(notApplicableReason),
-          reason: notApplicableReason,
-          states: Object.fromEntries(perState)
-        }];
-      })
-    );
-
+    const summary = buildSummary(anchorNames, states);
     await page.dispose();
-    return { hubPort, anchorVersion: ANCHOR_VERSION, states, summary };
+    return { hubPort, anchorVersion: ANCHOR_VERSION, states, summary, negativeChecks };
   } finally {
     if (chrome) { try { await chrome.close(); } catch {} }
     hub.stop();
@@ -357,6 +418,20 @@ async function main() {
     .map(([name]) => name);
   if (missing.length) {
     console.error(`\nAnchors without any hit: ${missing.join(', ')}`);
+    process.exitCode = 1;
+  }
+
+  const neg = result.negativeChecks || {};
+  const rootViolations = neg.fileViewerHeader?.rootViolations || [];
+  const dialogButtons = neg.actionButtonsInDialog?.matches || [];
+  const settingsClosedHits = neg.state?.dialogOpen ? 0 : (neg.settingsContent?.matches || []).length;
+  console.error(
+    `NEG fileViewer.header root/layout violations: ${rootViolations.length}; `
+    + `chat.actionButtons inside settings dialog: ${dialogButtons.length}; `
+    + `settings.content with dialog closed: ${settingsClosedHits}`
+  );
+  if (rootViolations.length || dialogButtons.length || settingsClosedHits) {
+    console.error('\nAnchor false-positive controls failed');
     process.exitCode = 1;
   }
 }

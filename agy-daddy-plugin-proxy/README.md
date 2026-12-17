@@ -87,6 +87,11 @@ agy-daddy plugin install npm:@agy-daddy/plugin-proxy
 ### 使用示例
 在 Agy-Daddy 宿主设置中心将模式设为 `upstream`，上游代理填入本地代理软件端口（例如 `http://127.0.0.1:7890`），保存后网关立即热重载生效，无需重启客户端即可享受加速。
 
+> **`agy --hub` 模式提示**：`agy --hub` 无 Electron 宿主启动参数（不读取 `--proxy-server`），如需配合本插件网关使用，请通过 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量启动：
+> ```sh
+> HTTP_PROXY=http://127.0.0.1:18766 HTTPS_PROXY=http://127.0.0.1:18766 agy --hub
+> ```
+
 ### 本地测试
 在插件目录下执行自动化单元测试：
 ```sh

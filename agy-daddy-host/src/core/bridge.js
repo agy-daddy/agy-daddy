@@ -16,7 +16,14 @@ function safeTokenEqual(a, b) {
 
 class DynamicBridgeServer {
   constructor(options = {}) {
-    this.allowedOrigin = options.origin || '';
+    /** @type {Set<string>} */
+    this.allowedOrigins = new Set();
+    this.allowAnyOrigin = false;
+    if (Array.isArray(options.origins)) {
+      this.setOrigins(options.origins);
+    } else if (options.origin !== undefined) {
+      this.setOrigin(options.origin);
+    }
     this.hostToken = options.hostToken || crypto.randomBytes(32).toString('hex');
     this.pluginTokens = new Map(); // pluginId -> token
     this.pluginRoutes = new Map(); // `${pluginId}:${subPath}` -> handler
@@ -30,8 +37,50 @@ class DynamicBridgeServer {
     this.port = 0;
   }
 
+  get allowedOrigin() {
+    if (this.allowedOrigins.size > 0) {
+      return Array.from(this.allowedOrigins)[0];
+    }
+    return this.allowAnyOrigin ? '*' : '';
+  }
+
   setOrigin(origin) {
-    this.allowedOrigin = String(origin || '').trim();
+    this.allowedOrigins.clear();
+    const norm = String(origin || '').trim();
+    if (norm === '*') {
+      this.allowAnyOrigin = true;
+      return;
+    }
+    this.allowAnyOrigin = false;
+    if (norm) {
+      this.allowedOrigins.add(norm);
+    }
+  }
+
+  addOrigin(origin) {
+    const norm = String(origin || '').trim();
+    if (!norm || norm === '*') return false;
+    this.allowAnyOrigin = false;
+    this.allowedOrigins.add(norm);
+    return true;
+  }
+
+  removeOrigin(origin) {
+    const norm = String(origin || '').trim();
+    const deleted = this.allowedOrigins.delete(norm);
+    if (deleted) {
+      this.allowAnyOrigin = false;
+    }
+    return deleted;
+  }
+
+  setOrigins(origins) {
+    this.allowedOrigins.clear();
+    this.allowAnyOrigin = false;
+    if (!origins) return;
+    for (const origin of origins) {
+      this.addOrigin(origin);
+    }
   }
 
   registerDiagnosticsHealth(handler) {
@@ -336,17 +385,23 @@ class DynamicBridgeServer {
     }
 
     const reqOrigin = req.headers.origin;
-    if (this.allowedOrigin && this.allowedOrigin !== '*') {
-      if (reqOrigin !== this.allowedOrigin) {
+    if (this.allowedOrigins.size > 0) {
+      if (!reqOrigin || !this.allowedOrigins.has(reqOrigin)) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
         return;
       }
-      res.setHeader('Access-Control-Allow-Origin', this.allowedOrigin);
-      res.setHeader('Vary', 'Origin');
-    } else if (reqOrigin) {
       res.setHeader('Access-Control-Allow-Origin', reqOrigin);
       res.setHeader('Vary', 'Origin');
+    } else if (this.allowAnyOrigin) {
+      if (reqOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+    } else if (reqOrigin) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
+      return;
     }
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
 

@@ -467,3 +467,147 @@ test('CLI / 安装器全链路：可通过注册表或本地路径安装、启�
   assert.match(formatted, /等待审批 \(waiting_approval\)/);
   assert.match(formatted, /会话: 会话 abcdef12/);
 });
+
+test('rpc-bridge: GetAllCascadeTrajectories 返回空对象时回退到 ListConversations', async () => {
+  const { createRpcBridge } = require('../src/rpc-bridge');
+  const calls = [];
+  const bridge = createRpcBridge({
+    call: async (method) => {
+      calls.push(method);
+      if (method === 'GetAllCascadeTrajectories') {
+        return {};
+      }
+      if (method === 'product.v1.ConversationService/ListConversations') {
+        return {
+          conversations: [
+            {
+              id: 'conv-hub-1',
+              annotations: { title: 'Hub Telegram Test' },
+              state: { runState: 'RUN_STATE_RUNNING', stepCount: 3, updateTime: '2026-12-17T03:00:00Z' }
+            }
+          ]
+        };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        return { steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT' }] };
+      }
+      return {};
+    }
+  });
+
+  const sessions = await bridge.listSessions(5);
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].id, 'conv-hub-1');
+  assert.equal(sessions[0].title, 'Hub Telegram Test');
+  assert.equal(sessions[0].status, 'running');
+
+  const state = await bridge.getSessionState('conv-hub-1');
+  assert.equal(state.exists, true);
+  assert.equal(state.title, 'Hub Telegram Test');
+  assert.equal(state.status, 'running');
+  assert.equal(state.stepCount, 3);
+  assert.ok(calls.includes('product.v1.ConversationService/ListConversations'));
+});
+
+test('rpc-bridge: GetAllCascadeTrajectories 返回 1 条活跃会话 + ListConversations 多页并集，getSessionState 优先 GetConversation', async () => {
+  const { createRpcBridge } = require('../src/rpc-bridge');
+  const calls = [];
+  let directHitEnabled = true;
+
+  const bridge = createRpcBridge({
+    call: async (method, body = {}) => {
+      calls.push({ method, body });
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'conv-active': {
+              summary: 'Active Trajectory',
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              stepCount: 7,
+              lastModifiedTime: '2026-12-17T01:00:00Z'
+            }
+          }
+        };
+      }
+      if (method === 'product.v1.ConversationService/ListConversations') {
+        if (!body.pageToken) {
+          return {
+            conversations: [
+              {
+                id: 'conv-p1',
+                annotations: { title: 'Page 1 Newest' },
+                state: { runState: 'RUN_STATE_IDLE', stepCount: 2, updateTime: '2026-12-17T03:00:00Z' }
+              },
+              {
+                id: 'conv-active',
+                annotations: { title: 'Stale Active Title' },
+                state: { runState: 'RUN_STATE_IDLE', stepCount: 4, updateTime: '2026-12-16T23:00:00Z' }
+              }
+            ],
+            nextPageToken: 'tok-p2'
+          };
+        }
+        if (body.pageToken === 'tok-p2') {
+          return {
+            conversations: [
+              {
+                id: 'conv-p2',
+                annotations: { title: 'Page 2 Middle' },
+                state: { runState: 'RUN_STATE_IDLE', stepCount: 5, updateTime: '2026-12-17T02:00:00Z' }
+              },
+              {
+                id: 'conv-p1',
+                annotations: { title: 'Duplicate Page 1' },
+                state: { runState: 'RUN_STATE_IDLE', stepCount: 2, updateTime: '2026-12-17T03:00:00Z' }
+              }
+            ]
+          };
+        }
+        return { conversations: [] };
+      }
+      if (method === 'product.v1.ConversationService/GetConversation') {
+        if (directHitEnabled && body.conversationId === 'conv-ancient-999') {
+          return {
+            id: 'conv-ancient-999',
+            annotations: { title: 'Ancient Session' },
+            state: { runState: 'RUN_STATE_IDLE', stepCount: 12, updateTime: '2026-10-01T00:00:00Z' }
+          };
+        }
+        return {};
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        return { steps: [] };
+      }
+      return {};
+    }
+  });
+
+  // 1. GetAllCascadeTrajectories 非空（1 条）时仍分页拉取 ListConversations 并取并集
+  const sessions = await bridge.listSessions(10);
+  assert.deepEqual(sessions.map((s) => s.id), ['conv-p1', 'conv-p2', 'conv-active']);
+  const active = sessions.find((s) => s.id === 'conv-active');
+  assert.equal(active.status, 'running');
+  assert.equal(active.stepCount, 7);
+  assert.equal(active.title, 'Active Trajectory');
+
+  // 2. getSessionState 优先用 GetConversation 精确命中深页旧会话，不触发 ListConversations
+  calls.length = 0;
+  const ancient = await bridge.getSessionState('conv-ancient-999');
+  assert.equal(ancient.exists, true);
+  assert.equal(ancient.title, 'Ancient Session');
+  assert.equal(ancient.stepCount, 12);
+  assert.ok(calls.some((c) => c.method === 'product.v1.ConversationService/GetConversation' && c.body.conversationId === 'conv-ancient-999'));
+  assert.equal(calls.some((c) => c.method === 'product.v1.ConversationService/ListConversations'), false);
+
+  // 3. GetConversation 未命中时回退分页 ListConversations 定位第 2 页会话
+  calls.length = 0;
+  directHitEnabled = false;
+  const page2State = await bridge.getSessionState('conv-p2');
+  assert.equal(page2State.exists, true);
+  assert.equal(page2State.title, 'Page 2 Middle');
+  assert.equal(page2State.stepCount, 5);
+  assert.equal(
+    calls.filter((c) => c.method === 'product.v1.ConversationService/ListConversations').length,
+    2
+  );
+});

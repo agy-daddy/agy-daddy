@@ -7,7 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { FourRealmBus } = require('../src/core/bus');
 const { DynamicBridgeServer, MAX_BODY_BYTES } = require('../src/core/bridge');
-const { discoverFromHubDaemonFiles, createScopedRpcClient, createRpcTransport } = require('../src/core/rpc');
+const { discoverFromHubDaemonFiles, resolveHostCredentials, createScopedRpcClient, createRpcTransport } = require('../src/core/rpc');
+const { classifyFsCapability } = require('../src/core/plugin-worker');
+const { buildWorkerPermissionArgs } = require('../src/core/worker-isolation');
 
 test('FourRealmBus: event 瞬时、state 粘性重放、跨域转发、超时降级与彻底清理', async () => {
   const bus = new FourRealmBus({ timeoutMs: 120 });
@@ -252,4 +254,217 @@ test('RPC transport & allowlist: routes product.v1.ConversationService/* and enf
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('RPC agy --hub 发现：antigravity-cli/daemon/hub_4400.json (httpsPort=0)、死 PID/cli_*.json 过滤与空 csrfToken 回退', async () => {
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-hub-home-'));
+  try {
+    const cliDaemonDir = path.join(fakeHome, '.gemini', 'antigravity-cli', 'daemon');
+    fs.mkdirSync(cliDaemonDir, { recursive: true });
+
+    // cli_*.json 应被跳过
+    fs.writeFileSync(
+      path.join(cliDaemonDir, 'cli_4401.json'),
+      JSON.stringify({ pid: process.pid, httpPort: 4401, httpsPort: 0, csrfToken: 'cli-ignored-tok' })
+    );
+
+    // 死 PID 的 hub_*.json 应被跳过
+    const deadHub = path.join(cliDaemonDir, 'hub_4499.json');
+    fs.writeFileSync(
+      deadHub,
+      JSON.stringify({ pid: 999999, httpPort: 4499, httpsPort: 0, csrfToken: 'dead-tok', subclientType: 'hub' })
+    );
+    fs.utimesSync(deadHub, new Date(3000000), new Date(3000000));
+
+    // 存活 PID + httpsPort: 0 纯 HTTP hub_4400.json
+    const liveHub = path.join(cliDaemonDir, 'hub_4400.json');
+    fs.writeFileSync(
+      liveHub,
+      JSON.stringify({ pid: process.pid, httpPort: 4400, httpsPort: 0, csrfToken: 'live-hub-tok', subclientType: 'hub' })
+    );
+    fs.utimesSync(liveHub, new Date(2000000), new Date(2000000));
+
+    const hub = discoverFromHubDaemonFiles({
+      homeDir: fakeHome,
+      isPidAlive: (pid) => pid === process.pid
+    });
+    assert.ok(hub);
+    assert.equal(hub.origin, 'http://127.0.0.1:4400');
+    assert.equal(hub.csrfToken, 'live-hub-tok');
+    assert.equal(hub.source, 'hub-daemon');
+    assert.equal(hub.subclientType, 'hub');
+    assert.equal(hub.targetKind, 'hub');
+
+    // resolveHostCredentials 遇到页面 HTML csrfToken="" 时干净回退到 hub_4400.json，不缓存空 token
+    const http = require('http');
+    const mockHtmlServer = http.createServer((req, res) => {
+      if (req.url === '/json/list') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([{ id: 'p1', type: 'page', title: 'Hub', url: `http://127.0.0.1:${mockHtmlServer.address().port}/` }]));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<script>window.__APP_CONFIG__ = {"productName":"antigravity-cli","csrfToken":""};</script>');
+    });
+    await new Promise((resolve) => mockHtmlServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const cdpPort = mockHtmlServer.address().port;
+      const creds = await resolveHostCredentials({
+        cdpPort,
+        homeDir: fakeHome,
+        isPidAlive: (pid) => pid === process.pid
+      });
+      assert.equal(creds.origin, 'http://127.0.0.1:4400');
+      assert.equal(creds.csrfToken, 'live-hub-tok');
+      assert.equal(creds.source, 'hub-daemon');
+      assert.equal(creds.targetKind, 'hub');
+    } finally {
+      await new Promise((resolve) => mockHtmlServer.close(resolve));
+    }
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('DynamicBridgeServer: 多 Origin 白名单放行/拒绝、OPTIONS 预检与禁止退化为 *', async () => {
+  const desktopOrigin = 'https://127.0.0.1:51410';
+  const hubOrigin = 'http://127.0.0.1:4400';
+  const localOrigin = 'http://localhost:4400';
+
+  const bridge = new DynamicBridgeServer({ origin: '*' });
+  assert.equal(bridge.allowedOrigin, '*');
+  // addOrigin('*') 必须被忽略
+  assert.equal(bridge.addOrigin('*'), false);
+  // 加入白名单后必须收紧，不再退化为 *
+  assert.equal(bridge.addOrigin(desktopOrigin), true);
+  assert.equal(bridge.addOrigin(hubOrigin), true);
+
+  const { port } = await bridge.start(0);
+  try {
+    const token = bridge.issuePluginToken('agy-daddy.multi');
+    bridge.registerPluginRoute('agy-daddy.multi', '/ping', async () => ({ ok: true }));
+
+    // 1. Desktop Origin 放行
+    const resDesktop = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { Origin: desktopOrigin, 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(resDesktop.status, 200);
+    assert.equal(resDesktop.headers.get('access-control-allow-origin'), desktopOrigin);
+
+    // 2. Hub Origin 放行
+    const resHub = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { Origin: hubOrigin, 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(resHub.status, 200);
+    assert.equal(resHub.headers.get('access-control-allow-origin'), hubOrigin);
+
+    // 3. 未知 Origin 拒绝 403
+    const resEvil = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { Origin: 'http://evil.local:4400', 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(resEvil.status, 403);
+
+    // 4. 缺失 Origin 拒绝 403（白名单非空时）
+    const resMissing = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(resMissing.status, 403);
+
+    // 5. OPTIONS 预检：已登记放行 204，未登记拒绝 403
+    const optOk = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'OPTIONS',
+      headers: { Origin: hubOrigin }
+    });
+    assert.equal(optOk.status, 204);
+    assert.equal(optOk.headers.get('access-control-allow-origin'), hubOrigin);
+
+    const optDenied = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'OPTIONS',
+      headers: { Origin: localOrigin }
+    });
+    assert.equal(optDenied.status, 403);
+
+    // 6. setOrigins / removeOrigin
+    bridge.setOrigins([hubOrigin, localOrigin]);
+    assert.equal(bridge.removeOrigin(hubOrigin), true);
+    const afterRemove = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { Origin: hubOrigin, 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(afterRemove.status, 403);
+
+    const resLocal = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { Origin: localOrigin, 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(resLocal.status, 200);
+
+    // 7. setOrigin('*') 后 addOrigin 再 removeOrigin 清空，不得退回反射任意 Origin
+    bridge.setOrigin('*');
+    assert.equal(bridge.allowedOrigin, '*');
+    assert.equal(bridge.addOrigin(hubOrigin), true);
+    assert.equal(bridge.removeOrigin(hubOrigin), true);
+    assert.equal(bridge.allowedOrigin, '');
+    const afterEmpty = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { Origin: 'http://evil.local:4400', 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(afterEmpty.status, 403);
+    assert.equal(afterEmpty.headers.get('access-control-allow-origin'), null);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test('plugin-worker & worker-isolation: fs:brain-read 放行 ~/.gemini/antigravity-cli/** 且拒绝顶层敏感文件', () => {
+  const fakeHome = path.join(os.tmpdir(), 'agy-brain-home');
+  const pluginDataDir = path.join(fakeHome, '.agy-daddy', 'data', 'p.demo');
+
+  assert.equal(
+    classifyFsCapability(path.join(fakeHome, '.gemini', 'antigravity-cli', 'brain', 'c1', 'task.md'), { pluginDataDir, homeDir: fakeHome }),
+    'fs:brain-read'
+  );
+  assert.equal(
+    classifyFsCapability(path.join(fakeHome, '.gemini', 'antigravity-cli', 'conversations', 'c1.pb'), { pluginDataDir, homeDir: fakeHome }),
+    'fs:brain-read'
+  );
+  assert.equal(
+    classifyFsCapability(path.join(fakeHome, '.gemini', 'antigravity', 'brain', 'c1', 'task.md'), { pluginDataDir, homeDir: fakeHome }),
+    'fs:brain-read'
+  );
+
+  // 顶层敏感文件与相似前缀目录不得归类为 fs:brain-read
+  assert.equal(
+    classifyFsCapability(path.join(fakeHome, '.gemini', 'oauth_creds.json'), { pluginDataDir, homeDir: fakeHome }),
+    'fs:user-files'
+  );
+  assert.equal(
+    classifyFsCapability(path.join(fakeHome, '.gemini', '.env'), { pluginDataDir, homeDir: fakeHome }),
+    'fs:user-files'
+  );
+  assert.equal(
+    classifyFsCapability(path.join(fakeHome, '.gemini', 'antigravity-cli-other', 'secret.txt'), { pluginDataDir, homeDir: fakeHome }),
+    'fs:user-files'
+  );
+
+  const sandbox = buildWorkerPermissionArgs({
+    homeDir: fakeHome,
+    pluginDir: path.join(fakeHome, 'plugins', 'p.demo'),
+    pluginDataDir,
+    grantedPermissions: ['fs:brain-read']
+  });
+  assert.ok(sandbox.fsReadPaths.includes(path.join(fakeHome, '.gemini', 'antigravity-cli', 'brain')));
+  assert.equal(sandbox.fsReadPaths.some((p) => p.includes('oauth_creds.json')), false);
+  assert.equal(sandbox.fsReadPaths.some((p) => p.endsWith(`${path.sep}.env`)), false);
 });

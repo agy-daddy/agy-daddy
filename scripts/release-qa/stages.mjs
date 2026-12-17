@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { STAGE_METADATA } from './cli.mjs';
 import { STAGE_STATUS } from './report.mjs';
-import { probeAnchorsOverSshCdp } from './anchors-probe.mjs';
+import { probeAnchorsOverSshCdp, discoverGuestCdpPort } from './anchors-probe.mjs';
 
 const BLOCKED_ERROR_CODES = new Set([
   'LOCK_BUSY',
@@ -17,6 +17,7 @@ const BLOCKED_ERROR_CODES = new Set([
   'SSH_UNAVAILABLE',
   'CDP_UNAVAILABLE',
   'CDP_NO_TARGET',
+  'CDP_NO_SESSION_VIEW',
   'CDP_PORT_CLOSED',
   'VM_GUI_BLOCKED',
   'TCC_BLOCKED',
@@ -219,6 +220,46 @@ export async function ensureVmReady(ctx, opts, deps, { requireGui = true } = {})
   };
 }
 
+export async function resolveCdpPortForRun(ctx, opts, deps) {
+  if (opts.cdpPort !== 'auto' && opts.cdpPort !== undefined && opts.cdpPort !== null) {
+    ctx.cdpResolution = {
+      ok: true,
+      port: opts.cdpPort,
+      source: 'explicit',
+      discoverySource: 'cli'
+    };
+    return ctx.cdpResolution;
+  }
+
+  if (ctx.cdpResolution) {
+    return ctx.cdpResolution;
+  }
+
+  const discoverFn = deps.discoverCdpPortFn || discoverGuestCdpPort;
+  try {
+    const res = await discoverFn({
+      vmUi: deps.vmUi,
+      vm: ctx.lockedVm,
+      timeoutMs: Math.min(15_000, opts.timeoutMs)
+    });
+    ctx.cdpResolution = res || {
+      ok: false,
+      code: 'CDP_UNAVAILABLE',
+      reason: '客户机 CDP 端口自动发现返回空结果'
+    };
+    return ctx.cdpResolution;
+  } catch (err) {
+    const classified = classifyStageError(err, 'CDP_UNAVAILABLE');
+    ctx.cdpResolution = {
+      ok: false,
+      code: classified.code === 'STAGE_EXECUTION_ERROR' ? 'CDP_UNAVAILABLE' : classified.code,
+      reason: classified.message,
+      error: classified.message
+    };
+    return ctx.cdpResolution;
+  }
+}
+
 export async function runHealthcheckStage(ctx, opts, deps) {
   const startedAt = Date.now();
   const meta = STAGE_METADATA.healthcheck;
@@ -363,6 +404,18 @@ export async function runAnchorsStage(ctx, opts, deps) {
     };
   }
 
+  const cdpRes = await resolveCdpPortForRun(ctx, opts, deps);
+  if (!cdpRes.ok) {
+    return {
+      ...meta,
+      selected: true,
+      status: STAGE_STATUS.BLOCKED,
+      durationMs: Date.now() - startedAt,
+      summary: cdpRes.reason || `${cdpRes.code || 'CDP_UNAVAILABLE'}: 无法发现客户机 CDP 端口`,
+      details: cdpRes
+    };
+  }
+
   const probeFn = deps.probeAnchorsFn || probeAnchorsOverSshCdp;
   const anchorsPath = path.join(ctx.rootDir, 'agy-daddy-host', 'data', 'anchors.json');
   const screenshotPath = path.join(opts.outDir, 'evidence', 'cdp-anchors.png');
@@ -371,14 +424,22 @@ export async function runAnchorsStage(ctx, opts, deps) {
     const res = await probeFn({
       vmUi: deps.vmUi,
       vm: ctx.lockedVm,
-      cdpPort: opts.cdpPort,
+      cdpPort: cdpRes.port,
+      cdpPortSource: cdpRes.source,
       timeoutMs: Math.min(30_000, opts.timeoutMs),
       anchorsPath,
       antigravityVersion: ctx.environment.guestAntigravityVersion,
       screenshotPath
     });
 
-    ctx.anchorResult = res;
+    const resolvedPort = res.cdpPort ?? cdpRes.port;
+    const resolvedSource = res.cdpPortSource ?? cdpRes.source;
+    const sourceLabel = resolvedSource === 'explicit' ? '显式指定' : '自动发现';
+    ctx.anchorResult = {
+      ...res,
+      cdpPort: resolvedPort,
+      cdpPortSource: resolvedSource
+    };
     if (res.screenshot) {
       ctx.evidenceFiles.push({
         kind: 'CDP 页面截图',
@@ -389,14 +450,18 @@ export async function runAnchorsStage(ctx, opts, deps) {
     }
 
     if (!res.ok) {
-      const isBlocked = res.code === 'CDP_NO_TARGET' || res.code === 'CDP_UNAVAILABLE';
+      const isBlocked = BLOCKED_ERROR_CODES.has(res.code);
       return {
         ...meta,
         selected: true,
         status: isBlocked ? STAGE_STATUS.BLOCKED : STAGE_STATUS.FAIL,
         durationMs: Date.now() - startedAt,
-        summary: res.reason || `核心锚点漂移（缺失 ${res.evaluation?.missingCoreCount ?? 0} 项）`,
-        details: res
+        summary: res.reason || `核心锚点漂移（缺失 ${res.evaluation?.missingCoreCount ?? 0} 项，CDP :${resolvedPort} ${sourceLabel}）`,
+        details: {
+          ...res,
+          cdpPort: resolvedPort,
+          cdpPortSource: resolvedSource
+        }
       };
     }
 
@@ -406,8 +471,11 @@ export async function runAnchorsStage(ctx, opts, deps) {
       selected: true,
       status: STAGE_STATUS.PASS,
       durationMs: Date.now() - startedAt,
-      summary: `核心锚点命中 ${ev.coreMatchedCount}/${ev.coreAnchors}（总命中 ${ev.matchedCount}/${ev.totalAnchors}）`,
+      summary: `核心锚点命中 ${ev.coreMatchedCount}/${ev.coreAnchors}（总命中 ${ev.matchedCount}/${ev.totalAnchors}，CDP :${resolvedPort} ${sourceLabel}）`,
       details: {
+        cdpPort: resolvedPort,
+        cdpPortSource: resolvedSource,
+        autoOpenedSession: Boolean(res.autoOpenedSession),
         hitRate: ev.hitRate,
         coreMatchedCount: ev.coreMatchedCount,
         coreAnchors: ev.coreAnchors,
@@ -441,6 +509,20 @@ export async function runInjectionStage(ctx, opts, deps) {
       details: ready
     };
   }
+
+  const cdpRes = await resolveCdpPortForRun(ctx, opts, deps);
+  if (!cdpRes.ok) {
+    return {
+      ...meta,
+      selected: true,
+      status: STAGE_STATUS.BLOCKED,
+      durationMs: Date.now() - startedAt,
+      summary: cdpRes.reason || `${cdpRes.code || 'CDP_UNAVAILABLE'}: 无法发现客户机 CDP 端口`,
+      details: cdpRes
+    };
+  }
+  const activeCdpPort = cdpRes.port;
+  const cdpSourceLabel = cdpRes.source === 'explicit' ? '显式指定' : '自动发现';
 
   const { vmUi } = deps;
   const remoteDir = '~/agy-daddy-release-qa';
@@ -484,7 +566,7 @@ export async function runInjectionStage(ctx, opts, deps) {
     'NODE_BIN=$(command -v node || command -v /opt/homebrew/bin/node || command -v /usr/local/bin/node)',
     'export PATH="$(dirname "$NODE_BIN"):$PATH"',
     'node agy-daddy-host/src/cli.js doctor --json >/dev/null',
-    `curl -sf "http://127.0.0.1:${opts.cdpPort}/json/list" >/dev/null || { echo "CDP_PORT_CLOSED"; exit 24; }`,
+    `curl -sf "http://127.0.0.1:${activeCdpPort}/json/list" >/dev/null || { echo "CDP_PORT_CLOSED"; exit 24; }`,
     'echo "INJECTION_SMOKE_OK"'
   ].join('\n');
 
@@ -521,9 +603,15 @@ export async function runInjectionStage(ctx, opts, deps) {
       status: isBlocked ? STAGE_STATUS.BLOCKED : STAGE_STATUS.FAIL,
       durationMs: Date.now() - startedAt,
       summary: cdpClosed
-        ? `客户机 Antigravity 未开启 CDP 端口 (${opts.cdpPort})，无法完成真实注入冒烟`
+        ? `客户机 Antigravity 未开启 CDP 端口 (${activeCdpPort}, 来源: ${cdpSourceLabel})，无法完成真实注入冒烟`
         : `客户机宿主冒烟${isBlocked ? '受阻' : '失败'}: ${execRes?.reason || out.trim()}`,
-      details: { exitCode: execRes?.exitCode ?? 1, stdout: execRes?.stdout || '', stderr: execRes?.stderr || '' }
+      details: {
+        cdpPort: activeCdpPort,
+        cdpPortSource: cdpRes.source,
+        exitCode: execRes?.exitCode ?? 1,
+        stdout: execRes?.stdout || '',
+        stderr: execRes?.stderr || ''
+      }
     };
   }
 
@@ -532,8 +620,8 @@ export async function runInjectionStage(ctx, opts, deps) {
     selected: true,
     status: STAGE_STATUS.PASS,
     durationMs: Date.now() - startedAt,
-    summary: `源码同步、doctor 检查与 CDP(${opts.cdpPort}) 注入冒烟通过`,
-    details: { remoteDir, cdpPort: opts.cdpPort }
+    summary: `源码同步、doctor 检查与 CDP(${activeCdpPort}, ${cdpSourceLabel}) 注入冒烟通过`,
+    details: { remoteDir, cdpPort: activeCdpPort, cdpPortSource: cdpRes.source }
   };
 }
 

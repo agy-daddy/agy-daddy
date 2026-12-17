@@ -73,7 +73,7 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
       console.log(JSON.stringify(plan, null, 2));
     } else {
       console.log(`Agy-Daddy Tier 2 Release QA (dry-run)`);
-      console.log(`Target: ${plan.target} | VM: ${plan.vm} | Timeout: ${plan.timeoutMs}ms`);
+      console.log(`Target: ${plan.target} | VM: ${plan.vm} | CDP: ${plan.cdpPort} (${plan.cdpPortMode}) | Timeout: ${plan.timeoutMs}ms`);
       console.log(`Output: ${plan.outDir}`);
       console.log('\nSelected stages:');
       for (const s of plan.stages) {
@@ -100,6 +100,7 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
       guestNodeVersion: null,
       guestAntigravityVersion: null
     },
+    cdpResolution: null,
     anchorResult: null,
     evidenceFiles: []
   };

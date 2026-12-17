@@ -155,6 +155,10 @@ export function renderMarkdownReport(report) {
     lines.push('');
     lines.push(`- **核心锚点命中率**: \`${ev.coreMatchedCount}/${ev.coreAnchors}\` (${pct})`);
     lines.push(`- **总锚点命中**: \`${ev.matchedCount}/${ev.totalAnchors}\``);
+    if (report.anchors.cdpPort) {
+      const srcText = report.anchors.cdpPortSource === 'explicit' ? '显式指定' : '自动发现';
+      lines.push(`- **CDP 端口**: \`${report.anchors.cdpPort}\` (${srcText})`);
+    }
     if (report.anchors.targetTitle || report.anchors.targetUrl) {
       lines.push(`- **探测页面**: ${report.anchors.targetTitle || '-'} (\`${report.anchors.targetUrl || '-'}\`)`);
     }

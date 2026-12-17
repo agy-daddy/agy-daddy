@@ -27,8 +27,18 @@ test('CLI 参数解析：默认值、--only 规范化与异常参数校验', asy
   const defaults = cli.parseCliArgs([], ROOT_DIR);
   assert.equal(defaults.target, 'HEAD');
   assert.equal(defaults.vm, 'auto');
+  assert.equal(defaults.cdpPort, 'auto');
+  assert.equal(defaults.cdpPortProvided, false);
   assert.equal(defaults.dryRun, false);
   assert.deepEqual(defaults.only, ['healthcheck', 'preflight', 'anchors', 'injection', 'native']);
+
+  const explicitPort = cli.parseCliArgs(['--cdp-port', '54321'], ROOT_DIR);
+  assert.equal(explicitPort.cdpPort, 54321);
+  assert.equal(explicitPort.cdpPortProvided, true);
+
+  const autoPort = cli.parseCliArgs(['--cdp-port=auto'], ROOT_DIR);
+  assert.equal(autoPort.cdpPort, 'auto');
+  assert.equal(autoPort.cdpPortProvided, false);
 
   const parsed = cli.parseCliArgs([
     '--target', 'v1.2.1',
@@ -52,6 +62,7 @@ test('CLI 参数解析：默认值、--only 规范化与异常参数校验', asy
   assert.throws(() => cli.parseCliArgs(['--only', 'unknown-stage'], ROOT_DIR), /未知阶段/);
   assert.throws(() => cli.parseCliArgs(['--timeout', '0'], ROOT_DIR), /正整数/);
   assert.throws(() => cli.parseCliArgs(['--target'], ROOT_DIR), /缺少值/);
+  assert.throws(() => cli.parseCliArgs(['--cdp-port', '99999'], ROOT_DIR), /--cdp-port/);
   assert.throws(() => cli.parseCliArgs(['--bogus'], ROOT_DIR), /未知参数/);
 });
 
@@ -66,6 +77,8 @@ test('--dry-run 真实 CLI 输出结构正确且不触碰 VM', async () => {
   assert.equal(plan.ok, true);
   assert.equal(plan.mode, 'dry-run');
   assert.equal(plan.vmRequired, true);
+  assert.equal(plan.cdpPort, 'auto');
+  assert.equal(plan.cdpPortMode, 'auto-discover');
   assert.deepEqual(plan.stages.map((s) => s.id), ['preflight', 'anchors']);
   assert.ok(Array.isArray(plan.safetyRules) && plan.safetyRules.length >= 3);
 });
@@ -189,6 +202,9 @@ test('runReleaseSuite 端到端：VM 不可用返回非零、GO 落盘报告并�
       sshCheck: () => ({ ok: true, code: 'OK' }),
       sshExec: ({ cmdArgv }) => {
         const joined = (cmdArgv || []).join(' ');
+        if (joined.includes('DevToolsActivePort')) {
+          return { ok: true, stdout: 'AGY_RUNNING=1\nAGY_DEBUG_FLAG=1\nCANDIDATE_PORTS=54321\nACTIVE_PORT=54321\nACTIVE_SOURCE=DevToolsActivePort\n' };
+        }
         if (joined.includes('sw_vers')) {
           return { ok: true, stdout: 'OS=15.3\nNODE=v22.14.0\nANTIGRAVITY=2.40.0\n' };
         }
@@ -464,6 +480,7 @@ test('selectWorkbenchCdpTarget：严格过滤非 HTTP(S) scheme，多候选时�
       })
     },
     vm: 'default',
+    cdpPort: 9222,
     anchorsPath,
     fetchJsonFn: async () => [
       { type: 'page', url: 'data:text/html;charset=utf-8,splash', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' },
@@ -695,7 +712,13 @@ test('ensureVmReady：GUI 阻塞但 SSH 正常时 Stage C/D 继续采集，VM �
       }),
       sshCheck: () => ({ ok: true, code: 'OK' }),
       sshSync: () => { syncCalls += 1; return { ok: true }; },
-      sshExec: () => ({ ok: true, stdout: 'INJECTION_SMOKE_OK\n' }),
+      sshExec: ({ cmdArgv }) => {
+        const joined = (cmdArgv || []).join(' ');
+        if (joined.includes('DevToolsActivePort')) {
+          return { ok: true, stdout: 'AGY_RUNNING=1\nAGY_DEBUG_FLAG=1\nCANDIDATE_PORTS=54321\nACTIVE_PORT=54321\nACTIVE_SOURCE=DevToolsActivePort\n' };
+        }
+        return { ok: true, stdout: 'INJECTION_SMOKE_OK\n' };
+      },
       prepareClean: async () => { throw new Error('should not run prepareClean when GUI preflight blocked'); },
       restoreClean: async () => ({ ok: true }),
       releaseLock: () => ({ ok: true })
@@ -781,6 +804,324 @@ test('ensureVmReady：GUI 阻塞但 SSH 正常时 Stage C/D 继续采集，VM �
     for (const id of ['preflight', 'anchors', 'injection', 'native']) {
       assert.equal(vmDownRes.report.stages.find((s) => s.id === id).status, 'BLOCKED');
     }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Stage C 空白首页态识别与防假阴性：区分 New Conversation 首页与真实 DOM 漂移', async () => {
+  const { anchors, runner } = await loadSuiteModules();
+  const anchorsPath = path.join(ROOT_DIR, 'agy-daddy-host', 'data', 'anchors.json');
+  const loaded = anchors.loadAnchorDefinitions(anchorsPath, '2.41.1');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-blank-home-'));
+
+  const makeProbeRaw = (missingKeys = []) => {
+    const raw = {};
+    for (const def of loaded.definitions) {
+      const isMissing = missingKeys.includes(def.key);
+      raw[def.key] = def.selectors.map((sel, idx) => ({
+        selector: sel,
+        matchCount: !isMissing && idx === 0 ? 1 : 0,
+        visibleCount: !isMissing && idx === 0 ? 1 : 0
+      }));
+    }
+    return raw;
+  };
+
+  const homeTarget = {
+    id: 'wb-home',
+    type: 'page',
+    title: 'workspace - Antigravity',
+    url: 'https://127.0.0.1:49169/workbench.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:54321/devtools/page/wb-home'
+  };
+  const sessionTarget = {
+    id: 'wb-session',
+    type: 'page',
+    title: 'Chat - Antigravity',
+    url: 'https://127.0.0.1:49169/c/conv-42',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:54321/devtools/page/wb-session'
+  };
+  const fakeVmUi = {
+    startSshTunnel: async ({ cdpPort }) => ({
+      localPort: cdpPort + 10000,
+      close: async () => {}
+    })
+  };
+
+  try {
+    // 1) 空白首页且无法打开已有会话 -> CDP_NO_SESSION_VIEW，保留截图且 runAnchorsStage 归类为 BLOCKED
+    const shotPath1 = path.join(tmpDir, 'blank-blocked', 'evidence', 'cdp-anchors.png');
+    const blankProbeRes = await anchors.probeAnchorsOverSshCdp({
+      vmUi: fakeVmUi,
+      vm: 'default',
+      cdpPort: 54321,
+      anchorsPath,
+      antigravityVersion: '2.41.1',
+      screenshotPath: shotPath1,
+      fetchJsonFn: async () => [homeTarget],
+      openConversationFn: async () => ({ opened: false }),
+      probeSessionFn: async () => ({
+        url: homeTarget.url,
+        title: homeTarget.title,
+        rawResults: makeProbeRaw(['chat.scrollViewport', 'chat.messageList']),
+        screenshotBuffer: Buffer.from('fake-png-blank')
+      })
+    });
+    assert.equal(blankProbeRes.ok, false);
+    assert.equal(blankProbeRes.code, 'CDP_NO_SESSION_VIEW');
+    assert.equal(blankProbeRes.screenshot?.path, shotPath1);
+    assert.equal(blankProbeRes.screenshot?.requiresManualPiiReview, true);
+    assert.ok(fs.existsSync(shotPath1), '空白首页受阻时应保留 cdp-anchors.png 截图');
+
+    const blockedSuiteRes = await runner.runReleaseSuite(
+      ['--out', path.join(tmpDir, 'suite-blank'), '--only', 'anchors', '--cdp-port', '54321', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: {
+          acquireLock: async () => ({ ok: true, vm: 'default' }),
+          runPreflight: () => ({ ok: true, code: 'OK' }),
+          sshCheck: () => ({ ok: true, code: 'OK' }),
+          restoreClean: async () => ({ ok: true }),
+          releaseLock: () => ({ ok: true })
+        },
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        probeAnchorsFn: async () => blankProbeRes
+      }
+    );
+    assert.equal(blockedSuiteRes.exitCode, 2);
+    assert.equal(blockedSuiteRes.report.verdict, 'NEEDS_DECISION');
+    assert.equal(blockedSuiteRes.report.stages.find((s) => s.id === 'anchors').status, 'BLOCKED');
+
+    // 2) 空白首页尝试打开已有会话并重试成功 -> OK (PASS)
+    let sessionCallCount = 0;
+    const retryOkRes = await anchors.probeAnchorsOverSshCdp({
+      vmUi: fakeVmUi,
+      vm: 'default',
+      cdpPort: 54321,
+      anchorsPath,
+      antigravityVersion: '2.41.1',
+      fetchJsonFn: async () => [homeTarget],
+      openConversationFn: async () => ({ opened: true, selector: '[data-testid="conversation-row-sidebar"]' }),
+      probeSessionFn: async () => {
+        sessionCallCount += 1;
+        if (sessionCallCount === 1) {
+          return {
+            url: homeTarget.url,
+            title: homeTarget.title,
+            rawResults: makeProbeRaw(['chat.scrollViewport', 'chat.messageList']),
+            screenshotBuffer: null
+          };
+        }
+        return {
+          url: sessionTarget.url,
+          title: sessionTarget.title,
+          rawResults: makeProbeRaw([]),
+          screenshotBuffer: null
+        };
+      }
+    });
+    assert.equal(sessionCallCount, 2);
+    assert.equal(retryOkRes.ok, true);
+    assert.equal(retryOkRes.code, 'OK');
+    assert.equal(retryOkRes.autoOpenedSession, true);
+
+    // 3) 真实会话页缺失 chat.scrollViewport -> ANCHOR_DRIFT_DETECTED (NO-GO)
+    const realSessionDrift = await anchors.probeAnchorsOverSshCdp({
+      vmUi: fakeVmUi,
+      vm: 'default',
+      cdpPort: 54321,
+      anchorsPath,
+      antigravityVersion: '2.41.1',
+      fetchJsonFn: async () => [sessionTarget],
+      probeSessionFn: async () => ({
+        url: sessionTarget.url,
+        title: sessionTarget.title,
+        rawResults: makeProbeRaw(['chat.scrollViewport']),
+        screenshotBuffer: null
+      })
+    });
+    assert.equal(realSessionDrift.ok, false);
+    assert.equal(realSessionDrift.code, 'ANCHOR_DRIFT_DETECTED');
+
+    // 4) 非会话页但工作台核心锚点 (topbar.rightCluster, composer.root) 缺失 -> ANCHOR_DRIFT_DETECTED (NO-GO)
+    const workbenchDrift = await anchors.probeAnchorsOverSshCdp({
+      vmUi: fakeVmUi,
+      vm: 'default',
+      cdpPort: 54321,
+      anchorsPath,
+      antigravityVersion: '2.41.1',
+      fetchJsonFn: async () => [homeTarget],
+      probeSessionFn: async () => ({
+        url: homeTarget.url,
+        title: homeTarget.title,
+        rawResults: makeProbeRaw(['topbar.rightCluster', 'composer.root', 'chat.scrollViewport', 'chat.messageList']),
+        screenshotBuffer: null
+      })
+    });
+    assert.equal(workbenchDrift.ok, false);
+    assert.equal(workbenchDrift.code, 'ANCHOR_DRIFT_DETECTED');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('CDP 动态端口发现与显式覆盖：auto 发现随机端口并由 Stage C/D 共享，无端口时返回 BLOCKED', async () => {
+  const { runner } = await loadSuiteModules();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-cdp-discovery-'));
+
+  const okEval = {
+    ok: true,
+    hitRate: 1,
+    coreMatchedCount: 9,
+    coreAnchors: 9,
+    matchedCount: 12,
+    totalAnchors: 15,
+    missingCoreCount: 0,
+    driftErrors: [],
+    driftWarnings: [],
+    contextualUnmatched: [],
+    items: []
+  };
+
+  try {
+    // 1) 未显式传 --cdp-port (auto)：发现随机端口 54321，仅探测一次并共享给 Stage C 与 Stage D
+    let discoveryExecCount = 0;
+    let stageCReceivedPort = null;
+    let stageDUsedUrl = null;
+    const autoVmUi = {
+      acquireLock: async () => ({ ok: true, vm: 'default' }),
+      runPreflight: () => ({ ok: true, code: 'OK' }),
+      sshCheck: () => ({ ok: true, code: 'OK' }),
+      sshSync: () => ({ ok: true }),
+      sshExec: ({ cmdArgv }) => {
+        const joined = (cmdArgv || []).join(' ');
+        if (joined.includes('DevToolsActivePort')) {
+          discoveryExecCount += 1;
+          return {
+            ok: true,
+            stdout: [
+              'AGY_RUNNING=1',
+              'AGY_DEBUG_FLAG=1',
+              'CANDIDATE_PORTS=54321',
+              'ACTIVE_PORT=54321',
+              'ACTIVE_SOURCE=DevToolsActivePort'
+            ].join('\n')
+          };
+        }
+        if (joined.includes('INJECTION_SMOKE_OK')) {
+          const match = joined.match(/http:\/\/127\.0\.0\.1:(\d+)\/json\/list/);
+          stageDUsedUrl = match ? Number(match[1]) : null;
+          return { ok: true, stdout: 'INJECTION_SMOKE_OK\n' };
+        }
+        return { ok: true, stdout: '' };
+      },
+      restoreClean: async () => ({ ok: true }),
+      releaseLock: () => ({ ok: true })
+    };
+
+    const autoRes = await runner.runReleaseSuite(
+      ['--out', path.join(tmpDir, 'auto-port'), '--only', 'anchors,injection', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: autoVmUi,
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        probeAnchorsFn: async ({ cdpPort, cdpPortSource }) => {
+          stageCReceivedPort = cdpPort;
+          return { ok: true, code: 'OK', cdpPort, cdpPortSource, evaluation: okEval };
+        }
+      }
+    );
+    assert.equal(autoRes.exitCode, 0);
+    assert.equal(autoRes.report.verdict, 'GO');
+    assert.equal(discoveryExecCount, 1, 'Stage C 与 Stage D 应共享 ctx 缓存的发现结果');
+    assert.equal(stageCReceivedPort, 54321);
+    assert.equal(stageDUsedUrl, 54321);
+    const autoC = autoRes.report.stages.find((s) => s.id === 'anchors');
+    const autoD = autoRes.report.stages.find((s) => s.id === 'injection');
+    assert.equal(autoC.details.cdpPort, 54321);
+    assert.equal(autoC.details.cdpPortSource, 'auto');
+    assert.equal(autoD.details.cdpPort, 54321);
+    assert.equal(autoD.details.cdpPortSource, 'auto');
+
+    // 2) 显式传入 --cdp-port 61234：跳过自动发现并严格使用 61234
+    let explicitDiscoveryCalled = 0;
+    let explicitStageCPort = null;
+    let explicitStageDPort = null;
+    const explicitVmUi = {
+      ...autoVmUi,
+      sshExec: ({ cmdArgv }) => {
+        const joined = (cmdArgv || []).join(' ');
+        if (joined.includes('DevToolsActivePort')) {
+          explicitDiscoveryCalled += 1;
+        }
+        if (joined.includes('INJECTION_SMOKE_OK')) {
+          const match = joined.match(/http:\/\/127\.0\.0\.1:(\d+)\/json\/list/);
+          explicitStageDPort = match ? Number(match[1]) : null;
+          return { ok: true, stdout: 'INJECTION_SMOKE_OK\n' };
+        }
+        return { ok: true, stdout: '' };
+      }
+    };
+
+    const explicitRes = await runner.runReleaseSuite(
+      ['--out', path.join(tmpDir, 'explicit-port'), '--only', 'anchors,injection', '--cdp-port', '61234', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: explicitVmUi,
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        probeAnchorsFn: async ({ cdpPort, cdpPortSource }) => {
+          explicitStageCPort = cdpPort;
+          return { ok: true, code: 'OK', cdpPort, cdpPortSource, evaluation: okEval };
+        }
+      }
+    );
+    assert.equal(explicitRes.exitCode, 0);
+    assert.equal(explicitDiscoveryCalled, 0, '显式指定 --cdp-port 时应跳过自动发现');
+    assert.equal(explicitStageCPort, 61234);
+    assert.equal(explicitStageDPort, 61234);
+    assert.equal(explicitRes.report.stages.find((s) => s.id === 'anchors').details.cdpPortSource, 'explicit');
+
+    // 3) 客户机无可用 CDP 端口（运行中但未带 --remote-debugging-port）-> BLOCKED (CDP_UNAVAILABLE)
+    const noPortVmUi = {
+      ...autoVmUi,
+      sshExec: ({ cmdArgv }) => {
+        const joined = (cmdArgv || []).join(' ');
+        if (joined.includes('DevToolsActivePort')) {
+          return {
+            ok: true,
+            stdout: [
+              'AGY_RUNNING=1',
+              'AGY_DEBUG_FLAG=0',
+              'CANDIDATE_PORTS=',
+              'ACTIVE_PORT=',
+              'ACTIVE_SOURCE='
+            ].join('\n')
+          };
+        }
+        return { ok: true, stdout: '' };
+      }
+    };
+
+    const noPortRes = await runner.runReleaseSuite(
+      ['--out', path.join(tmpDir, 'no-cdp-port'), '--only', 'anchors,injection', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: noPortVmUi,
+        registerSignals: false,
+        gitCommit: 'deadbeef'
+      }
+    );
+    assert.equal(noPortRes.exitCode, 2);
+    assert.equal(noPortRes.report.verdict, 'NEEDS_DECISION');
+    const noPortC = noPortRes.report.stages.find((s) => s.id === 'anchors');
+    const noPortD = noPortRes.report.stages.find((s) => s.id === 'injection');
+    assert.equal(noPortC.status, 'BLOCKED');
+    assert.equal(noPortD.status, 'BLOCKED');
+    assert.match(noPortC.summary, /--remote-debugging-port=0/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

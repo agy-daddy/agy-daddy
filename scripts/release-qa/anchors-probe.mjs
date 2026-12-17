@@ -15,6 +15,12 @@ export const CORE_ANCHOR_KEYS = new Set([
   'settings.openTrigger'
 ]);
 
+export const SESSION_ONLY_ANCHOR_KEYS = new Set([
+  'chat.scrollViewport',
+  'chat.messageList',
+  'sidebar.conversationRows'
+]);
+
 export function parseSemverTuple(versionStr) {
   const m = String(versionStr || '').trim().match(/(\d+)\.(\d+)\.(\d+)/);
   if (!m) return null;
@@ -207,11 +213,10 @@ export function evaluateAnchorProbeResults(anchorDefs, rawProbeMap = {}, opts = 
   };
 }
 
-export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
+async function withCdpSession(wsUrl, timeoutMs, fn) {
   if (typeof globalThis.WebSocket !== 'function') {
     throw new Error('当前 Node.js 运行时不支持 globalThis.WebSocket');
   }
-  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 15_000;
   const ws = new globalThis.WebSocket(wsUrl);
   let nextId = 1;
   const pending = new Map();
@@ -271,6 +276,15 @@ export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
   });
 
   try {
+    return await fn(sendCmd);
+  } finally {
+    cleanupWs();
+  }
+}
+
+export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
+  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 15_000;
+  return withCdpSession(wsUrl, timeoutMs, async (sendCmd) => {
     const evalRes = await sendCmd('Runtime.evaluate', {
       expression: buildBrowserProbeExpression(anchorDefs),
       returnByValue: true,
@@ -298,9 +312,57 @@ export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
       rawResults: probePayload.results || {},
       screenshotBuffer
     };
-  } finally {
-    cleanupWs();
+  });
+}
+
+export async function openFirstConversationOverCdp(wsUrl, conversationSelectors = [], opts = {}) {
+  if (!Array.isArray(conversationSelectors) || conversationSelectors.length === 0) {
+    return { opened: false, reason: '无可用侧边栏会话选择器' };
   }
+  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 15_000;
+  const settleMs = Number.isFinite(opts.settleMs) ? opts.settleMs : 1000;
+  const expr = `(() => {
+    const selectors = ${JSON.stringify(conversationSelectors)};
+    const isVisible = (el) => {
+      if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+      const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    for (const sel of selectors) {
+      try {
+        const nodes = Array.from(document.querySelectorAll(sel));
+        const target = nodes.find(isVisible);
+        if (target && typeof target.click === 'function') {
+          if (typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({ block: 'nearest' });
+          }
+          target.click();
+          return { opened: true, selector: sel };
+        }
+      } catch {
+        // ignore invalid selector
+      }
+    }
+    return { opened: false };
+  })()`;
+
+  const result = await withCdpSession(wsUrl, timeoutMs, async (sendCmd) => {
+    const evalRes = await sendCmd('Runtime.evaluate', {
+      expression: expr,
+      returnByValue: true,
+      awaitPromise: false
+    });
+    return evalRes.result?.value || { opened: false };
+  });
+
+  if (result?.opened && settleMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+  }
+  return result || { opened: false };
 }
 
 function isHttpUrl(url) {
@@ -365,19 +427,163 @@ export function selectWorkbenchCdpTarget(targets) {
   return best;
 }
 
+export function isBlankHomepageState(evaluation, targetUrl = '') {
+  if (!evaluation || evaluation.ok) return false;
+  if (isSessionUrl(targetUrl)) return false;
+  const missingKeys = Array.isArray(evaluation.driftErrors)
+    ? evaluation.driftErrors.map((e) => e.key).filter(Boolean)
+    : [];
+  if (missingKeys.length === 0) return false;
+  const missingChatContainer = missingKeys.includes('chat.scrollViewport') || missingKeys.includes('chat.messageList');
+  if (!missingChatContainer) return false;
+  return missingKeys.every((k) => SESSION_ONLY_ANCHOR_KEYS.has(k));
+}
+
+export async function discoverGuestCdpPort({ vmUi, vm, timeoutMs = 15_000 }) {
+  if (!vmUi || typeof vmUi.sshExec !== 'function') {
+    return {
+      ok: false,
+      code: 'CDP_UNAVAILABLE',
+      reason: 'vmUi.sshExec 不可用，无法自动发现客户机 CDP 端口'
+    };
+  }
+  const probeScript = [
+    'AGY_RUNNING=0',
+    'if pgrep -xi Antigravity >/dev/null 2>&1 || ps -axo comm 2>/dev/null | grep -qiE "(^|/)Antigravity$"; then AGY_RUNNING=1; fi',
+    'AGY_DEBUG_FLAG=0',
+    'if ps -axo args 2>/dev/null | grep -i "[A]ntigravity" | grep -q -- "--remote-debugging-port"; then AGY_DEBUG_FLAG=1; fi',
+    'CANDIDATES=""',
+    'SOURCES=""',
+    'add_candidate() {',
+    '  local p="$1" src="$2"',
+    '  if [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -ge 1 ] && [ "$p" -le 65535 ]; then',
+    '    case ",$CANDIDATES," in *",$p,"*) ;; *) CANDIDATES="${CANDIDATES:+$CANDIDATES,}$p"; SOURCES="${SOURCES:+$SOURCES,}$p:$src" ;; esac',
+    '  fi',
+    '}',
+    'for f in "$HOME/Library/Application Support/Antigravity/DevToolsActivePort" "$HOME/Library/Application Support/antigravity-ide/DevToolsActivePort"; do',
+    '  if [ -f "$f" ]; then',
+    '    p=$(head -n 1 "$f" 2>/dev/null | tr -d "[:space:]")',
+    '    add_candidate "$p" "DevToolsActivePort"',
+    '  fi',
+    'done',
+    'if command -v lsof >/dev/null 2>&1; then',
+    '  while IFS= read -r p; do',
+    '    add_candidate "$p" "lsof"',
+    '  done < <(lsof -nP -a -c Antigravity -iTCP -sTCP:LISTEN 2>/dev/null | sed -nE "s/.*(127\\.0\\.0\\.1|localhost|\\[::1\\]|\\*):([0-9]+)[[:space:]]+\\(LISTEN\\).*/\\2/p")',
+    'fi',
+    'ACTIVE_PORT=""',
+    'ACTIVE_SOURCE=""',
+    'IFS="," read -ra PORT_LIST <<< "$CANDIDATES"',
+    'for p in "${PORT_LIST[@]}"; do',
+    '  [ -z "$p" ] && continue',
+    '  if curl -sf --max-time 2 "http://127.0.0.1:${p}/json/version" >/dev/null 2>&1 || curl -sf --max-time 2 "http://127.0.0.1:${p}/json/list" >/dev/null 2>&1; then',
+    '    ACTIVE_PORT="$p"',
+    '    for entry in ${SOURCES//,/ }; do',
+    '      if [ "${entry%%:*}" = "$p" ]; then ACTIVE_SOURCE="${entry#*:}"; break; fi',
+    '    done',
+    '    break',
+    '  fi',
+    'done',
+    'printf "AGY_RUNNING=%s\\n" "$AGY_RUNNING"',
+    'printf "AGY_DEBUG_FLAG=%s\\n" "$AGY_DEBUG_FLAG"',
+    'printf "CANDIDATE_PORTS=%s\\n" "$CANDIDATES"',
+    'printf "ACTIVE_PORT=%s\\n" "$ACTIVE_PORT"',
+    'printf "ACTIVE_SOURCE=%s\\n" "$ACTIVE_SOURCE"'
+  ].join('\n');
+
+  const execRes = await vmUi.sshExec({
+    vm,
+    cmdArgv: ['bash', '-lc', probeScript],
+    timeoutMs
+  });
+
+  if (!execRes || !execRes.ok) {
+    return {
+      ok: false,
+      code: execRes?.code || 'CDP_UNAVAILABLE',
+      reason: execRes?.reason || '通过 SSH 探测客户机 CDP 端口失败',
+      details: { source: 'auto', execRes }
+    };
+  }
+
+  const parsed = {};
+  for (const line of String(execRes.stdout || '').split(/\r?\n/)) {
+    const eq = line.indexOf('=');
+    if (eq > 0) {
+      parsed[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+    }
+  }
+
+  const activePort = Number(parsed.ACTIVE_PORT);
+  const candidatePorts = String(parsed.CANDIDATE_PORTS || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
+  const guestRunning = parsed.AGY_RUNNING === '1';
+  const guestHasDebugFlag = parsed.AGY_DEBUG_FLAG === '1';
+
+  if (Number.isInteger(activePort) && activePort > 0 && activePort <= 65535) {
+    return {
+      ok: true,
+      port: activePort,
+      source: 'auto',
+      discoverySource: parsed.ACTIVE_SOURCE || 'unknown',
+      candidatePorts,
+      guestRunning,
+      guestHasDebugFlag
+    };
+  }
+
+  let reason;
+  if (!guestRunning) {
+    reason = '客户机 Antigravity 当前未运行，无法自动发现可用 CDP 端口；请在客户机内通过 agy-daddy 或执行 open -a Antigravity --args --remote-debugging-port=0 启动。';
+  } else if (!guestHasDebugFlag) {
+    reason = '客户机 Antigravity 正在运行，但未带 --remote-debugging-port 启动（无可用 CDP 端口）；请通过 agy-daddy restart 或以 open -a Antigravity --args --remote-debugging-port=0 重启后重试。';
+  } else {
+    reason = '客户机 Antigravity 已运行，但未探测到响应 /json/version 或 /json/list 的本机 CDP 端口（可能尚在启动或 DevToolsActivePort 未就绪）。';
+  }
+
+  return {
+    ok: false,
+    code: 'CDP_UNAVAILABLE',
+    reason,
+    details: {
+      source: 'auto',
+      guestRunning,
+      guestHasDebugFlag,
+      candidatePorts
+    }
+  };
+}
+
 export async function probeAnchorsOverSshCdp({
   vmUi,
   vm,
-  cdpPort = 9222,
+  cdpPort = 'auto',
+  cdpPortSource = null,
   timeoutMs = 15_000,
   anchorsPath,
   antigravityVersion = null,
   screenshotPath = null,
   fetchJsonFn = null,
-  probeSessionFn = runCdpAnchorProbeSession
+  probeSessionFn = runCdpAnchorProbeSession,
+  openConversationFn = null,
+  autoOpenConversation = true
 }) {
   const loaded = loadAnchorDefinitions(anchorsPath, antigravityVersion);
-  const tunnel = await vmUi.startSshTunnel({ vm, cdpPort, timeoutMs });
+
+  let resolvedPort = cdpPort;
+  let resolvedSource = cdpPortSource || (cdpPort === 'auto' || cdpPort === undefined || cdpPort === null ? 'auto' : 'explicit');
+  if (resolvedPort === 'auto' || resolvedPort === undefined || resolvedPort === null) {
+    const discovered = await discoverGuestCdpPort({ vmUi, vm, timeoutMs: Math.min(15_000, timeoutMs) });
+    if (!discovered.ok) {
+      return discovered;
+    }
+    resolvedPort = discovered.port;
+    resolvedSource = 'auto';
+  }
+
+  const tunnel = await vmUi.startSshTunnel({ vm, cdpPort: resolvedPort, timeoutMs });
   try {
     const listUrl = `http://127.0.0.1:${tunnel.localPort}/json/list`;
     let targets;
@@ -389,7 +595,9 @@ export async function probeAnchorsOverSshCdp({
       return {
         ok: false,
         code: 'CDP_UNAVAILABLE',
-        reason: `Antigravity CDP 端口 (${cdpPort}) 不可达（请确认客户机 Antigravity 已开启 --remote-debugging-port=${cdpPort}）: ${err?.message || err}`
+        cdpPort: resolvedPort,
+        cdpPortSource: resolvedSource,
+        reason: `Antigravity CDP 端口 (${resolvedPort}, 来源: ${resolvedSource === 'explicit' ? '显式指定' : '自动发现'}) 不可达（请确认客户机 Antigravity 已通过 agy-daddy 或 --remote-debugging-port=0 启动）: ${err?.message || err}`
       };
     }
 
@@ -398,6 +606,8 @@ export async function probeAnchorsOverSshCdp({
       return {
         ok: false,
         code: 'CDP_NO_TARGET',
+        cdpPort: resolvedPort,
+        cdpPortSource: resolvedSource,
         reason: '未在 CDP /json/list 中找到可探测的 Antigravity Workbench 页面目标（可能尚在启动闪屏）'
       };
     }
@@ -414,10 +624,40 @@ export async function probeAnchorsOverSshCdp({
       // keep raw wsUrl
     }
 
-    const sessionRes = await probeSessionFn(wsUrl, loaded.definitions, {
+    let sessionRes = await probeSessionFn(wsUrl, loaded.definitions, {
       timeoutMs,
       captureScreenshot: Boolean(screenshotPath)
     });
+    let evaluation = evaluateAnchorProbeResults(loaded.definitions, sessionRes.rawResults);
+    let activeUrl = sessionRes.url || target.url || null;
+    let activeTitle = sessionRes.title || target.title || null;
+    let autoOpenedSession = false;
+
+    if (autoOpenConversation && isBlankHomepageState(evaluation, activeUrl)) {
+      const sidebarRowItem = evaluation.items.find((i) => i.key === 'sidebar.conversationRows');
+      const hasVisibleConversation = Boolean(sidebarRowItem && sidebarRowItem.visibleCount > 0);
+      const convDef = loaded.definitions.find((d) => d.key === 'sidebar.conversationRows');
+      const canUseRealOpen = !openConversationFn && probeSessionFn === runCdpAnchorProbeSession && hasVisibleConversation;
+      const opener = openConversationFn || (canUseRealOpen ? openFirstConversationOverCdp : null);
+
+      if (opener) {
+        try {
+          const openRes = await opener(wsUrl, convDef?.selectors || [], { timeoutMs });
+          if (openRes && openRes.opened) {
+            autoOpenedSession = true;
+            sessionRes = await probeSessionFn(wsUrl, loaded.definitions, {
+              timeoutMs,
+              captureScreenshot: Boolean(screenshotPath)
+            });
+            evaluation = evaluateAnchorProbeResults(loaded.definitions, sessionRes.rawResults);
+            activeUrl = sessionRes.url || target.url || null;
+            activeTitle = sessionRes.title || target.title || null;
+          }
+        } catch {
+          // Best-effort auto-open; fall through to blank homepage BLOCKED classification
+        }
+      }
+    }
 
     let savedScreenshot = null;
     if (screenshotPath && sessionRes.screenshotBuffer) {
@@ -430,14 +670,33 @@ export async function probeAnchorsOverSshCdp({
       };
     }
 
-    const evaluation = evaluateAnchorProbeResults(loaded.definitions, sessionRes.rawResults);
+    if (isBlankHomepageState(evaluation, activeUrl)) {
+      return {
+        ok: false,
+        code: 'CDP_NO_SESSION_VIEW',
+        reason: '客户机 Antigravity 当前停留在空白首页（New Conversation），未打开任何会话导致 chat.scrollViewport / chat.messageList 不存在（非上游 DOM 漂移）',
+        schemaVersion: loaded.schemaVersion,
+        updatedAt: loaded.updatedAt,
+        cdpPort: resolvedPort,
+        cdpPortSource: resolvedSource,
+        autoOpenedSession,
+        targetTitle: activeTitle,
+        targetUrl: activeUrl,
+        screenshot: savedScreenshot,
+        evaluation
+      };
+    }
+
     return {
       ok: evaluation.ok,
       code: evaluation.ok ? 'OK' : 'ANCHOR_DRIFT_DETECTED',
       schemaVersion: loaded.schemaVersion,
       updatedAt: loaded.updatedAt,
-      targetTitle: target.title || sessionRes.title || null,
-      targetUrl: target.url || sessionRes.url || null,
+      cdpPort: resolvedPort,
+      cdpPortSource: resolvedSource,
+      autoOpenedSession,
+      targetTitle: activeTitle,
+      targetUrl: activeUrl,
       screenshot: savedScreenshot,
       evaluation
     };

@@ -4908,7 +4908,7 @@ test('Task 4: auto-archive settings schema, interval matching, and uncommitted/u
 
     const staleRunningDir = initCleanGitRepo('proj-stale-running');
 
-    const nowMs = Date.parse('2026-12-20T00:00:00Z');
+    const nowMs = Date.now() + 10 * 24 * 60 * 60 * 1000;
     const daysAgoIso = (d) => new Date(nowMs - d * 24 * 60 * 60 * 1000).toISOString();
 
     const sessionsObj = {

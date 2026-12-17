@@ -9,6 +9,7 @@ const http = require('node:http');
 const net = require('node:net');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
 
 const { DynamicBridgeServer } = require('../src/core/bridge');
 const { HubProxyServer } = require('../src/core/hub-proxy');
@@ -452,6 +453,15 @@ test('HubProxyInjector & AgyDaddyDaemon(mode=hub): 仅注入 T0，跳过 T1/T2 �
     assert.equal(payload.pluginMeta['agy-daddy.design'].hubSkipReason, HUB_SKIP_REASON);
     assert.equal(payload.pluginMeta['agy-daddy.t0-demo'].hubSkipped, false);
 
+    // 缺省 trustLevel（含 agy-daddy.* 前缀）统一按 T2 拒绝，与 buildPluginScript 口径一致
+    const annotatedMissing = daemon.injector.annotatePluginMetaMap({
+      'agy-daddy.missing-trust': { id: 'agy-daddy.missing-trust' },
+      'community.missing-trust': { id: 'community.missing-trust' }
+    });
+    assert.equal(annotatedMissing['agy-daddy.missing-trust'].hubSkipped, true);
+    assert.equal(annotatedMissing['agy-daddy.missing-trust'].hubSkipReason, HUB_SKIP_REASON);
+    assert.equal(annotatedMissing['community.missing-trust'].hubSkipped, true);
+
     // 100% 保证 openSettingsPanel / reloadPlugin / notifyPluginSettingsChanged 可执行无报错
     const sRes = await daemon.injector.openSettingsPanel({ tab: 'plugins' });
     assert.equal(sRes.ok, true);
@@ -470,18 +480,19 @@ test('hub-cli: --help、--attach 与托管模式（mock agy --hub）且不泄露
   const upstream = createMockUpstreamHub();
   const hubPort = await upstream.start();
   const tmpDir = makeTempDir('agy-hub-cli-');
-  const mockBin = path.join(tmpDir, 'mock-agy.js');
+  const mockScript = path.join(tmpDir, 'mock-agy.js');
   const fakeBootstrapToken = 'boot-tok-xyz-12345';
-  fs.writeFileSync(mockBin, `#!/usr/bin/env node
+  fs.writeFileSync(mockScript, `
 console.log('Antigravity Hub listening at http://127.0.0.1:' + (process.argv[process.argv.indexOf('--hub-port') + 1] || '4400') + '/#t=${fakeBootstrapToken}');
 setInterval(() => {}, 1000);
-`, { mode: 0o755 });
+`, 'utf8');
 
   assert.equal(extractBootstrapToken(`http://127.0.0.1:4400/#t=${fakeBootstrapToken}`), fakeBootstrapToken);
 
   const logs = [];
   const origLog = console.log;
   console.log = (...args) => logs.push(args.join(' '));
+  let spawnedChild = null;
   try {
     // 1. --help
     const helpRes = await runHubCommand({ help: true });
@@ -497,8 +508,10 @@ setInterval(() => {}, 1000);
     assert.equal(attachRes.hubPort, hubPort);
     assert.ok(attachRes.proxyPort > 0);
 
-    // 3. 托管模式（未运行端口，拉起 mock-agy 并捕获 #t=...）
+    // 3. 托管模式（未运行端口，通过 process.execPath 拉起 mock-agy.js 并捕获 #t=...，跨平台覆盖 Windows）
     let openedUrl = '';
+    let spawnedBin = '';
+    let spawnedArgs = [];
     const managedRes = await runHubCommand(
       { 'hub-port': '44999', 'no-open': false, json: true },
       {
@@ -506,21 +519,43 @@ setInterval(() => {}, 1000);
         plugins: [],
         once: true,
         checkPortFn: async () => false,
-        agyBin: mockBin,
+        agyBin: 'agy',
+        spawnFn: (bin, args, opts) => {
+          spawnedBin = bin;
+          spawnedArgs = args;
+          spawnedChild = spawn(process.execPath, [mockScript, ...args], opts);
+          return spawnedChild;
+        },
         openBrowserUrl: (u) => { openedUrl = u; return true; }
       }
     );
     assert.equal(managedRes.ok, true);
     assert.equal(managedRes.mode, 'managed');
     assert.equal(managedRes.tokenCaptured, true);
+    assert.equal(spawnedBin, 'agy');
+    assert.deepEqual(spawnedArgs, ['--hub', '--hub-port', '44999']);
+    assert.ok(spawnedChild, 'managed mode should spawn child process');
     assert.match(openedUrl, new RegExp(`#t=${fakeBootstrapToken}$`));
 
     const allStdout = logs.join('\n');
     assert.ok(!allStdout.includes(fakeBootstrapToken), 'CLI stdout must never leak bootstrapToken');
   } finally {
     console.log = origLog;
+    if (spawnedChild && spawnedChild.exitCode === null && spawnedChild.signalCode === null) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          try { spawnedChild.kill('SIGKILL'); } catch {}
+          resolve(undefined);
+        }, 2000);
+        timer.unref?.();
+        spawnedChild.once('exit', () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        });
+      });
+    }
     await upstream.stop();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 

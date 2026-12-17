@@ -97,7 +97,7 @@ class HubProxyInjector extends EventEmitter {
     const out = {};
     for (const [id, meta] of Object.entries(rawMap || {})) {
       if (!meta || typeof meta !== 'object') continue;
-      const level = String(meta.trustLevel || (id.startsWith('agy-daddy.') ? 'T0' : 'T2')).toUpperCase();
+      const level = resolveTrustLevel(meta);
       if (level !== 'T0') {
         out[id] = {
           ...meta,

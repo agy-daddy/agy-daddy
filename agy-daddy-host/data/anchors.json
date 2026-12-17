@@ -59,7 +59,20 @@
       "description": "发送或中断生成按钮",
       "versions": [
         {
-          "range": ">=2.40.0",
+          "range": ">=2.41.0",
+          "selectors": [
+            ".surface-composer [data-testid=\"send-button\"]",
+            ".surface-composer .agy-send-button",
+            ".agy-composer-footer [data-testid=\"send-button\"]",
+            ".surface-composer [data-testid=\"input-send-button\"]",
+            ".agy-composer-footer [data-testid=\"input-send-button\"]",
+            ".agy-send-button",
+            ".surface-composer button[aria-label*=\"Send\"]",
+            ".surface-composer button[aria-label*=\"发送\"]"
+          ]
+        },
+        {
+          "range": ">=2.40.0 <2.41.0",
           "selectors": [
             ".surface-composer [data-testid=\"input-send-button\"]",
             ".surface-composer [data-testid=\"send-button\"]",
@@ -113,7 +126,8 @@
         {
           "range": ">=2.0.0",
           "selectors": [
-            "[data-testid=\"thinking-collapsible-trigger\"]"
+            "[data-testid=\"thinking-collapsible-trigger\"]",
+            "[data-testid=\"worked-for-collapsible\"]"
           ]
         }
       ]
@@ -124,10 +138,9 @@
         {
           "range": ">=2.41.0",
           "selectors": [
-            "[data-testid=\"turn-cards-container\"] button",
-            "[data-testid=\"autoscroll-viewport\"] button",
-            "[data-testid=\"agent-response\"] button",
-            "[role=\"dialog\"] button"
+            "[data-testid=\"inline-permission-card\"] [data-testid^=\"inline-permission-scope-\"]",
+            "[data-testid=\"inline-permission-card\"] button",
+            "[data-testid=\"turn-cards-container\"] button"
           ]
         },
         {
@@ -178,6 +191,7 @@
         {
           "range": ">=2.41.0",
           "selectors": [
+            "div[role=\"navigation\"][aria-label=\"Sidebar\"]",
             "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"])",
             "div.bg-sidebar:has([data-testid=\"sidebar-navigation-items\"])",
             "aside:has([data-testid=\"conversation-list-sidebar\"])",
@@ -234,9 +248,7 @@
             "[aria-label=\"文件查看器标题栏\"]",
             "[data-testid=\"file-viewer-header\"]",
             "[data-testid=\"aux-sidebar-header\"]",
-            "[data-testid=\"artifact-viewer-header\"]",
-            "aside:has([data-testid=\"toggle-aux-sidebar\"]) > div:first-child",
-            "div:has([data-testid=\"toggle-aux-sidebar\"])"
+            "[data-testid=\"artifact-viewer-header\"]"
           ]
         },
         {
@@ -254,6 +266,7 @@
         {
           "range": ">=2.41.0",
           "selectors": [
+            "[role=\"dialog\"][aria-label=\"Settings\"]",
             "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"])",
             "[role=\"dialog\"]:has([data-testid=\"settings-nav-item-Account\"])",
             "[data-testid=\"settings-dialog\"]",
@@ -306,6 +319,8 @@
         {
           "range": ">=2.41.0",
           "selectors": [
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) [data-testid=\"settings-main-scroller\"]",
+            "[data-testid=\"settings-main-scroller\"]",
             "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) main",
             "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) [role=\"tabpanel\"]",
             "[data-testid=\"settings-content\"]",

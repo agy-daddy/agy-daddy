@@ -28,42 +28,312 @@ const { TrayManager, MemoryTrayBackend } = require('../src/core/tray-manager');
 const { OverlayManager, MemoryOverlayBackend } = require('../src/core/overlay-manager');
 const { createRedactor } = require('../src/core/redactor');
 
-function matchSimpleSelector(el, sel) {
-  if (!el || !sel) return false;
-  let s = sel.trim();
-  if (!s) return false;
+// --- Selector engine -------------------------------------------------------
+// The mock DOM must honour real CSS selector semantics: descendant/child
+// combinators, :has(), :not(), attribute operators and comma lists. A matcher
+// that only inspects the last token would silently "pass" anchors whose
+// ancestor constraints are absent, which is exactly how overly broad anchor
+// selectors slipped through review. See hub-v241-anchors.test.js for the
+// negative controls that lock this behaviour down.
 
-  // 1. 校验全部属性选择器 [attr], [attr="v"], [attr*="v"], [attr^="v"], [attr$="v"]
-  const attrRe = /\[([^\]=~*^$]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/g;
-  let attrMatch;
-  while ((attrMatch = attrRe.exec(s)) !== null) {
-    const attr = attrMatch[1].trim();
-    const op = attrMatch[2] || '';
-    const val = attrMatch[3] !== undefined ? attrMatch[3] : (attrMatch[4] !== undefined ? attrMatch[4] : (attrMatch[5] || ''));
-    const actual = el.getAttribute(attr);
-    if (actual == null) return false;
-    if (op === '=' && actual !== val) return false;
-    if (op === '*=' && !actual.includes(val)) return false;
-    if (op === '^=' && !actual.startsWith(val)) return false;
-    if (op === '$=' && !actual.endsWith(val)) return false;
+const SELECTOR_CACHE = new Map();
+
+function splitSelectorList(selector) {
+  const parts = [];
+  let depth = 0;
+  let quote = '';
+  let cur = '';
+  for (const ch of String(selector || '')) {
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[') depth++;
+    if (ch === ')' || ch === ']') depth--;
+    if (ch === ',' && depth === 0) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
   }
-  const rest = s.replace(attrRe, '');
-  if (!rest) return true;
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
 
-  // 2. 校验可选 tag / #id / .class 组合
-  const unescaped = rest.replace(/\\(.)/g, '$1');
-  const tokens = unescaped.match(/([#.][^#.]+|[^#.]+)/g) || [];
-  const classList = String(el.className || '').split(/\s+/).filter(Boolean);
-  for (const tok of tokens) {
-    if (tok.startsWith('#')) {
-      if (el.id !== tok.slice(1)) return false;
-    } else if (tok.startsWith('.')) {
-      if (!classList.includes(tok.slice(1))) return false;
-    } else if (tok !== '*') {
-      if (String(el.tagName || '').toLowerCase() !== tok.toLowerCase()) return false;
+function tokenizeCompound(text) {
+  // Returns [{ combinator, compound }] where combinator links to the previous
+  // compound: ' ' (descendant), '>', '+', '~'. First entry has combinator null.
+  const out = [];
+  let i = 0;
+  const s = String(text || '');
+  let combinator = null;
+  let compound = '';
+  const pushCompound = () => {
+    if (compound.trim()) out.push({ combinator, compound: compound.trim() });
+    compound = '';
+  };
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === ' ' || ch === '\t' || ch === '\n') {
+      let j = i;
+      while (j < s.length && /\s/.test(s[j])) j++;
+      if (compound.trim()) {
+        pushCompound();
+        combinator = ' ';
+      }
+      i = j;
+      continue;
+    }
+    if (ch === '>' || ch === '+' || ch === '~') {
+      pushCompound();
+      combinator = ch;
+      i++;
+      continue;
+    }
+    if (ch === '(' || ch === '[') {
+      let depth = 0;
+      let j = i;
+      let quote = '';
+      for (; j < s.length; j++) {
+        const c = s[j];
+        if (quote) {
+          if (c === quote) quote = '';
+          continue;
+        }
+        if (c === '"' || c === "'") { quote = c; continue; }
+        if (c === '(' || c === '[') depth++;
+        if (c === ')' || c === ']') {
+          depth--;
+          if (depth === 0) { j++; break; }
+        }
+      }
+      compound += s.slice(i, j);
+      i = j;
+      continue;
+    }
+    compound += ch;
+    i++;
+  }
+  pushCompound();
+  return out;
+}
+
+function parseCompound(compound) {
+  const parsed = { tag: null, id: null, classes: [], attrs: [], pseudos: [] };
+  const readIdent = (start) => {
+    let j = start;
+    let out = '';
+    while (j < compound.length) {
+      const c = compound[j];
+      if (c === '\\' && j + 1 < compound.length) {
+        out += compound[j + 1];
+        j += 2;
+        continue;
+      }
+      if (/[#.[:(>\s+~*]/.test(c)) break;
+      out += c;
+      j++;
+    }
+    return { value: out, next: j };
+  };
+  let i = 0;
+  const s = compound;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '*') { i++; continue; }
+    if (ch === '#') {
+      const { value, next } = readIdent(i + 1);
+      parsed.id = value;
+      i = next;
+      continue;
+    }
+    if (ch === '.') {
+      const { value, next } = readIdent(i + 1);
+      parsed.classes.push(value);
+      i = next;
+      continue;
+    }
+    if (ch === '[') {
+      let depth = 0;
+      let j = i;
+      let quote = '';
+      for (; j < s.length; j++) {
+        const c = s[j];
+        if (quote) { if (c === quote) quote = ''; continue; }
+        if (c === '"' || c === "'") { quote = c; continue; }
+        if (c === '[') depth++;
+        if (c === ']') { depth--; if (depth === 0) { j++; break; } }
+      }
+      const body = s.slice(i + 1, j - 1);
+      const m = body.match(/^([^=~*^$|\s]+)\s*(?:([*^$|~]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?$/);
+      if (m) {
+        parsed.attrs.push({
+          name: m[1].trim(),
+          op: m[2] || '',
+          value: m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : (m[5] || '')),
+          caseInsensitive: /\s+i$/.test(body)
+        });
+      }
+      i = j;
+      continue;
+    }
+    if (ch === ':') {
+      let j = i + 1;
+      let name = '';
+      while (j < s.length && /[a-zA-Z-]/.test(s[j])) { name += s[j]; j++; }
+      if (s[j] === '(') {
+        let depth = 0;
+        let k = j;
+        let quote = '';
+        for (; k < s.length; k++) {
+          const c = s[k];
+          if (quote) { if (c === quote) quote = ''; continue; }
+          if (c === '"' || c === "'") { quote = c; continue; }
+          if (c === '(') depth++;
+          if (c === ')') { depth--; if (depth === 0) { k++; break; } }
+        }
+        parsed.pseudos.push({ name, arg: s.slice(j + 1, k - 1) });
+        i = k;
+      } else {
+        parsed.pseudos.push({ name, arg: null });
+        i = j;
+      }
+      continue;
+    }
+    const { value, next } = readIdent(i);
+    if (next === i) { i++; continue; }
+    parsed.tag = value;
+    i = next;
+  }
+  return parsed;
+}
+
+function parseSelector(selector) {
+  const key = String(selector || '');
+  if (SELECTOR_CACHE.has(key)) return SELECTOR_CACHE.get(key);
+  const parsed = splitSelectorList(key).map((part) => tokenizeCompound(part).map(({ combinator, compound }) => ({
+    combinator,
+    parsed: parseCompound(compound)
+  })));
+  SELECTOR_CACHE.set(key, parsed);
+  return parsed;
+}
+
+function elementClassList(el) {
+  const raw = typeof el.className === 'string' ? el.className : String(el.getAttribute?.('class') || '');
+  return raw.split(/\s+/).filter(Boolean);
+}
+
+function matchesCompound(el, parsed) {
+  if (!el) return false;
+  if (parsed.tag && parsed.tag !== '*' && String(el.tagName || '').toLowerCase() !== parsed.tag.toLowerCase()) return false;
+  if (parsed.id && String(el.id || '') !== parsed.id) return false;
+  if (parsed.classes.length) {
+    const cls = elementClassList(el);
+    for (const c of parsed.classes) if (!cls.includes(c)) return false;
+  }
+  for (const attr of parsed.attrs) {
+    const actual = el.getAttribute?.(attr.name);
+    if (actual == null) return false;
+    if (!attr.op) continue;
+    const a = attr.caseInsensitive ? String(actual).toLowerCase() : String(actual);
+    const v = attr.caseInsensitive ? String(attr.value).toLowerCase() : String(attr.value);
+    if (attr.op === '=' && a !== v) return false;
+    if (attr.op === '*=' && !a.includes(v)) return false;
+    if (attr.op === '^=' && !a.startsWith(v)) return false;
+    if (attr.op === '$=' && !a.endsWith(v)) return false;
+    if (attr.op === '~=' && !a.split(/\s+/).includes(v)) return false;
+    if (attr.op === '|=' && a !== v && !a.startsWith(`${v}-`)) return false;
+  }
+  for (const pseudo of parsed.pseudos) {
+    const name = pseudo.name.toLowerCase();
+    if (name === 'not') {
+      if (matchesSelector(el, pseudo.arg)) return false;
+    } else if (name === 'has') {
+      const inner = splitSelectorList(pseudo.arg);
+      const found = inner.some((sel) => {
+        const relative = String(sel).trim();
+        const childOnly = relative.startsWith('>');
+        const target = childOnly ? relative.slice(1).trim() : relative;
+        const descendants = childOnly ? Array.from(el.children || []) : collectDescendants(el);
+        return descendants.some((node) => matchesSelector(node, target));
+      });
+      if (!found) return false;
+    } else if (name === 'first-child') {
+      const parent = el.parentElement;
+      if (!parent || parent.children?.[0] !== el) return false;
+    } else if (name === 'last-child') {
+      const parent = el.parentElement;
+      const kids = parent?.children || [];
+      if (!parent || kids[kids.length - 1] !== el) return false;
+    } else if (name === 'empty') {
+      if ((el.children || []).length > 0) return false;
+    } else if (name === 'scope') {
+      // treated as matching the query root; no-op for element matching
+    } else {
+      // Unknown pseudo class: fail closed so a selector never over-matches.
+      return false;
     }
   }
   return true;
+}
+
+function collectDescendants(el) {
+  const out = [];
+  const walk = (node) => {
+    for (const ch of node.children || []) {
+      out.push(ch);
+      walk(ch);
+    }
+  };
+  walk(el);
+  return out;
+}
+
+function matchesComplex(el, tokens, index) {
+  const token = tokens[index];
+  if (!matchesCompound(el, token.parsed)) return false;
+  if (index === 0) return true;
+  const combinator = token.combinator || ' ';
+  const prev = index - 1;
+  if (combinator === '>') {
+    return Boolean(el.parentElement) && matchesComplex(el.parentElement, tokens, prev);
+  }
+  if (combinator === '+') {
+    const parent = el.parentElement;
+    if (!parent) return false;
+    const idx = (parent.children || []).indexOf(el);
+    if (idx <= 0) return false;
+    return matchesComplex(parent.children[idx - 1], tokens, prev);
+  }
+  if (combinator === '~') {
+    const parent = el.parentElement;
+    if (!parent) return false;
+    const idx = (parent.children || []).indexOf(el);
+    for (let i = idx - 1; i >= 0; i--) {
+      if (matchesComplex(parent.children[i], tokens, prev)) return true;
+    }
+    return false;
+  }
+  let cur = el.parentElement;
+  while (cur) {
+    if (matchesComplex(cur, tokens, prev)) return true;
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function matchesSelector(el, selector) {
+  if (!el || !selector) return false;
+  const parsed = parseSelector(selector);
+  return parsed.some((tokens) => tokens.length > 0 && matchesComplex(el, tokens, tokens.length - 1));
 }
 
 function createMockElement(tagName, ownerDoc) {
@@ -205,16 +475,10 @@ function createMockElement(tagName, ownerDoc) {
       el.dispatchEvent({ type: 'click', target: el });
     },
     querySelectorAll(selector) {
-      const parts = String(selector).split(',').map((s) => s.trim()).filter(Boolean);
       const found = [];
       function walk(node) {
         for (const ch of node.children || []) {
-          if (parts.some((p) => {
-            const subTokens = p.match(/(?:\[[^\]]*\]|"[^"]*"|'[^']*'|\S)+/g) || [];
-            return matchSimpleSelector(ch, subTokens[subTokens.length - 1]);
-          })) {
-            found.push(ch);
-          }
+          if (matchesSelector(ch, selector)) found.push(ch);
           walk(ch);
         }
       }
@@ -225,11 +489,7 @@ function createMockElement(tagName, ownerDoc) {
       return el.querySelectorAll(selector)[0] || null;
     },
     matches(selector) {
-      const parts = String(selector).split(',').map((s) => s.trim()).filter(Boolean);
-      return parts.some((p) => {
-        const subTokens = p.match(/(?:\[[^\]]*\]|"[^"]*"|'[^']*'|\S)+/g) || [];
-        return matchSimpleSelector(el, subTokens[subTokens.length - 1]);
-      });
+      return matchesSelector(el, selector);
     },
     closest(selector) {
       let cur = el;

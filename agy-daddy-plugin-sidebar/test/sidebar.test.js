@@ -4494,7 +4494,10 @@ test('New Project modal: native folder picker & inline directory browser for loc
     // 1. Native picker cancel leaves input empty and error hidden
     process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__CANCEL__';
     getDlg().querySelector('button[data-action="local-pick-dir"]').click();
-    await new Promise((r) => setTimeout(r, 30));
+    await waitFor(() => {
+      const btn = getDlg().querySelector('button[data-action="local-pick-dir"]');
+      return btn && !btn.disabled ? btn : null;
+    });
     assert.equal(getDlg().querySelector('input[data-field="project-path"]').value, '');
     assert.equal(getDlg().querySelector('.agy-sb-field-error').hidden, true);
 

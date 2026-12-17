@@ -799,6 +799,7 @@
       restoringScroll: false,
       pendingScrollRaf: null,
       proxyFallback: null,
+      hubProxyMode: Boolean(mergedOpts.hubProxyMode),
       managePlugins: [],
       manageCatalog: [],
       marketStats: new Map(),          // pluginId -> { eligible, githubRepo, npmPackage, githubStars, downloads, githubDownloads, npmDownloads, fetchedAt }
@@ -978,6 +979,8 @@
         repo: rawMeta.repo !== undefined ? String(rawMeta.repo || '') : (prev.repo || ''),
         npmPackage: rawMeta.npmPackage !== undefined ? String(rawMeta.npmPackage || '') : (prev.npmPackage || ''),
         marketStats: isPlainObject(rawMeta.marketStats) ? { ...rawMeta.marketStats } : (prev.marketStats || null),
+        hubSkipped: rawMeta.hubSkipped !== undefined ? Boolean(rawMeta.hubSkipped) : Boolean(prev.hubSkipped),
+        hubSkipReason: rawMeta.hubSkipReason !== undefined ? String(rawMeta.hubSkipReason || '') : (prev.hubSkipReason || ''),
         health: rawMeta.health !== undefined ? rawMeta.health : (prev.health || null),
         installHealth: rawMeta.installHealth !== undefined
           ? (isPlainObject(rawMeta.installHealth) ? { ...rawMeta.installHealth } : null)
@@ -7654,6 +7657,14 @@
       return kind === 'local' && !spec.startsWith('bundled:');
     }
 
+    function isPluginHubSkipped(p) {
+      if (!p) return false;
+      if (p.hubSkipped) return true;
+      if (!state.hubProxyMode) return false;
+      const lvl = String(p.trustLevel || (String(p.id || '').startsWith('agy-daddy.') ? 'T0' : 'T2')).toUpperCase();
+      return lvl !== 'T0';
+    }
+
     function createLocalSourceChip(plugin) {
       const chip = doc.createElement('span');
       chip.className = 'ag-chip';
@@ -7679,6 +7690,7 @@
         p.health?.lastErrorCode === 'INSTALL_PATH_MISSING'
       );
       if (p.enabled === false && !isMissingPath) return null;
+      if (isPluginHubSkipped(p) && !isMissingPath) return null;
 
       const metric = getMetric(p.id);
       const crashes = Math.max(metric.crashes, Number(p.health?.crashesInWindow || 0));
@@ -12616,6 +12628,13 @@
             fbChip.textContent = t('host.pluginsList.proxyFallbackChip', { port: state.proxyFallback.port || 18766 });
             info.appendChild(fbChip);
           }
+        } else if (isPluginHubSkipped(p)) {
+          const hubChip = doc.createElement('span');
+          hubChip.className = 'ag-chip';
+          hubChip.setAttribute('data-tone', 'warn');
+          hubChip.setAttribute('data-hub-skipped', 'true');
+          hubChip.textContent = t('host.pluginsList.hubSkippedChip');
+          info.appendChild(hubChip);
         } else if (issue) {
           const warnChip = doc.createElement('span');
           warnChip.className = 'ag-chip';
@@ -12629,7 +12648,9 @@
         meta.className = issue?.isMissingPath ? 'ag-plugin-meta ag-plugin-meta-danger' : 'ag-plugin-meta';
         meta.textContent = issue?.isMissingPath
           ? issue.error
-          : (p.description || p.id);
+          : (isPluginHubSkipped(p)
+              ? t('host.pluginsList.hubSkippedReason', { level: tLevel })
+              : (p.description || p.id));
         mainArea.appendChild(meta);
 
         if (matchedFields.length > 0) {
@@ -12886,12 +12907,27 @@
         nChip.textContent = t('host.pluginsList.nativeChip');
         titleRow.appendChild(nChip);
       }
+      if (isPluginHubSkipped(p)) {
+        const hubChip = doc.createElement('span');
+        hubChip.className = 'ag-chip';
+        hubChip.setAttribute('data-tone', 'warn');
+        hubChip.setAttribute('data-hub-skipped', 'true');
+        hubChip.textContent = t('host.pluginsList.hubSkippedChip');
+        titleRow.appendChild(hubChip);
+      }
       identity.appendChild(titleRow);
 
       const descEl = doc.createElement('div');
       descEl.className = 'ag-plugin-meta';
       descEl.textContent = p.description ? `${p.description} · ${p.id}` : p.id;
       identity.appendChild(descEl);
+      if (isPluginHubSkipped(p)) {
+        const skipNoticeEl = doc.createElement('div');
+        skipNoticeEl.className = 'ag-sv-row-desc';
+        skipNoticeEl.setAttribute('data-hub-skipped-reason', p.id);
+        skipNoticeEl.textContent = t('host.pluginsList.hubSkippedReason', { level: tLevel });
+        identity.appendChild(skipNoticeEl);
+      }
       headRow.appendChild(identity);
 
       const rightCtrl = doc.createElement('div');
@@ -21164,6 +21200,13 @@
         for (const id of Array.from(state.pluginInstances.keys())) {
           await disposePlugin(id);
         }
+        stopHubEventStream();
+        if (win?.__agyHubPluginDisposers instanceof Map) {
+          for (const fn of Array.from(win.__agyHubPluginDisposers.values())) {
+            try { await fn(); } catch {}
+          }
+          win.__agyHubPluginDisposers.clear();
+        }
         for (const rec of Array.from(state.rightSidebarEntries.values())) {
           unregisterRightSidebarEntryImpl(rec.pluginId, rec.id);
         }
@@ -21267,8 +21310,139 @@
       }
     };
 
+    let hubSseAbortController = null;
+    let hubSseReconnectTimer = null;
+
+    function stopHubEventStream() {
+      if (hubSseReconnectTimer) {
+        clearTimeout(hubSseReconnectTimer);
+        hubSseReconnectTimer = null;
+      }
+      if (hubSseAbortController) {
+        try { hubSseAbortController.abort(); } catch {}
+        hubSseAbortController = null;
+      }
+    }
+
+    async function handleHubSseEvent(eventName, payload) {
+      if (state.disposed) return;
+      if (eventName === 'host.notifyPluginSettingsChanged') {
+        api.notifyPluginSettingsChanged(payload.pluginId, payload.values || {}, payload.changedKeys || [], payload.secretState || null);
+      } else if (eventName === 'host.syncPluginMeta') {
+        api.syncPluginStates(payload.pluginMeta || {});
+      } else if (eventName === 'host.openSettingsPanel') {
+        void api.openSettings(payload || {});
+      } else if (eventName === 'host.openSession') {
+        void api.openSession(payload.cascadeId);
+      } else if (eventName === 'host.disposePlugin') {
+        const pid = String(payload.pluginId || '');
+        if (pid && win?.__agyHubPluginDisposers instanceof Map) {
+          const disp = win.__agyHubPluginDisposers.get(pid);
+          if (typeof disp === 'function') {
+            try { await disp(); } catch {}
+          }
+          win.__agyHubPluginDisposers.delete(pid);
+        }
+        if (pid) await api.disposePlugin(pid);
+      } else if (eventName === 'host.injectPlugin') {
+        if (payload?.script) {
+          try {
+            const fn = new Function(String(payload.script));
+            await Promise.resolve(fn());
+          } catch {}
+        }
+      } else if (eventName === 'host.reloadAll') {
+        if (win?.__agyHubPluginDisposers instanceof Map) {
+          for (const fn of Array.from(win.__agyHubPluginDisposers.values())) {
+            try { await fn(); } catch {}
+          }
+          win.__agyHubPluginDisposers.clear();
+        }
+        for (const id of Array.from(state.pluginInstances.keys())) {
+          await api.disposePlugin(id);
+        }
+        if (payload?.pluginMeta) {
+          api.syncPluginStates(payload.pluginMeta);
+        }
+        if (Array.isArray(payload?.plugins)) {
+          for (const item of payload.plugins) {
+            if (!item?.script) continue;
+            try {
+              const fn = new Function(String(item.script));
+              await Promise.resolve(fn());
+            } catch {}
+          }
+        }
+      } else if (eventName === 'host.dispose') {
+        await api.dispose();
+      }
+    }
+
+    function startHubEventStream(attempt = 0) {
+      if (state.disposed || !state.hubProxyMode || !hasBridgeAvailable() || typeof fetchFn !== 'function') return;
+      stopHubEventStream();
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      hubSseAbortController = ctrl;
+      const url = `http://127.0.0.1:${state.bridgePort}/host/events`;
+      void (async () => {
+        try {
+          const res = await fetchFn(url, {
+            method: 'GET',
+            headers: {
+              'X-AGY-Host-Token': hostToken,
+              Accept: 'text/event-stream'
+            },
+            ...(ctrl ? { signal: ctrl.signal } : {})
+          });
+          if (!res.ok || !res.body || typeof res.body.getReader !== 'function') {
+            throw new Error(`SSE status ${res.status}`);
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let curEvent = 'message';
+          let dataLines = [];
+          while (!state.disposed) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || '';
+            for (const line of lines) {
+              if (line === '') {
+                if (dataLines.length > 0) {
+                  const rawData = dataLines.join('\n');
+                  let parsed = {};
+                  try { parsed = JSON.parse(rawData); } catch {}
+                  await handleHubSseEvent(curEvent, parsed);
+                }
+                curEvent = 'message';
+                dataLines = [];
+              } else if (line.startsWith(':')) {
+                continue;
+              } else if (line.startsWith('event:')) {
+                curEvent = line.slice(6).trim() || 'message';
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trimStart());
+              }
+            }
+          }
+        } catch {
+          // reconnect with backoff below
+        }
+        if (!state.disposed && state.hubProxyMode) {
+          const delay = Math.min(10000, 500 * Math.pow(2, Math.min(attempt, 4)));
+          hubSseReconnectTimer = setTimeout(() => startHubEventStream(attempt + 1), delay);
+        }
+      })();
+    }
+
     if (win) {
       win.__AGYDaddyHost = api;
+    }
+
+    if (state.hubProxyMode) {
+      startHubEventStream(0);
     }
 
     if (getUnusablePlugins().length > 0 && doc && typeof doc.createElement === 'function') {

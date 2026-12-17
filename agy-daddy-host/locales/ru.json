@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "Имя кнопки (напр. Claude / Dev)",
   "host.cmdEditor.enterAnyCmdDots": "Введите команду терминала...",
   "host.cmdEditor.enterAnyCmdHint": "Введите команду (напр. claude --continue)",
-  "host.cmdEditor.showOnTopbar": "Показать отдельную кнопку в верхней панели"
+  "host.cmdEditor.showOnTopbar": "Показать отдельную кнопку в верхней панели",
+  "host.pluginsList.hubSkippedChip": "Пропущено в режиме Hub",
+  "host.pluginsList.hubSkippedReason": "Режим Hub требует изолированную среду V8; пропущено ({level})"
 }

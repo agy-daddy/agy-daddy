@@ -51,10 +51,11 @@ const { readHostLogs } = require('./core/host-logger');
 const { createRedactor } = require('./core/redactor');
 const { loadUserRedactionRules, addUserRedactionRule, removeUserRedactionRule } = require('./core/redactor-config');
 const { installSidecarShell, getSidecarShellStatus, uninstallSidecarShell } = require('./sidecar');
+const { runHubCommand } = require('./core/hub-cli');
 
 const BOOLEAN_FLAGS = new Set([
   'json', 'dry-run', 'force', 'yes', 'y', 'help', 'copy', 'once', 'skip-inject', 'skip-cdp', 'reset-token', 'no-open', 'no-auto-relaunch', 'replace', 'rollback-rules', 'no-native', 'tray', 'launch-app', 'dock-icon', 'no-takeover', 'official', 'check', 'rollback', 'allow-major', 'all', 'off',
-  'test', 'disabled', 'clear-token', 'token-stdin', 'up', 'down', 'refresh', 'pii', 'stdin', 'stats'
+  'test', 'disabled', 'clear-token', 'token-stdin', 'up', 'down', 'refresh', 'pii', 'stdin', 'stats', 'attach'
 ]);
 
 function openBrowserUrl(url) {
@@ -423,6 +424,14 @@ function assertCliTargetAppPath(cliAppPath, flags, stateDir, { allowInvalidSetti
 async function main(argv = process.argv.slice(2)) {
   const { flags, positional } = parseFlags(argv);
   const cmd = (positional[0] || (flags.help ? 'help' : 'status')).toLowerCase();
+
+  if (cmd === 'hub') {
+    await runHubCommand(flags, {
+      openBrowserUrl,
+      once: Boolean(flags.once)
+    });
+    return;
+  }
 
   if (cmd === 'doctor') {
     const cliAppPath = resolveCliAppPathFlag(flags);
@@ -1727,6 +1736,7 @@ async function main(argv = process.argv.slice(2)) {
   agy-daddy status [--app-path <path>] [--json]      查看守护进程、CDP 与插件状态
   agy-daddy launcher [--app-path <path>] [--launch-app] [--once] [--skip-inject] [--replace] [--json]  启动 Agy-Daddy Launcher 系统托盘与守护进程
   agy-daddy live [--app-path <path>] [--once] [--skip-inject] [--no-auto-relaunch] [--replace] [--json]  启动守护进程并执行 CDP 热注入
+  agy-daddy hub [--hub-port <port>] [--port <proxyPort>] [--attach] [--no-open] [--json]  通过本地反代注入 T0 插件到 agy --hub
   agy-daddy stop | restart | auto-on | auto-off       停止、自愈重启与开机自启管理
   agy-daddy install-launcher [--dir <path>]           生成桌面端 Agy-Daddy Launcher 启动器与图标
   agy-daddy remote [--reset-token]                    查看手机远程链接或轮换配对令牌

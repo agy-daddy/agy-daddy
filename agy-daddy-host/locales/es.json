@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "Nombre del botón (ej. Claude / Dev)",
   "host.cmdEditor.enterAnyCmdDots": "Introduce un comando de terminal...",
   "host.cmdEditor.enterAnyCmdHint": "Introduce un comando (ej. claude --continue)",
-  "host.cmdEditor.showOnTopbar": "Mostrar botón independiente en barra superior"
+  "host.cmdEditor.showOnTopbar": "Mostrar botón independiente en barra superior",
+  "host.pluginsList.hubSkippedChip": "Omitido en modo Hub",
+  "host.pluginsList.hubSkippedReason": "El modo Hub requiere entorno aislado V8; omitido ({level})"
 }

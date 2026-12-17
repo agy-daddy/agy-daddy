@@ -2285,8 +2285,11 @@ function buildIsolatedWorldPluginScript(pluginId, rendererSource, options = {}) 
   );
   const hostVersionJson = JSON.stringify(options.hostVersion || HOST_PKG_VERSION);
 
+  const hubProxyMode = Boolean(options.hubProxyMode);
   const vars = [
-    `if(typeof globalThis.__agyIsolatedDispose==='function'){try{await globalThis.__agyIsolatedDispose();}catch{}}`,
+    hubProxyMode
+      ? `var __hubDispMap=globalThis.__agyHubPluginDisposers||(globalThis.__agyHubPluginDisposers=new Map());if(__hubDispMap.has(${pidJson})){try{await __hubDispMap.get(${pidJson})();}catch{}}`
+      : `if(typeof globalThis.__agyIsolatedDispose==='function'){try{await globalThis.__agyIsolatedDispose();}catch{}}`,
     `var pluginId=${pidJson},channelName=${channelJson},lifecycleEventName='__agy_xworld_lifecycle__',myNonce=${xworldNonceJson},instanceId=pluginId+':'+Date.now().toString(36)+':'+Math.random().toString(36).slice(2),hostVersion=${hostVersionJson},doc=globalThis.document,reqSeq=0,pendingReqs=new Map(),localTimers=new Set(),localObservers=new Set(),pendingSyncOps=[],disposed=false;`
   ];
 
@@ -2383,7 +2386,22 @@ function buildIsolatedWorldPluginScript(pluginId, rendererSource, options = {}) 
   if (caps.state) disposeParts.push(`stateHandlers.clear();`);
   if (caps.services) disposeParts.push(`providedServices.clear();`);
   if (caps.styles) disposeParts.push(`injectedStyleIds.clear();`);
-  disposeParts.push(CHUNKS.disposeTail);
+  if (hubProxyMode) {
+    disposeParts.push(compactJs(`
+  if (doc && typeof doc.removeEventListener === 'function') {
+    doc.removeEventListener(channelName, onChannelMessage);
+    doc.removeEventListener(lifecycleEventName, onLifecycleEvent);
+  }
+  dispatchToMain({ direction: 'to-main', action: 'plugin.dispose', pluginId: pluginId });
+  try { __hubDispMap.delete(pluginId); } catch {}
+`));
+  } else {
+    disposeParts.push(CHUNKS.disposeTail);
+  }
+
+  const disposeAssign = hubProxyMode
+    ? `__hubDispMap.set(pluginId, async function(){\n${disposeParts.join('\n')}\n});`
+    : `globalThis.__agyIsolatedDispose=async function(){\n${disposeParts.join('\n')}\n};`;
 
   return [
     `(async function(){'use strict';`,
@@ -2394,7 +2412,7 @@ function buildIsolatedWorldPluginScript(pluginId, rendererSource, options = {}) 
     `var ctx={\n${ctxProps.join(',\n')}\n};`,
     `var module={exports:{}};var exports=module.exports;`,
     String(rendererSource || ''),
-    `globalThis.__agyIsolatedDispose=async function(){\n${disposeParts.join('\n')}\n};`,
+    disposeAssign,
     CHUNKS.mountAndFlush,
     `})();`
   ].join('\n');

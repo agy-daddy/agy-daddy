@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "按钮名称（如 Claude / Dev）",
   "host.cmdEditor.enterAnyCmdDots": "输入任意终端命令...",
   "host.cmdEditor.enterAnyCmdHint": "输入任意终端命令（如 claude --continue）",
-  "host.cmdEditor.showOnTopbar": "在顶栏显示独立快捷按钮"
+  "host.cmdEditor.showOnTopbar": "在顶栏显示独立快捷按钮",
+  "host.pluginsList.hubSkippedChip": "Hub 模式已跳过",
+  "host.pluginsList.hubSkippedReason": "Hub 模式需 V8 隔离环境，已跳过（{level}）"
 }

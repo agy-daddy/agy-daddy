@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "Button name (e.g. Claude / Dev)",
   "host.cmdEditor.enterAnyCmdDots": "Enter any terminal command...",
   "host.cmdEditor.enterAnyCmdHint": "Enter any terminal command (e.g. claude --continue)",
-  "host.cmdEditor.showOnTopbar": "Show standalone button in topbar"
+  "host.cmdEditor.showOnTopbar": "Show standalone button in topbar",
+  "host.pluginsList.hubSkippedChip": "Skipped in Hub mode",
+  "host.pluginsList.hubSkippedReason": "Hub mode requires V8 isolated world; skipped ({level})"
 }

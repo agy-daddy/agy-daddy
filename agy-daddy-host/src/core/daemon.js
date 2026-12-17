@@ -19,6 +19,8 @@ const { DynamicBridgeServer } = require('./bridge');
 const { createRpcTransport, createScopedRpcClient } = require('./rpc');
 const { loadAnchorsRegistry } = require('./anchors');
 const { CdpInjector, DEFAULT_HOST_BUNDLE_PATH, runWithConcurrency } = require('./injector');
+const { HubProxyInjector, HUB_SKIP_REASON } = require('./hub-injector');
+const { HubProxyServer } = require('./hub-proxy');
 const {
   getInstalledIndexPath,
   readInstalledIndex,
@@ -692,27 +694,50 @@ class AgyDaddyDaemon extends EventEmitter {
       allowNetworkInTest: options.allowNetworkInTest,
       ttlMs: options.marketplaceTtlMs
     });
-    this.injector = options.injector || new CdpInjector({
-      bridgePort: () => this.bridge.port,
-      hostToken: () => this.bridge.hostToken,
-      stateDir: this.stateDir,
-      anchorsPath: this.options.anchorsPath,
-      antigravityVersion: this.options.antigravityVersion || '2.33.0',
-      bus: this.bus,
-      WebSocket: options.WebSocket,
-      cdpOptions: options.cdpOptions,
-      hostBundlePath: options.hostBundlePath,
-      reinjectDebounceMs: options.reinjectDebounceMs,
-      getHostSettings: () => this.getHostSettings(),
-      getPluginMetaMap: () => this.buildPluginMetaMap(),
-      getPluginSettings: (pluginId) => this.getPluginSettings(pluginId),
-      onPluginInjectError: (pluginId, err) => this.recordPluginDiagnostic(pluginId, err, 'renderer'),
-      onPluginInjectSuccess: (pluginId) => {
-        if (this.pluginErrors.get(pluginId)?.stage === 'renderer') {
-          this.pluginErrors.delete(pluginId);
+    const hubMode = options.mode === 'hub' || Boolean(options.hubProxy?.enabled);
+    this.hubProxyMode = hubMode;
+    this.hubProxyServer = null;
+    if (options.injector) {
+      this.injector = options.injector;
+    } else if (hubMode) {
+      this.injector = new HubProxyInjector({
+        bridge: this.bridge,
+        getBridgePort: () => this.bridge.port,
+        getHostToken: () => this.bridge.hostToken,
+        antigravityVersion: this.options.antigravityVersion || '2.41.1',
+        getHostSettings: () => this.getHostSettings(),
+        getPluginMetaMap: () => this.buildPluginMetaMap(),
+        getPluginSettings: (pluginId) => this.getPluginSettings(pluginId),
+        onPluginInjectError: (pluginId, err) => this.recordPluginDiagnostic(pluginId, err, 'renderer'),
+        onPluginInjectSuccess: (pluginId) => {
+          if (this.pluginErrors.get(pluginId)?.stage === 'renderer') {
+            this.pluginErrors.delete(pluginId);
+          }
         }
-      }
-    });
+      });
+    } else {
+      this.injector = new CdpInjector({
+        bridgePort: () => this.bridge.port,
+        hostToken: () => this.bridge.hostToken,
+        stateDir: this.stateDir,
+        anchorsPath: this.options.anchorsPath,
+        antigravityVersion: this.options.antigravityVersion || '2.33.0',
+        bus: this.bus,
+        WebSocket: options.WebSocket,
+        cdpOptions: options.cdpOptions,
+        hostBundlePath: options.hostBundlePath,
+        reinjectDebounceMs: options.reinjectDebounceMs,
+        getHostSettings: () => this.getHostSettings(),
+        getPluginMetaMap: () => this.buildPluginMetaMap(),
+        getPluginSettings: (pluginId) => this.getPluginSettings(pluginId),
+        onPluginInjectError: (pluginId, err) => this.recordPluginDiagnostic(pluginId, err, 'renderer'),
+        onPluginInjectSuccess: (pluginId) => {
+          if (this.pluginErrors.get(pluginId)?.stage === 'renderer') {
+            this.pluginErrors.delete(pluginId);
+          }
+        }
+      });
+    }
     this.activePlugins = new Map(); // pluginId -> record
     this.commands = new Map();      // commandId -> { pluginId, commandId, handler }
     this.registerCommand('__host__', 'host.focusWindow', (opts = {}) => this.focusAntigravityWindow(opts));
@@ -3206,7 +3231,10 @@ class AgyDaddyDaemon extends EventEmitter {
         sourceKind: item.sourceKind || '',
         sourceSpec: item.sourceSpec || '',
         marketStats: item.marketStats || null,
-        isolationReport: item.isolationReport || null
+        isolationReport: item.isolationReport || null,
+        ...(this.hubProxyMode && String(item.trustLevel || 'T2').toUpperCase() !== 'T0'
+          ? { hubSkipped: true, hubSkipReason: HUB_SKIP_REASON }
+          : {})
       };
     }
     return meta;
@@ -5204,11 +5232,35 @@ class AgyDaddyDaemon extends EventEmitter {
         }
       }
 
+      let hubProxyInfo = null;
+      if (this.hubProxyMode && this.options.hubProxy?.enabled !== false) {
+        const hubPort = Number(this.options.hubProxy?.hubPort || 4400);
+        const proxyPort = Number(this.options.hubProxy?.proxyPort || 0);
+        const upstreamHost = String(this.options.hubProxy?.upstreamHost || '127.0.0.1');
+        this.hubProxyServer = new HubProxyServer({
+          hubPort,
+          upstreamHost,
+          bridge: this.bridge,
+          hostBundlePath: this.options.hostBundlePath || DEFAULT_HOST_BUNDLE_PATH,
+          getBootstrapPayload: () => (
+            typeof this.injector.getBootstrapPayload === 'function'
+              ? this.injector.getBootstrapPayload()
+              : {}
+          )
+        });
+        hubProxyInfo = await this.hubProxyServer.start(proxyPort);
+        if (typeof this.injector.setProxyPort === 'function') {
+          this.injector.setProxyPort(hubProxyInfo.port, hubProxyInfo.hubPort);
+        }
+        await this.injector.injectAllActiveTargets(Array.from(this.activePlugins.values()));
+      }
+
       safeWriteJsonSync(path.join(this.stateDir, '.live-session.json'), {
         port: bridgeInfo.port,
         pid: process.pid,
         startedAt: Date.now(),
-        activePlugins: Array.from(this.activePlugins.keys())
+        activePlugins: Array.from(this.activePlugins.keys()),
+        ...(hubProxyInfo ? { hubProxy: hubProxyInfo } : {})
       });
 
       this.publishUpdatesState();
@@ -5219,10 +5271,11 @@ class AgyDaddyDaemon extends EventEmitter {
       void this.worktreeSessionRegistry?.refreshNow?.({ forcePublish: true }).catch(() => {});
       this.hostLogger?.info('daemon', `Daemon started on bridge :${bridgeInfo.port}`, {
         pid: process.pid,
-        activePlugins: Array.from(this.activePlugins.keys())
+        activePlugins: Array.from(this.activePlugins.keys()),
+        ...(hubProxyInfo ? { hubProxyPort: hubProxyInfo.port, hubPort: hubProxyInfo.hubPort } : {})
       });
 
-      return { ...bridgeInfo, activationErrors };
+      return { ...bridgeInfo, activationErrors, ...(hubProxyInfo ? { hubProxy: hubProxyInfo } : {}) };
     } catch (err) {
       await this.stop();
       throw err;
@@ -5311,6 +5364,10 @@ class AgyDaddyDaemon extends EventEmitter {
         runWithTimeout(() => this.injector.disposeAll(), stageTimeoutMs),
         runWithTimeout(() => this.stopSessionProxyFallback(), stageTimeoutMs)
       ]);
+      if (this.hubProxyServer) {
+        await runWithTimeout(() => this.hubProxyServer.stop(), stageTimeoutMs).catch(() => {});
+        this.hubProxyServer = null;
+      }
       stageTimings.injectorDisposeMs = injRes.durationMs;
       stageTimings.proxyFallbackMs = proxyRes.durationMs;
 

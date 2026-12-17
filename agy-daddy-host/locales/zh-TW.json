@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "按鈕名稱（如 Claude / Dev）",
   "host.cmdEditor.enterAnyCmdDots": "輸入任意終端機指令...",
   "host.cmdEditor.enterAnyCmdHint": "輸入任意終端機指令（如 claude --continue）",
-  "host.cmdEditor.showOnTopbar": "在頂列顯示獨立快捷按鈕"
+  "host.cmdEditor.showOnTopbar": "在頂列顯示獨立快捷按鈕",
+  "host.pluginsList.hubSkippedChip": "Hub 模式已略過",
+  "host.pluginsList.hubSkippedReason": "Hub 模式需 V8 隔離環境，已略過（{level}）"
 }

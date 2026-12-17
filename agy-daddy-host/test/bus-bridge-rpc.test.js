@@ -408,6 +408,20 @@ test('DynamicBridgeServer: 多 Origin 白名单放行/拒绝、OPTIONS 预检与
       body: '{}'
     });
     assert.equal(resLocal.status, 200);
+
+    // 7. setOrigin('*') 后 addOrigin 再 removeOrigin 清空，不得退回反射任意 Origin
+    bridge.setOrigin('*');
+    assert.equal(bridge.allowedOrigin, '*');
+    assert.equal(bridge.addOrigin(hubOrigin), true);
+    assert.equal(bridge.removeOrigin(hubOrigin), true);
+    assert.equal(bridge.allowedOrigin, '');
+    const afterEmpty = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.multi/ping`, {
+      method: 'POST',
+      headers: { Origin: 'http://evil.local:4400', 'X-AGY-Plugin-Token': token },
+      body: '{}'
+    });
+    assert.equal(afterEmpty.status, 403);
+    assert.equal(afterEmpty.headers.get('access-control-allow-origin'), null);
   } finally {
     await bridge.stop();
   }

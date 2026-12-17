@@ -117,6 +117,53 @@ function findPendingApproval(steps = [], cascadeId = '', locale = 'zh-CN') {
   return null;
 }
 
+const DEFAULT_LIST_CONVERSATIONS_PAGE_SIZE = 100;
+const DEFAULT_LIST_CONVERSATIONS_MAX_PAGES = 5;
+const MAX_LIST_CONVERSATIONS_MAX_PAGES = 20;
+
+function isConversationServiceUnsupportedError(msg = '') {
+  return /unknown service|unknown method|unimplemented|not found.*method|404.*product\.v1\.ConversationService|method.*not allowed|rpc_method_blocked/i.test(String(msg || ''));
+}
+
+function compareIsoTimeDesc(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  const ta = Date.parse(sa);
+  const tb = Date.parse(sb);
+  const aValid = Number.isFinite(ta);
+  const bValid = Number.isFinite(tb);
+  if (aValid && bValid && ta !== tb) {
+    return tb - ta;
+  }
+  return sb.localeCompare(sa);
+}
+
+function mergeSummaryWithConversation(trajSummary, convSummary) {
+  if (!trajSummary) return convSummary;
+  if (!convSummary) return trajSummary;
+  const convRunning = convSummary.status === 'CASCADE_RUN_STATUS_RUNNING';
+  const status = convRunning ? convSummary.status : (trajSummary.status || convSummary.status);
+  const summary = typeof trajSummary.summary === 'string' && trajSummary.summary.trim()
+    ? trajSummary.summary
+    : convSummary.summary;
+  const title = typeof trajSummary.title === 'string' && trajSummary.title.trim()
+    ? trajSummary.title
+    : convSummary.title;
+  const trajTime = String(trajSummary.lastModifiedTime || '');
+  const convTime = String(convSummary.lastModifiedTime || '');
+  const lastModifiedTime = !trajTime
+    ? convTime
+    : (!convTime ? trajTime : (compareIsoTimeDesc(trajTime, convTime) <= 0 ? trajTime : convTime));
+  return {
+    ...trajSummary,
+    summary,
+    title,
+    status,
+    stepCount: Math.max(Number(trajSummary.stepCount || 0), Number(convSummary.stepCount || 0)),
+    lastModifiedTime
+  };
+}
+
 function normalizeConversationSummary(conv) {
   const runState = String(conv?.state?.runState || '').toUpperCase();
   let status = 'CASCADE_RUN_STATUS_IDLE';
@@ -140,30 +187,120 @@ function normalizeConversationSummary(conv) {
 }
 
 function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
+  /** @type {boolean | null} */
+  let listConversationsSupported = null;
+  /** @type {boolean | null} */
+  let getConversationSupported = null;
+
   function ensureRpc() {
     if (!rpc || typeof rpc.call !== 'function') {
       throw new Error(t('err.hostRpcUnavailable', {}, getLocale()));
     }
   }
 
+  async function listNativeConversations({ includeArchived = false, maxPages = DEFAULT_LIST_CONVERSATIONS_MAX_PAGES } = {}) {
+    if (listConversationsSupported === false) return null;
+    const pageCap = Math.max(
+      1,
+      Math.min(MAX_LIST_CONVERSATIONS_MAX_PAGES, Math.trunc(Number(maxPages) || DEFAULT_LIST_CONVERSATIONS_MAX_PAGES))
+    );
+    /** @type {any[]} */
+    const all = [];
+    const seenIds = new Set();
+    const seenTokens = new Set();
+    let pageToken = '';
+
+    for (let page = 0; page < pageCap; page += 1) {
+      let res = null;
+      try {
+        res = await rpc.call('product.v1.ConversationService/ListConversations', {
+          pageSize: DEFAULT_LIST_CONVERSATIONS_PAGE_SIZE,
+          includeArchived: Boolean(includeArchived),
+          ...(pageToken ? { pageToken } : {})
+        });
+      } catch (err) {
+        if (isConversationServiceUnsupportedError(err?.message || '')) {
+          listConversationsSupported = false;
+        }
+        return page === 0 ? null : all;
+      }
+      if (!Array.isArray(res?.conversations)) {
+        return page === 0 ? null : all;
+      }
+      listConversationsSupported = true;
+      for (const conv of res.conversations) {
+        const id = typeof conv?.id === 'string' ? conv.id.trim() : '';
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        all.push(conv);
+      }
+      const nextToken = typeof res?.nextPageToken === 'string' ? res.nextPageToken.trim() : '';
+      if (!nextToken || res.conversations.length === 0 || seenTokens.has(nextToken)) {
+        break;
+      }
+      seenTokens.add(nextToken);
+      pageToken = nextToken;
+    }
+    return all;
+  }
+
+  async function getNativeConversation(cascadeId) {
+    if (getConversationSupported === false || !cascadeId) return null;
+    try {
+      const res = await rpc.call('product.v1.ConversationService/GetConversation', {
+        conversationId: cascadeId
+      });
+      const conv = isPlainObject(res?.conversation) ? res.conversation : res;
+      if (isPlainObject(conv) && String(conv.id || '').trim() === cascadeId) {
+        getConversationSupported = true;
+        return conv;
+      }
+      return null;
+    } catch (err) {
+      if (isConversationServiceUnsupportedError(err?.message || '')) {
+        getConversationSupported = false;
+      }
+      return null;
+    }
+  }
+
   return {
     async listSessions(limit = 10) {
       ensureRpc();
-      const resp = await rpc.call('GetAllCascadeTrajectories', {});
-      const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
-      let entries = Object.entries(summaries);
-      if (entries.length === 0) {
-        const convRes = await rpc.call('product.v1.ConversationService/ListConversations', {
-          pageSize: Math.max(20, limit),
-          includeArchived: false
-        }).catch(() => null);
-        if (Array.isArray(convRes?.conversations)) {
-          entries = convRes.conversations
-            .filter((c) => typeof c?.id === 'string' && c.id.trim())
-            .map((c) => [c.id.trim(), normalizeConversationSummary(c)]);
+      const parsedLimit = Number.isFinite(Number(limit)) && Number(limit) > 0
+        ? Math.floor(Number(limit))
+        : 10;
+      const maxPages = Math.max(
+        DEFAULT_LIST_CONVERSATIONS_MAX_PAGES,
+        Math.ceil(parsedLimit / DEFAULT_LIST_CONVERSATIONS_PAGE_SIZE)
+      );
+      const [trajOutcome, nativeConvs] = await Promise.all([
+        Promise.resolve()
+          .then(() => rpc.call('GetAllCascadeTrajectories', {}))
+          .then((value) => ({ ok: true, value, err: null }), (err) => ({ ok: false, value: null, err })),
+        listNativeConversations({ includeArchived: false, maxPages }).catch(() => null)
+      ]);
+      if (!trajOutcome.ok && !Array.isArray(nativeConvs)) {
+        throw trajOutcome.err;
+      }
+      const summaries = trajOutcome.ok && isPlainObject(trajOutcome.value?.trajectorySummaries)
+        ? trajOutcome.value.trajectorySummaries
+        : {};
+      /** @type {Map<string, any>} */
+      const mergedById = new Map();
+      for (const [id, summary] of Object.entries(summaries)) {
+        if (!id || !isPlainObject(summary)) continue;
+        mergedById.set(id, summary);
+      }
+      if (Array.isArray(nativeConvs)) {
+        for (const conv of nativeConvs) {
+          const id = typeof conv?.id === 'string' ? conv.id.trim() : '';
+          if (!id) continue;
+          const convSummary = normalizeConversationSummary(conv);
+          mergedById.set(id, mergeSummaryWithConversation(mergedById.get(id) || null, convSummary));
         }
       }
-      return entries
+      return Array.from(mergedById.entries())
         .map(([id, s]) => ({
           id,
           title: pickSessionTitle(s, id),
@@ -172,29 +309,41 @@ function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
           stepCount: Number(s?.stepCount || 0),
           lastModifiedTime: String(s?.lastModifiedTime || '')
         }))
-        .sort((a, b) => b.lastModifiedTime.localeCompare(a.lastModifiedTime))
-        .slice(0, limit);
+        .sort((a, b) => compareIsoTimeDesc(a.lastModifiedTime, b.lastModifiedTime))
+        .slice(0, parsedLimit);
     },
 
     async getSessionState(cascadeId) {
       ensureRpc();
-      const [trajRes, stepsRes] = await Promise.all([
-        rpc.call('GetAllCascadeTrajectories', {}),
+      const [trajOutcome, stepsRes] = await Promise.all([
+        Promise.resolve()
+          .then(() => rpc.call('GetAllCascadeTrajectories', {}))
+          .then((value) => ({ ok: true, value, err: null }), (err) => ({ ok: false, value: null, err })),
         rpc.call('GetCascadeTrajectorySteps', { cascadeId })
       ]);
-      const summaries = isPlainObject(trajRes?.trajectorySummaries) ? trajRes.trajectorySummaries : {};
+      const summaries = trajOutcome.ok && isPlainObject(trajOutcome.value?.trajectorySummaries)
+        ? trajOutcome.value.trajectorySummaries
+        : {};
       let summary = summaries[cascadeId] || null;
       if (!summary) {
-        const convRes = await rpc.call('product.v1.ConversationService/ListConversations', {
-          pageSize: 100,
-          includeArchived: true
-        }).catch(() => null);
-        const matched = Array.isArray(convRes?.conversations)
-          ? convRes.conversations.find((c) => String(c?.id || '').trim() === cascadeId)
-          : null;
-        if (matched) {
-          summary = normalizeConversationSummary(matched);
+        const directConv = await getNativeConversation(cascadeId);
+        if (directConv) {
+          summary = normalizeConversationSummary(directConv);
+        } else {
+          const nativeConvs = await listNativeConversations({
+            includeArchived: true,
+            maxPages: DEFAULT_LIST_CONVERSATIONS_MAX_PAGES
+          }).catch(() => null);
+          const matched = Array.isArray(nativeConvs)
+            ? nativeConvs.find((c) => String(c?.id || '').trim() === cascadeId)
+            : null;
+          if (matched) {
+            summary = normalizeConversationSummary(matched);
+          }
         }
+      }
+      if (!summary && !trajOutcome.ok && getConversationSupported === false && listConversationsSupported === false) {
+        throw trajOutcome.err;
       }
       const steps = Array.isArray(stepsRes?.steps) ? stepsRes.steps : [];
       return {

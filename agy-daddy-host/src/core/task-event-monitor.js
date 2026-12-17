@@ -4,6 +4,73 @@
 const crypto = require('node:crypto');
 const { normalizeForkedFrom } = require('./workspace-org/worktree-discovery');
 
+const DEFAULT_LIST_CONVERSATIONS_PAGE_SIZE = 100;
+const DEFAULT_LIST_CONVERSATIONS_MAX_PAGES = 5;
+const MAX_LIST_CONVERSATIONS_MAX_PAGES = 20;
+
+function isConversationServiceUnsupportedError(msg = '') {
+  return /unknown service|unknown method|unimplemented|not found.*method|404.*product\.v1\.ConversationService|method.*not allowed|rpc_method_blocked/i.test(String(msg || ''));
+}
+
+function normalizeNativeConversation(conv) {
+  const runState = String(conv?.state?.runState || '').toUpperCase();
+  let status = 'CASCADE_RUN_STATUS_IDLE';
+  if (runState.includes('RUNNING') || runState.includes('CANCELLING')) {
+    status = 'CASCADE_RUN_STATUS_RUNNING';
+  } else if (runState.includes('WAITING') || runState.includes('PENDING')) {
+    status = 'CASCADE_RUN_STATUS_WAITING_FOR_USER';
+  } else if (runState.includes('ERROR') || runState.includes('FAILED')) {
+    status = 'CASCADE_RUN_STATUS_ERROR';
+  }
+  const title = typeof conv?.annotations?.title === 'string' && conv.annotations.title.trim()
+    ? conv.annotations.title.trim()
+    : (typeof conv?.state?.summary === 'string' ? conv.state.summary.trim() : '');
+  const workspaces = Array.isArray(conv?.metadata?.workspaces) ? conv.metadata.workspaces : undefined;
+  return {
+    summary: title,
+    title,
+    status,
+    stepCount: Number(conv?.state?.stepCount || 0),
+    lastModifiedTime: String(conv?.state?.updateTime || conv?.metadata?.createTime || ''),
+    ...(workspaces ? { workspaces } : {})
+  };
+}
+
+function mergeTrajectoryWithConversation(trajSummary, convSummary) {
+  if (!trajSummary) return convSummary;
+  if (!convSummary) return trajSummary;
+  const convRunning = convSummary.status === 'CASCADE_RUN_STATUS_RUNNING';
+  const status = convRunning ? convSummary.status : (trajSummary.status || convSummary.status);
+  const summary = typeof trajSummary.summary === 'string' && trajSummary.summary.trim()
+    ? trajSummary.summary
+    : convSummary.summary;
+  const title = typeof trajSummary.title === 'string' && trajSummary.title.trim()
+    ? trajSummary.title
+    : convSummary.title;
+  const trajTime = String(trajSummary.lastModifiedTime || '');
+  const convTime = String(convSummary.lastModifiedTime || '');
+  const ta = Date.parse(trajTime);
+  const tb = Date.parse(convTime);
+  let lastModifiedTime = trajTime || convTime;
+  if (trajTime && convTime) {
+    lastModifiedTime = (Number.isFinite(ta) && Number.isFinite(tb))
+      ? (ta >= tb ? trajTime : convTime)
+      : (trajTime.localeCompare(convTime) >= 0 ? trajTime : convTime);
+  }
+  const workspaces = Array.isArray(trajSummary.workspaces) && trajSummary.workspaces.length > 0
+    ? trajSummary.workspaces
+    : convSummary.workspaces;
+  return {
+    ...trajSummary,
+    summary,
+    title,
+    status,
+    stepCount: Math.max(Number(trajSummary.stepCount || 0), Number(convSummary.stepCount || 0)),
+    lastModifiedTime,
+    ...(workspaces ? { workspaces } : {})
+  };
+}
+
 const CONFIRM_INTERACTION_FIELDS = [
   'approvalInteraction',
   'mcp',
@@ -173,6 +240,11 @@ class TaskEventMonitor {
     this.stepFetchConcurrency = Number.isFinite(Number(options.stepFetchConcurrency)) && Number(options.stepFetchConcurrency) >= 1
       ? Math.trunc(Number(options.stepFetchConcurrency))
       : 4;
+    this.maxConversationPages = Number.isFinite(Number(options.maxConversationPages)) && Number(options.maxConversationPages) >= 1
+      ? Math.min(MAX_LIST_CONVERSATIONS_MAX_PAGES, Math.trunc(Number(options.maxConversationPages)))
+      : DEFAULT_LIST_CONVERSATIONS_MAX_PAGES;
+    /** @type {boolean | null} */
+    this._listConversationsSupported = null;
     this.maxDedupeEntries = 500;
     this.approvalLoopWindowMs = Number.isFinite(Number(options.approvalLoopWindowMs)) && Number(options.approvalLoopWindowMs) >= 0
       ? Math.trunc(Number(options.approvalLoopWindowMs))
@@ -333,6 +405,49 @@ class TaskEventMonitor {
     }
   }
 
+  async _listNativeConversations() {
+    if (this._listConversationsSupported === false) return null;
+    if (!this.rpcTransport || typeof this.rpcTransport.call !== 'function') return null;
+    /** @type {any[]} */
+    const all = [];
+    const seenIds = new Set();
+    const seenTokens = new Set();
+    let pageToken = '';
+
+    for (let page = 0; page < this.maxConversationPages; page += 1) {
+      let res = null;
+      try {
+        res = await this.rpcTransport.call('product.v1.ConversationService/ListConversations', {
+          pageSize: DEFAULT_LIST_CONVERSATIONS_PAGE_SIZE,
+          includeArchived: false,
+          ...(pageToken ? { pageToken } : {})
+        }, { timeoutMs: 5000 });
+      } catch (err) {
+        if (isConversationServiceUnsupportedError(err?.message || '')) {
+          this._listConversationsSupported = false;
+        }
+        return page === 0 ? null : all;
+      }
+      if (!Array.isArray(res?.conversations)) {
+        return page === 0 ? null : all;
+      }
+      this._listConversationsSupported = true;
+      for (const conv of res.conversations) {
+        const cid = typeof conv?.id === 'string' ? conv.id.trim() : '';
+        if (!cid || seenIds.has(cid)) continue;
+        seenIds.add(cid);
+        all.push(conv);
+      }
+      const nextToken = typeof res?.nextPageToken === 'string' ? res.nextPageToken.trim() : '';
+      if (!nextToken || res.conversations.length === 0 || seenTokens.has(nextToken)) {
+        break;
+      }
+      seenTokens.add(nextToken);
+      pageToken = nextToken;
+    }
+    return all;
+  }
+
   async pollOnce() {
     if (this._polling) return [];
     if (!this.rpcTransport || typeof this.rpcTransport.call !== 'function') return [];
@@ -340,53 +455,41 @@ class TaskEventMonitor {
     const emitted = [];
 
     try {
-      const resp = await this.rpcTransport.call('GetAllCascadeTrajectories', {}, { timeoutMs: 5000 });
-      const summaries = resp?.trajectorySummaries && typeof resp.trajectorySummaries === 'object'
-        ? resp.trajectorySummaries
+      const [trajOutcome, nativeConvs] = await Promise.all([
+        Promise.resolve()
+          .then(() => this.rpcTransport.call('GetAllCascadeTrajectories', {}, { timeoutMs: 5000 }))
+          .then((value) => ({ ok: true, value, err: null }), (err) => ({ ok: false, value: null, err })),
+        this._listNativeConversations().catch(() => null)
+      ]);
+      if (!trajOutcome.ok && !Array.isArray(nativeConvs)) {
+        throw trajOutcome.err;
+      }
+      const summaries = trajOutcome.ok && trajOutcome.value?.trajectorySummaries && typeof trajOutcome.value.trajectorySummaries === 'object'
+        ? trajOutcome.value.trajectorySummaries
         : {};
-      let validEntries = Object.entries(summaries)
-        .filter(([cascadeId, summary]) => Boolean(cascadeId && summary && typeof summary === 'object' && summary.isSubagent !== true));
-      if (validEntries.length === 0) {
-        const convRes = await this.rpcTransport.call('product.v1.ConversationService/ListConversations', {
-          pageSize: 100,
-          includeArchived: false
-        }, { timeoutMs: 5000 }).catch(() => null);
-        if (Array.isArray(convRes?.conversations)) {
-          validEntries = convRes.conversations
-            .filter((conv) => {
-              const cid = typeof conv?.id === 'string' ? conv.id.trim() : '';
-              if (!cid) return false;
-              const parentId = typeof conv?.metadata?.parentConversationId === 'string' ? conv.metadata.parentConversationId.trim() : '';
-              const rootId = typeof conv?.metadata?.rootConversationId === 'string' ? conv.metadata.rootConversationId.trim() : '';
-              if ((parentId && parentId !== cid) || (rootId && rootId !== cid)) return false;
-              return true;
-            })
-            .map((conv) => {
-              const cid = String(conv.id).trim();
-              const runState = String(conv?.state?.runState || '').toUpperCase();
-              let status = 'CASCADE_RUN_STATUS_IDLE';
-              if (runState.includes('RUNNING') || runState.includes('CANCELLING')) {
-                status = 'CASCADE_RUN_STATUS_RUNNING';
-              } else if (runState.includes('WAITING') || runState.includes('PENDING')) {
-                status = 'CASCADE_RUN_STATUS_WAITING_FOR_USER';
-              } else if (runState.includes('ERROR') || runState.includes('FAILED')) {
-                status = 'CASCADE_RUN_STATUS_ERROR';
-              }
-              const title = typeof conv?.annotations?.title === 'string' && conv.annotations.title.trim()
-                ? conv.annotations.title.trim()
-                : (typeof conv?.state?.summary === 'string' ? conv.state.summary.trim() : '');
-              const workspaces = Array.isArray(conv?.metadata?.workspaces) ? conv.metadata.workspaces : undefined;
-              return [cid, {
-                summary: title,
-                title,
-                status,
-                stepCount: Number(conv?.state?.stepCount || 0),
-                lastModifiedTime: String(conv?.state?.updateTime || conv?.metadata?.createTime || ''),
-                ...(workspaces ? { workspaces } : {})
-              }];
-            });
+      const subagentIds = new Set();
+      /** @type {Map<string, any>} */
+      const mergedById = new Map();
+      for (const [cascadeId, summary] of Object.entries(summaries)) {
+        if (!cascadeId || !summary || typeof summary !== 'object') continue;
+        if (summary.isSubagent === true) {
+          subagentIds.add(cascadeId);
+          continue;
+        }
+        mergedById.set(cascadeId, summary);
+      }
+      if (Array.isArray(nativeConvs)) {
+        for (const conv of nativeConvs) {
+          const cid = typeof conv?.id === 'string' ? conv.id.trim() : '';
+          if (!cid || subagentIds.has(cid)) continue;
+          const parentId = typeof conv?.metadata?.parentConversationId === 'string' ? conv.metadata.parentConversationId.trim() : '';
+          const rootId = typeof conv?.metadata?.rootConversationId === 'string' ? conv.metadata.rootConversationId.trim() : '';
+          if ((parentId && parentId !== cid) || (rootId && rootId !== cid)) continue;
+          const convSummary = normalizeNativeConversation(conv);
+          mergedById.set(cid, mergeTrajectoryWithConversation(mergedById.get(cid) || null, convSummary));
         }
       }
+      const validEntries = Array.from(mergedById.entries());
 
       const toFetch = [];
       if (!this.seeded) {

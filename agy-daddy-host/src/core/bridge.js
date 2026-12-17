@@ -60,13 +60,18 @@ class DynamicBridgeServer {
   addOrigin(origin) {
     const norm = String(origin || '').trim();
     if (!norm || norm === '*') return false;
+    this.allowAnyOrigin = false;
     this.allowedOrigins.add(norm);
     return true;
   }
 
   removeOrigin(origin) {
     const norm = String(origin || '').trim();
-    return this.allowedOrigins.delete(norm);
+    const deleted = this.allowedOrigins.delete(norm);
+    if (deleted) {
+      this.allowAnyOrigin = false;
+    }
+    return deleted;
   }
 
   setOrigins(origins) {
@@ -388,9 +393,15 @@ class DynamicBridgeServer {
       }
       res.setHeader('Access-Control-Allow-Origin', reqOrigin);
       res.setHeader('Vary', 'Origin');
+    } else if (this.allowAnyOrigin) {
+      if (reqOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
     } else if (reqOrigin) {
-      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
-      res.setHeader('Vary', 'Origin');
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
+      return;
     }
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
 

@@ -1026,3 +1026,81 @@ test('TaskEventMonitor: GetAllCascadeTrajectories 返回空对象时回退到 Li
   assert.equal(secondEmitted[0].sessionId, 'hub-conv-1');
   assert.equal(secondEmitted[0].title, 'Hub Session 1');
 });
+
+test('TaskEventMonitor: GetAllCascadeTrajectories 返回 1 条活跃会话时仍与 ListConversations 多页并集', async () => {
+  let page2State = 'RUN_STATE_RUNNING';
+  let page2Update = '2026-12-17T03:01:00Z';
+  const monitor = new TaskEventMonitor({
+    rpcTransport: {
+      call: async (method, body = {}) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'traj-active': {
+                summary: 'Active In Traj',
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                stepCount: 5,
+                lastModifiedTime: '2026-12-17T03:00:00Z'
+              }
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          if (!body.pageToken) {
+            return {
+              conversations: [
+                {
+                  id: 'traj-active',
+                  annotations: { title: 'Stale In List' },
+                  state: { runState: 'RUN_STATE_IDLE', stepCount: 3, updateTime: '2026-12-17T02:50:00Z' }
+                },
+                {
+                  id: 'hub-page-1',
+                  annotations: { title: 'Hub Page 1' },
+                  state: { runState: 'RUN_STATE_RUNNING', stepCount: 1, updateTime: '2026-12-17T03:02:00Z' }
+                }
+              ],
+              nextPageToken: 'page-2'
+            };
+          }
+          if (body.pageToken === 'page-2') {
+            return {
+              conversations: [
+                {
+                  id: 'hub-page-2',
+                  annotations: { title: 'Hub Page 2' },
+                  state: { runState: page2State, stepCount: page2State === 'RUN_STATE_IDLE' ? 2 : 1, updateTime: page2Update }
+                },
+                {
+                  id: 'hub-page-2-sub',
+                  state: { runState: 'RUN_STATE_RUNNING' },
+                  metadata: { parentConversationId: 'hub-page-2', rootConversationId: 'hub-page-2' }
+                }
+              ]
+            };
+          }
+          return { conversations: [] };
+        }
+        if (method === 'GetCascadeTrajectorySteps') {
+          return { steps: [] };
+        }
+        return {};
+      }
+    }
+  });
+
+  // 首次 seed：3 条非子会话均进入追踪，traj-active 保留 RUNNING 状态
+  assert.equal((await monitor.pollOnce()).length, 0);
+  assert.equal(monitor.getStatus().trackedSessions, 3);
+  const trackedActive = monitor.getSessionStates().find((s) => s.sessionId === 'traj-active');
+  assert.equal(trackedActive?.status, 'CASCADE_RUN_STATUS_RUNNING');
+
+  // 第 2 页会话从 RUNNING 转为 IDLE 时触发 turn_completed
+  page2State = 'RUN_STATE_IDLE';
+  page2Update = '2026-12-17T03:05:00Z';
+  const emitted = await monitor.pollOnce();
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0].type, 'turn_completed');
+  assert.equal(emitted[0].sessionId, 'hub-page-2');
+  assert.equal(emitted[0].title, 'Hub Page 2');
+});

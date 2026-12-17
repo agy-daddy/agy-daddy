@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { normalizeCacheHitRatePct } from '../chat/composerUtils';
 import { useI18n } from '../i18n';
+import type { QuotaAlertItem } from '../store/useRemoteStore';
 import { BottomSheet } from '../layout/BottomSheet';
 import type {
   ContextGroupItem,
@@ -20,6 +21,8 @@ export interface TelemetrySheetProps {
   open: boolean;
   activeTab: 'context' | 'usage' | 'quota';
   telemetry: TelemetryPanels;
+  quotaAlerts?: QuotaAlertItem[];
+  onDismissQuotaAlert?: (id: string) => void;
   modelName: string;
   permissionLevel: PermissionLevel;
   hasActiveSession: boolean;
@@ -154,6 +157,8 @@ export function TelemetrySheet({
   open,
   activeTab,
   telemetry,
+  quotaAlerts = [],
+  onDismissQuotaAlert,
   modelName,
   permissionLevel,
   hasActiveSession,
@@ -517,6 +522,66 @@ export function TelemetrySheet({
 
         {activeTab === 'quota' && (
           <div className={styles.card} data-testid="quota-panel-card">
+            {quotaAlerts.length > 0 && (
+              <div
+                data-testid="quota-alert-banner"
+                role="alert"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  marginBottom: 10,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: '1px solid var(--status-warning, #f59e0b)',
+                  background: 'var(--status-warning-soft, rgba(245, 158, 11, 0.12))'
+                }}
+              >
+                {quotaAlerts.map((al) => {
+                  const isCrit = al.severity === 'critical';
+                  const poolName = al.poolTitle || al.poolId || 'Quota';
+                  const winLabel = al.windowKey === 'weekly' ? 'Week' : '5h';
+                  const prefix = al.accountLabel ? `[${al.accountLabel}] ` : '';
+                  const titleText = t(isCrit ? 'quotaAlert.criticalTitle' : 'quotaAlert.warningTitle', {
+                    pool: `${prefix}${poolName} (${winLabel})`
+                  });
+                  const bodyText = t(
+                    al.kind === 'local_share_high' ? 'quotaAlert.localShareBody' : 'quotaAlert.remainingBody',
+                    {
+                      percent: al.kind === 'local_share_high' ? al.usedPercent : al.remainingPercent,
+                      threshold: al.threshold
+                    }
+                  );
+                  return (
+                    <div
+                      key={al.id}
+                      data-testid={`quota-alert-item-${al.id}`}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: isCrit ? 'var(--status-danger, #ef4444)' : 'var(--status-warning, #d97706)' }}>
+                          {titleText}
+                        </span>
+                        <span style={{ fontSize: 12, color: 'var(--text-primary)' }}>
+                          {bodyText}{al.countdownText ? ` · ${al.countdownText}` : ''}
+                        </span>
+                      </div>
+                      {onDismissQuotaAlert && (
+                        <button
+                          type="button"
+                          className="ag-chip"
+                          data-testid={`quota-alert-dismiss-${al.id}`}
+                          onClick={() => onDismissQuotaAlert(al.id)}
+                          style={{ flexShrink: 0, cursor: 'pointer', minHeight: 28 }}
+                        >
+                          {t('quotaAlert.dismiss')}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {showMultiAccounts && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 10 }} data-testid="quota-accounts-switcher">
                 <span className={styles.metricLabel}>{t('telemetry.accountsTitle')}</span>

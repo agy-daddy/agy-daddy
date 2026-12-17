@@ -1357,5 +1357,13 @@ export const zhTW: I18nMessages = {
   'popover.quotaAccountCached': '快取',
   'popover.quotaAccountNone': '無快照',
   'popover.quotaAccountResetPassed': '已過重置時間，切號或綁定 CLI Profile 重新整理',
-  'popover.quotaAccountNoSnapshot': '此帳號暫無配額快照'
+  'popover.quotaAccountNoSnapshot': '此帳號暫無配額快照',
+  'quotaAlert.viewAction': '檢視配額',
+  'quotaAlert.warningTitle': '額度預警 · {pool}',
+  'quotaAlert.criticalTitle': '額度告急 · {pool}',
+  'quotaAlert.remainingBody': '剩餘 {percent}%（≤ {threshold}%）',
+  'quotaAlert.localShareBody': '本機佔比 {percent}%（≥ {threshold}%）',
+  'quotaAlert.dismiss': '忽略',
+  'pet.quotaWarnBadge': '額度預警',
+  'pet.quotaCriticalBadge': '額度告急'
 };

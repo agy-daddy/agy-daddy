@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from 'react';
 import { useI18n, type TranslateFn } from '../i18n';
-import type { TopbarPanelSlot } from '../types';
+import type { QuotaAlertItem, TopbarPanelSlot } from '../types';
 import {
   buildUsageSchemeInlineStyle,
   buildUsageShareFilename,
@@ -27,6 +27,8 @@ export type TopbarPopoverKind = 'context' | 'usage' | 'quota';
 export interface TopbarPopoverProps {
   kind: TopbarPopoverKind;
   slot?: TopbarPanelSlot;
+  quotaAlerts?: QuotaAlertItem[];
+  onDismissQuotaAlert?: (alertId: string) => void;
   loading?: boolean;
   anchorLeft?: number;
   placement?: 'bottom' | 'top';
@@ -1644,11 +1646,15 @@ function QuotaPopoverBody({
   data,
   settings,
   available,
+  quotaAlerts,
+  onDismissQuotaAlert,
   t,
 }: {
   data: Record<string, unknown>;
   settings?: Record<string, unknown>;
   available: boolean;
+  quotaAlerts?: QuotaAlertItem[];
+  onDismissQuotaAlert?: (alertId: string) => void;
   t: TranslateFn;
 }) {
   const defaultMode: 'remaining' | 'used' = settings?.quotaDisplayMode === 'used' ? 'used' : 'remaining';
@@ -1778,7 +1784,11 @@ function QuotaPopoverBody({
     }
   }
 
-  if (!available && normalizedPools.length === 0) {
+  const visibleAlerts = Array.isArray(quotaAlerts)
+    ? quotaAlerts.filter((al) => al && al.id && al.channels?.web !== false)
+    : [];
+
+  if (!available && normalizedPools.length === 0 && visibleAlerts.length === 0) {
     return (
       <div className={styles.emptyState} data-testid="popover-empty-quota">
         {t('popover.noData')}
@@ -1812,6 +1822,61 @@ function QuotaPopoverBody({
 
   return (
     <>
+      {visibleAlerts.length > 0 && (
+        <div className={styles.section} data-testid="popover-quota-alerts">
+          {visibleAlerts.map((al) => {
+            const isCrit = al.severity === 'critical';
+            const poolName = String(al.poolTitle || al.poolId || 'Quota');
+            const winLabel = al.windowKey === 'weekly' ? t('popover.quotaWindowWeekly') : t('popover.quotaWindow5h');
+            const accountPrefix = al.accountLabel ? `[${al.accountLabel}] ` : '';
+            const titleText = t(isCrit ? 'quotaAlert.criticalTitle' : 'quotaAlert.warningTitle', {
+              pool: `${accountPrefix}${poolName} (${winLabel})`,
+            });
+            const isLocal = al.kind === 'local_share_high';
+            const bodyText = t(isLocal ? 'quotaAlert.localShareBody' : 'quotaAlert.remainingBody', {
+              percent: Number(isLocal ? al.usedPercent : al.remainingPercent) || 0,
+              threshold: Number(al.threshold) || 0,
+            });
+            const countdownSuffix = al.countdownText ? ` · ${al.countdownText}` : '';
+            return (
+              <div
+                key={al.id}
+                data-testid={`popover-quota-alert-${al.id}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  marginBottom: 6,
+                  border: `1px solid ${isCrit ? 'rgba(239, 68, 68, 0.45)' : 'rgba(245, 158, 11, 0.45)'}`,
+                  background: isCrit ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.35 }}>
+                    {titleText}
+                  </div>
+                  <div style={{ fontSize: 11, opacity: 0.85, lineHeight: 1.35 }}>
+                    {`${bodyText}${countdownSuffix}`}
+                  </div>
+                </div>
+                {onDismissQuotaAlert && (
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    data-testid={`popover-quota-alert-dismiss-${al.id}`}
+                    onClick={() => onDismissQuotaAlert(al.id)}
+                  >
+                    {t('quotaAlert.dismiss')}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {showMultiAccounts && (
         <div className={styles.section} data-testid="popover-quota-accounts">
           <div className={styles.sectionHead}>
@@ -1970,6 +2035,8 @@ function QuotaPopoverBody({
 export function TopbarPopover({
   kind,
   slot,
+  quotaAlerts,
+  onDismissQuotaAlert,
   loading = false,
   anchorLeft = 0,
   placement = 'bottom',
@@ -2076,6 +2143,8 @@ export function TopbarPopover({
             data={data}
             settings={settings}
             available={safeSlot.available}
+            quotaAlerts={quotaAlerts}
+            onDismissQuotaAlert={onDismissQuotaAlert}
             t={t}
           />
         )}

@@ -1430,6 +1430,15 @@ export function getTopbar(
   return apiRequest<TopbarResponse>(`/api/v1/topbar${qs}`, { signal: resolvedSignal });
 }
 
+export function dismissQuotaAlert(
+  alertId: string,
+): Promise<{ ok: boolean; dismissed?: boolean; activeAlerts?: Array<Record<string, unknown>> }> {
+  return apiRequest('/api/v1/quota/alerts/dismiss', {
+    method: 'POST',
+    body: JSON.stringify({ id: alertId }),
+  });
+}
+
 export function getRemoteStatus(signal?: AbortSignal): Promise<RemoteStatusResponse> {
   return apiRequest<RemoteStatusResponse>('/api/v1/remote/status', { signal });
 }
@@ -2151,6 +2160,7 @@ export const apiClient = {
   pinHostPlugin,
   saveHostUpdateSettings,
   getTopbar,
+  dismissQuotaAlert,
   getRemoteStatus,
   getWebAccessStatus,
   createChannelSwitchTicket,

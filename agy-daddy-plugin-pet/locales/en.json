@@ -6,5 +6,12 @@
   "panel.status": "Status",
   "panel.approvals": "Waiting for Review",
   "panel.replies": "New Replies",
-  "panel.noAttention": "No pending approvals or unread replies"
+  "panel.noAttention": "No pending approvals or unread replies",
+  "quotaAlert.warnBadge": "Quota Warning",
+  "quotaAlert.criticalBadge": "Quota Critical",
+  "quotaAlert.remainingSummary": "{percent}% remaining (≤{threshold}%)",
+  "quotaAlert.localShareSummary": "Local share {percent}% (≥{threshold}%)",
+  "quotaAlert.defaultTitle": "Quota Alert",
+  "quotaAlert.window5h": "5h",
+  "quotaAlert.windowWeekly": "Week"
 }

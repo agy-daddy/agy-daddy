@@ -4,6 +4,7 @@ import type {
   AccessChannel,
   BackgroundTasksListResponse,
   ContextDisplayLocation,
+  QuotaAlertItem,
   RemoteStatusResponse,
   StopBackgroundTaskResponse,
   TopbarPanelSlot,
@@ -48,6 +49,9 @@ export interface TopbarCapsulesProps {
   onStopTask?: (taskId: string) => Promise<StopBackgroundTaskResponse | void>;
   onSelectTaskSession?: (sessionId: string) => void;
   focusedTaskRequest?: { taskId: string; nonce: number } | null;
+  openPopoverRequest?: { key: TopbarPopoverKind; nonce: number } | null;
+  quotaAlerts?: QuotaAlertItem[];
+  onDismissQuotaAlert?: (alertId: string) => void;
   onRefreshSession?: () => void;
   onOpenDiffReview?: () => void;
   pendingApprovalCount?: number;
@@ -521,6 +525,9 @@ export function TopbarCapsules({
   onStopTask,
   onSelectTaskSession,
   focusedTaskRequest,
+  openPopoverRequest,
+  quotaAlerts,
+  onDismissQuotaAlert,
   onRefreshSession,
   onOpenDiffReview,
   pendingApprovalCount = 0,
@@ -561,6 +568,33 @@ export function TopbarCapsules({
   const closePopover = useCallback(() => {
     setActivePopover(null);
   }, []);
+
+  const openPopoverForKey = useCallback((key: TopbarPopoverKind) => {
+    const rootEl = rootRef.current;
+    const btnEl = capsuleRefs.current[key];
+    if (rootEl && btnEl) {
+      const rootRect = rootEl.getBoundingClientRect();
+      const btnRect = btnEl.getBoundingClientRect();
+      const rawLeft = btnRect.left - rootRect.left;
+      const viewportW =
+        typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : rootRect.width;
+      const popoverWidth =
+        key === 'usage'
+          ? Math.min(1040, Math.max(360, viewportW - 24))
+          : Math.min(408, Math.max(320, viewportW - 24));
+      const maxLeft = Math.max(0, rootRect.width - popoverWidth);
+      setAnchorLeft(Math.max(0, Math.min(rawLeft, maxLeft)));
+    } else {
+      setAnchorLeft(0);
+    }
+    setActivePopover(key);
+  }, []);
+
+  useEffect(() => {
+    if (openPopoverRequest?.key) {
+      openPopoverForKey(openPopoverRequest.key);
+    }
+  }, [openPopoverRequest?.key, openPopoverRequest?.nonce, openPopoverForKey]);
 
   useEffect(() => {
     if (!activePopover) return;
@@ -608,25 +642,7 @@ export function TopbarCapsules({
       return;
     }
 
-    const rootEl = rootRef.current;
-    const btnEl = capsuleRefs.current[cap.key];
-    if (rootEl && btnEl) {
-      const rootRect = rootEl.getBoundingClientRect();
-      const btnRect = btnEl.getBoundingClientRect();
-      const rawLeft = btnRect.left - rootRect.left;
-      const viewportW =
-        typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : rootRect.width;
-      const popoverWidth =
-        cap.key === 'usage'
-          ? Math.min(1040, Math.max(360, viewportW - 24))
-          : Math.min(408, Math.max(320, viewportW - 24));
-      const maxLeft = Math.max(0, rootRect.width - popoverWidth);
-      setAnchorLeft(Math.max(0, Math.min(rawLeft, maxLeft)));
-    } else {
-      setAnchorLeft(0);
-    }
-
-    setActivePopover(cap.key);
+    openPopoverForKey(cap.key);
   };
 
   const panelLocation: ContextDisplayLocation =
@@ -804,6 +820,8 @@ export function TopbarCapsules({
             <TopbarPopover
               kind={activePopover}
               slot={activeCapsuleSlot}
+              quotaAlerts={quotaAlerts}
+              onDismissQuotaAlert={onDismissQuotaAlert}
               loading={loading}
               anchorLeft={anchorLeft}
               onRefresh={onRefreshTopbar}

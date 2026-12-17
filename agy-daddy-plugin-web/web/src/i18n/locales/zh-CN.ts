@@ -1413,5 +1413,13 @@ export const zhCN: I18nMessages = {
   'popover.quotaAccountCached': '缓存',
   'popover.quotaAccountNone': '无快照',
   'popover.quotaAccountResetPassed': '已过重置时间，切号或绑定 CLI Profile 刷新',
-  'popover.quotaAccountNoSnapshot': '该账号暂无配额快照'
+  'popover.quotaAccountNoSnapshot': '该账号暂无配额快照',
+  'pet.quotaWarningBadge': '额度预警',
+  'pet.quotaCriticalBadge': '额度告急',
+  'quotaAlert.warningToast': '{account}额度预警：{pool} {window} 剩余 {pct}%',
+  'quotaAlert.criticalToast': '{account}额度告急：{pool} {window} 仅剩 {pct}%',
+  'quotaAlert.localShareToast': '{account}拼车占比超线：{pool} {window} 本机占 {pct}%',
+  'quotaAlert.notificationWarningTitle': '{account}额度预警 · {pool}',
+  'quotaAlert.notificationCriticalTitle': '{account}额度告急 · {pool}',
+  'quotaAlert.viewAction': '查看配额'
 };

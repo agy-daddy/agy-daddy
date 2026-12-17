@@ -709,6 +709,10 @@ export function App() {
   );
   const [notificationPromptDismissed, setNotificationPromptDismissed] = useState<boolean>(false);
   const [focusedTaskRequest, setFocusedTaskRequest] = useState<{ taskId: string; nonce: number } | null>(null);
+  const [focusedQuotaRequest, setFocusedQuotaRequest] = useState<{ nonce: number } | null>(null);
+  const openQuotaPopover = useCallback(() => {
+    setFocusedQuotaRequest((prev) => ({ nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
   const notificationManagerRef = useRef<NotificationManager | null>(null);
   if (!notificationManagerRef.current) {
     notificationManagerRef.current = createNotificationManager(false);
@@ -1745,6 +1749,65 @@ export function App() {
           if (Array.isArray(val?.items)) {
             setWorktreeSessions(val.items as WorktreeSessionEntry[]);
           }
+          return;
+        }
+        if (ev.topic === 'quota:alert@1') {
+          const alert =
+            ev.payload && typeof ev.payload === 'object'
+              ? (ev.payload as {
+                  id?: string;
+                  kind?: 'quota_low' | 'local_share_high';
+                  severity?: 'warning' | 'critical';
+                  accountLabel?: string;
+                  poolId?: string;
+                  poolTitle?: string;
+                  windowKey?: string;
+                  remainingPercent?: number;
+                  usedPercent?: number;
+                  threshold?: number;
+                  channels?: { pwa?: boolean; web?: boolean; pet?: boolean };
+                })
+              : null;
+          if (!alert || !alert.id || alert.channels?.web === false) return;
+          const translate = tRef.current;
+          const accountPrefix = alert.accountLabel ? `[${alert.accountLabel}] ` : '';
+          const poolName = String(alert.poolTitle || alert.poolId || 'Quota');
+          const winLabel = alert.windowKey === 'weekly' ? 'Weekly' : '5h';
+          const isCritical = alert.severity === 'critical';
+          const isLocalShare = alert.kind === 'local_share_high';
+          const toastMsg = isLocalShare
+            ? translate('quotaAlert.localShareToast', {
+                account: accountPrefix,
+                pool: poolName,
+                window: winLabel,
+                pct: String(alert.usedPercent ?? 0),
+              })
+            : translate(isCritical ? 'quotaAlert.criticalToast' : 'quotaAlert.warningToast', {
+                account: accountPrefix,
+                pool: poolName,
+                window: winLabel,
+                pct: String(alert.remainingPercent ?? 0),
+              });
+          const title = isCritical
+            ? translate('quotaAlert.notificationCriticalTitle', { account: accountPrefix, pool: poolName })
+            : translate('quotaAlert.notificationWarningTitle', { account: accountPrefix, pool: poolName });
+
+          showSidebarToast(toastMsg, {
+            actionLabel: translate('quotaAlert.viewAction'),
+            onAction: () => {
+              setFocusedQuotaRequest((prev) => ({ nonce: (prev?.nonce ?? 0) + 1 }));
+            },
+            durationMs: 6000,
+          });
+          notificationManagerRef.current?.notify({
+            id: `quota-alert:${alert.id}`,
+            title,
+            body: toastMsg,
+            tag: `quota-alert:${alert.id}`,
+            onClick: () => {
+              setFocusedQuotaRequest((prev) => ({ nonce: (prev?.nonce ?? 0) + 1 }));
+            },
+          });
         }
       },
       onStatePatch: (patch) => {
@@ -3799,6 +3862,7 @@ export function App() {
               onStopTask={handleStopTask}
               onSelectTaskSession={(sid) => handleSelectSession(sid)}
               focusedTaskRequest={focusedTaskRequest}
+              focusedQuotaRequest={focusedQuotaRequest}
               onRefreshSession={
                 activeSessionId ? () => void loadSessionDetail(activeSessionId) : undefined
               }
@@ -4603,6 +4667,7 @@ export function App() {
           <LazyWebPetOverlay
             petData={petData}
             onSelectSession={handleSelectSession}
+            onOpenQuota={openQuotaPopover}
             onOpenSettings={() => handleOpenAdmin('plugins', 'agy-daddy.pet')}
             onRefreshPet={refreshPet}
           />

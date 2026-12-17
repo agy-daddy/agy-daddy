@@ -131,7 +131,8 @@ const ConnectedLeftDrawer = memo(function ConnectedLeftDrawer() {
     vibrateAlert: st.vibrateAlert,
     enablePushNotifications: st.enablePushNotifications,
     pushSubscribed: st.pushSubscribed,
-    pushBusy: st.pushBusy
+    pushBusy: st.pushBusy,
+    quotaAlerts: st.quotaAlerts
   }));
 
   return (
@@ -661,7 +662,8 @@ const ConnectedSheets = memo(function ConnectedSheets() {
     enablePushNotifications: st.enablePushNotifications,
     enableAppBadge: st.enableAppBadge,
     pushSubscribed: st.pushSubscribed,
-    pushBusy: st.pushBusy
+    pushBusy: st.pushBusy,
+    quotaAlerts: st.quotaAlerts
   }));
   const [NewProjectComp, setNewProjectComp] = useState<LazyNewProjectSheet | null>(null);
   const [ModelPickerComp, setModelPickerComp] = useState<ComponentType<Record<string, unknown>> | null>(null);
@@ -850,6 +852,8 @@ const ConnectedSheets = memo(function ConnectedSheets() {
           modelName={localizedModelFull}
           permissionLevel={s.permissionLevel}
           hasActiveSession={Boolean(s.activeSessionId)}
+          quotaAlerts={s.quotaAlerts}
+          onDismissQuotaAlert={(id: string) => remoteStore.dismissQuotaAlert(id)}
           onSelectTab={(tab: never) => remoteStore.setTelemetryTab(tab)}
           onRunCompact={() => remoteStore.compactActiveSession()}
           onClose={closeSheet}
@@ -961,7 +965,8 @@ function AppInner() {
     hasSessions: st.sessions.length > 0,
     enablePushNotifications: st.enablePushNotifications,
     pushSubscribed: st.pushSubscribed,
-    pushBusy: st.pushBusy
+    pushBusy: st.pushBusy,
+    quotaAlerts: st.quotaAlerts
   }));
   const [manualToken, setManualToken] = useState('');
   const [pinInput, setPinInput] = useState('');

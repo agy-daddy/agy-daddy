@@ -850,5 +850,10 @@ export const ru: I18nMessages = {
   'telemetry.accountCached': 'Кэш',
   'telemetry.accountNone': 'Нет данных',
   'telemetry.accountResetPassed': 'Время сброса прошло; переключите аккаунт или привяжите CLI-профиль',
-  'telemetry.accountNoSnapshot': 'Нет снимка квот для этого аккаунта'
+  'telemetry.accountNoSnapshot': 'Нет снимка квот для этого аккаунта',
+  'quotaAlert.warningToast': '{account}Мало квоты: {pool} {window} осталось {pct}%',
+  'quotaAlert.criticalToast': '{account}Квота критическая: {pool} {window} осталось {pct}%',
+  'quotaAlert.localShareToast': '{account}Высокая локальная доля: {pool} {window} {pct}%',
+  'quotaAlert.viewAction': 'Открыть',
+  'quotaAlert.dismiss': 'Скрыть'
 };

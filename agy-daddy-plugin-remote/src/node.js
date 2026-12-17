@@ -3077,6 +3077,10 @@ async function activate(host) {
     const ultraSubTier = data.ultraSubTier ?? null;
     const planTier = String(data.planTier || (ultraSubTier ? 'ultra' : 'free'));
     const quotaMultiplier = data.quotaMultiplier ?? null;
+    const rawAlertsState = unwrapStateEntry(host.state?.get?.('state:quota.alerts@1'));
+    const activeAlerts = Array.isArray(rawAlertsState?.alerts)
+      ? rawAlertsState.alerts.filter((a) => a && a.channels?.pwa !== false)
+      : [];
 
     return {
       available: true,
@@ -3087,7 +3091,8 @@ async function activate(host) {
         quotaMultiplier,
         tightestFraction: data.tightestFraction ?? null,
         tightestPercentText: data.tightestPercentText ?? null,
-        pools
+        pools,
+        alerts: activeAlerts
       }
     };
   }
@@ -5279,6 +5284,43 @@ async function activate(host) {
   const stopQuotaStateSub = host.state?.subscribe?.('state:quota.snapshot@1', () => {
     scheduleTelemetryBroadcast();
   });
+  const stopQuotaAlertsStateSub = host.state?.subscribe?.('state:quota.alerts@1', (rawVal) => {
+    sseBroker.emit('state.patch', {
+      key: 'state:quota.alerts@1',
+      value: unwrapStateEntry(rawVal)
+    });
+  });
+  const stopQuotaAlertEventSub = host.events?.on?.('quota:alert@1', (payload) => {
+    if (!isPlainObject(payload)) return;
+    if (payload.channels && payload.channels.pwa === false) return;
+    sseBroker.emit('quota.alert', { alert: payload });
+    if (config.enablePushNotifications !== false) {
+      const accountPrefix = payload.accountLabel ? `[${payload.accountLabel}] ` : '';
+      const poolName = String(payload.poolTitle || payload.poolId || 'Quota');
+      const winLabel = payload.windowKey === 'weekly' ? 'Weekly' : '5h';
+      const isLocalShare = payload.kind === 'local_share_high';
+      const title = payload.severity === 'critical'
+        ? `${accountPrefix}Quota Critical: ${poolName}`
+        : `${accountPrefix}Quota Alert: ${poolName}`;
+      const body = isLocalShare
+        ? `${winLabel} local share ${payload.usedPercent ?? 0}% (threshold ${payload.threshold ?? 70}%)`
+        : `${winLabel} remaining ${payload.remainingPercent ?? 0}% (threshold ${payload.threshold ?? 20}%)`;
+      void Promise.resolve(
+        webPush.sendNotification({
+          type: 'quota_alert',
+          alertId: String(payload.id || ''),
+          severity: String(payload.severity || 'warning'),
+          kind: String(payload.kind || 'quota_low'),
+          poolId: String(payload.poolId || ''),
+          windowKey: String(payload.windowKey || '5h'),
+          title,
+          body,
+          url: '/?sheet=telemetry&tab=quota',
+          tag: `agy-quota-alert-${String(payload.id || `${payload.poolId || 'pool'}-${payload.windowKey || '5h'}`)}`
+        })
+      ).catch(() => {});
+    }
+  });
   const stopComposerStateSub = host.state?.subscribe?.('state:composer.settings@1', (rawVal) => {
     sseBroker.emit('state.patch', {
       key: 'state:composer.settings@1',
@@ -5469,6 +5511,8 @@ async function activate(host) {
     stopContextStateSub,
     stopUsageStateSub,
     stopQuotaStateSub,
+    stopQuotaAlertsStateSub,
+    stopQuotaAlertEventSub,
     stopComposerStateSub,
     stopLocaleStateSub,
     () => {

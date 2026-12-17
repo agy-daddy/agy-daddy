@@ -1357,5 +1357,13 @@ export const ko: I18nMessages = {
   'popover.quotaAccountCached': '캐시됨',
   'popover.quotaAccountNone': '데이터 없음',
   'popover.quotaAccountResetPassed': '초기화 시간 경과. 계정 전환 또는 CLI 프로필 연결 필요',
-  'popover.quotaAccountNoSnapshot': '이 계정의 할당량 스냅샷이 없습니다'
+  'popover.quotaAccountNoSnapshot': '이 계정의 할당량 스냅샷이 없습니다',
+  'pet.quotaWarningBadge': '할당량 경고',
+  'pet.quotaCriticalBadge': '할당량 긴급',
+  'quotaAlert.warningToast': '{account}할당량 경고: {pool} {window} {pct}% 남음',
+  'quotaAlert.criticalToast': '{account}할당량 긴급: {pool} {window} {pct}% 남음',
+  'quotaAlert.localShareToast': '{account}로컬 점유율 초과: {pool} {window} {pct}%',
+  'quotaAlert.notificationWarningTitle': '{account}할당량 경고 · {pool}',
+  'quotaAlert.notificationCriticalTitle': '{account}할당량 긴급 · {pool}',
+  'quotaAlert.viewAction': '할당량 보기'
 };

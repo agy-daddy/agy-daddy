@@ -47,6 +47,7 @@ import type {
   PermissionLevel,
   PinKind,
   QueuedMessage,
+  QuotaAlertItem,
   RemoteProvisionJob,
   RightTabId,
   SessionDetail,
@@ -222,6 +223,7 @@ export interface RemoteState {
   hostApprovals: HostApprovalRecord[];
   hostApprovalPolicy: HostApprovalPolicy | null;
   activeHostApprovalId: string | null;
+  quotaAlerts: QuotaAlertItem[];
 }
 
 const PIN_ENABLED_HINT_KEY = 'agy_remote_pin_enabled';
@@ -875,7 +877,8 @@ export class RemoteStoreController {
       inspectTargetFile: '',
       hostApprovals: [],
       hostApprovalPolicy: null,
-      activeHostApprovalId: null
+      activeHostApprovalId: null,
+      quotaAlerts: []
     };
 
     configureApiClient({
@@ -1135,6 +1138,7 @@ export class RemoteStoreController {
       onProjectJob: (payload) => this.handleProjectJob(payload),
       onApprovalRequested: (payload) => this.handleHostApprovalRequested(payload),
       onApprovalResolved: (payload) => this.handleHostApprovalResolved(payload),
+      onQuotaAlert: (payload) => this.handleQuotaAlert(payload),
       onAuthRevoked: () => this.handleAuthRevoked()
     });
 
@@ -3524,6 +3528,11 @@ export class RemoteStoreController {
       };
     }
     const patch: Partial<RemoteState> = { telemetry: merged };
+    if (Array.isArray(merged.quota?.data?.alerts)) {
+      patch.quotaAlerts = merged.quota.data.alerts.filter(
+        (a) => a && a.channels?.pwa !== false && !this.dismissedQuotaAlertIds.has(a.id)
+      );
+    }
     if (typeof payload.runningTasksCount === 'number' && Number.isFinite(payload.runningTasksCount)) {
       patch.runningTasksCount = payload.runningTasksCount;
     }
@@ -3564,6 +3573,13 @@ export class RemoteStoreController {
         if (typeof document !== 'undefined') document.documentElement.lang = nextLocale;
         this.setState({ locale: nextLocale });
       }
+    } else if (key === 'state:quota.alerts@1' && val) {
+      const rawAlerts = Array.isArray(val.alerts) ? (val.alerts as QuotaAlertItem[]) : [];
+      this.setState({
+        quotaAlerts: rawAlerts.filter(
+          (a) => a && a.channels?.pwa !== false && !this.dismissedQuotaAlertIds.has(a.id)
+        )
+      });
     } else if (key === 'state:composer.settings@1' && val) {
       const raw = (val.settings && typeof val.settings === 'object'
         ? val.settings
@@ -4546,6 +4562,56 @@ export class RemoteStoreController {
 
   public closeHostApproval(): void {
     this.setState({ activeHostApprovalId: null });
+  }
+
+  private dismissedQuotaAlertIds = new Set<string>();
+
+  public dismissQuotaAlert(alertId: string): void {
+    const id = String(alertId || '').trim();
+    if (!id) return;
+    this.dismissedQuotaAlertIds.add(id);
+    this.setState({
+      quotaAlerts: this.state.quotaAlerts.filter((a) => a.id !== id)
+    });
+  }
+
+  private handleQuotaAlert(payload: Record<string, unknown>): void {
+    const raw = (payload.alert && typeof payload.alert === 'object'
+      ? payload.alert
+      : payload) as QuotaAlertItem;
+    if (!raw || typeof raw.id !== 'string' || !raw.id) return;
+    if (raw.channels?.pwa === false) return;
+    if (this.dismissedQuotaAlertIds.has(raw.id)) return;
+
+    const next = [
+      raw,
+      ...this.state.quotaAlerts.filter((a) => a.id !== raw.id)
+    ];
+    this.setState({ quotaAlerts: next });
+
+    const accountPrefix = raw.accountLabel ? `[${raw.accountLabel}] ` : '';
+    const poolName = String(raw.poolTitle || raw.poolId || 'Quota');
+    const winLabel = raw.windowKey === 'weekly' ? 'Weekly' : '5h';
+    const msg = raw.kind === 'local_share_high'
+      ? this.t('quotaAlert.localShareToast', {
+          account: accountPrefix,
+          pool: poolName,
+          window: winLabel,
+          pct: String(raw.usedPercent ?? 0)
+        })
+      : this.t(raw.severity === 'critical' ? 'quotaAlert.criticalToast' : 'quotaAlert.warningToast', {
+          account: accountPrefix,
+          pool: poolName,
+          window: winLabel,
+          pct: String(raw.remainingPercent ?? 0)
+        });
+
+    this.showToast(msg, 5000, {
+      label: this.t('quotaAlert.viewAction'),
+      onAction: () => {
+        this.setActiveSheet('telemetry', 'quota');
+      }
+    });
   }
 
   private handleHostApprovalRequested(payload: Record<string, unknown>): void {

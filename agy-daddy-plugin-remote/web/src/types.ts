@@ -734,6 +734,25 @@ export interface QuotaPoolDto {
   buckets?: QuotaWindowSlot[];
 }
 
+export interface QuotaAlertItem {
+  id: string;
+  kind: 'quota_low' | 'local_share_high';
+  severity: 'warning' | 'critical';
+  accountId?: string;
+  accountLabel?: string;
+  poolId?: string;
+  poolTitle?: string;
+  windowKey?: '5h' | 'weekly' | string;
+  remainingPercent?: number;
+  usedPercent?: number;
+  threshold?: number;
+  resetTimeText?: string;
+  countdownText?: string;
+  channels?: { pwa?: boolean; web?: boolean; pet?: boolean };
+  triggeredAt?: number;
+  cycleKey?: string;
+}
+
 export interface QuotaTelemetryData {
   gemini?: QuotaModelEntry | null;
   claude?: QuotaModelEntry | null;
@@ -743,6 +762,7 @@ export interface QuotaTelemetryData {
   tightestFraction?: number | null;
   tightestPercentText?: string | null;
   pools?: QuotaPoolDto[];
+  alerts?: QuotaAlertItem[];
 }
 
 export interface TelemetryPanels {

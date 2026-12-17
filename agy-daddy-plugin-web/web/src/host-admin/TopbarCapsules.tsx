@@ -48,6 +48,7 @@ export interface TopbarCapsulesProps {
   onStopTask?: (taskId: string) => Promise<StopBackgroundTaskResponse | void>;
   onSelectTaskSession?: (sessionId: string) => void;
   focusedTaskRequest?: { taskId: string; nonce: number } | null;
+  focusedQuotaRequest?: { nonce: number } | null;
   onRefreshSession?: () => void;
   onOpenDiffReview?: () => void;
   pendingApprovalCount?: number;
@@ -521,6 +522,7 @@ export function TopbarCapsules({
   onStopTask,
   onSelectTaskSession,
   focusedTaskRequest,
+  focusedQuotaRequest,
   onRefreshSession,
   onOpenDiffReview,
   pendingApprovalCount = 0,
@@ -561,6 +563,11 @@ export function TopbarCapsules({
   const closePopover = useCallback(() => {
     setActivePopover(null);
   }, []);
+
+  useEffect(() => {
+    if (!focusedQuotaRequest?.nonce) return;
+    setActivePopover('quota');
+  }, [focusedQuotaRequest?.nonce]);
 
   useEffect(() => {
     if (!activePopover) return;

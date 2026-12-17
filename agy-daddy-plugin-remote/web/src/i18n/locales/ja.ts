@@ -821,5 +821,10 @@ export const ja: I18nMessages = {
   'telemetry.accountCached': 'キャッシュ',
   'telemetry.accountNone': 'データなし',
   'telemetry.accountResetPassed': 'リセット時刻経過。切替または CLI プロファイル連携で更新',
-  'telemetry.accountNoSnapshot': 'このアカウントのクォータデータはありません'
+  'telemetry.accountNoSnapshot': 'このアカウントのクォータデータはありません',
+  'quotaAlert.warningToast': '{account}クォータ警告：{pool} {window} 残り {pct}%',
+  'quotaAlert.criticalToast': '{account}クォータ逼迫：{pool} {window} 残り {pct}%',
+  'quotaAlert.localShareToast': '{account}ローカル占有率超過：{pool} {window} {pct}%',
+  'quotaAlert.viewAction': '表示',
+  'quotaAlert.dismiss': '閉じる'
 };

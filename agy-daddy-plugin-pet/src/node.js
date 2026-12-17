@@ -46,15 +46,24 @@ function getCustomThemesDir(host) {
   return path.join(stateDir, 'plugin-data', host.pluginId, 'custom-themes');
 }
 
-function buildOrderedAttentionQueue(pendingApprovals = [], errors = [], unreadReplies = []) {
+function buildOrderedAttentionQueue(pendingApprovals = [], quotaAlerts = [], errors = [], unreadReplies = []) {
   const seen = new Set();
   const queue = [];
-  for (const item of [...pendingApprovals, ...errors, ...unreadReplies]) {
+  for (const item of [...pendingApprovals, ...quotaAlerts, ...errors, ...unreadReplies]) {
     if (!item || !item.id || seen.has(item.id)) continue;
     seen.add(item.id);
     queue.push(item);
   }
   return queue;
+}
+
+function formatQuotaAlertSummary(alert) {
+  if (!alert || typeof alert !== 'object') return '';
+  const win = alert.windowKey === 'weekly' ? 'Weekly' : '5h';
+  if (alert.kind === 'local_share_high') {
+    return `${win} 本机占比 ${alert.usedPercent ?? 0}% (阈值 ${alert.threshold ?? 70}%)`;
+  }
+  return `${win} 剩余 ${alert.remainingPercent ?? 0}% (阈值 ${alert.threshold ?? 20}%)`;
 }
 
 const VALID_DISPLAY_MODES = ['both', 'desktop-only', 'web-only', 'none'];
@@ -159,6 +168,7 @@ async function activate(host, options = {}) {
   let lastActiveAt = Date.now();
   let lastBroadcastJson = '';
   let selectedDesktopBubbleId = null;
+  let quotaAlertsRaw = [];
   let pollTimer = null;
   let tailTimer = null;
   let tailTimerDelayMs = tailActiveIntervalMs;
@@ -545,6 +555,24 @@ async function activate(host, options = {}) {
     const idleMs = Math.max(0, Date.now() - lastActiveAt);
     const hasApproval = pendingApprovals.length > 0;
     const errors = Array.from(lastErrorBySession.values());
+    const quotaAlerts = quotaAlertsRaw
+      .filter((a) => a && typeof a.id === 'string' && a.id && a.channels?.pet !== false)
+      .map((a) => ({
+        id: `quota-alert:${a.id}`,
+        kind: 'quota-alert',
+        severity: a.severity === 'critical' ? 'critical' : 'warning',
+        alertId: a.id,
+        cascadeId: '',
+        sessionTitle: a.accountLabel
+          ? `[${a.accountLabel}] ${a.poolTitle || a.poolId || 'Quota'}`
+          : String(a.poolTitle || a.poolId || 'Quota'),
+        priority: a.severity === 'critical' ? 'high' : 'normal',
+        requiresAction: a.severity === 'critical',
+        summary: formatQuotaAlertSummary(a),
+        timestamp: Number(a.triggeredAt) || Date.now()
+      }))
+      .filter((item) => !ackedBubbleIds.has(item.id))
+      .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'critical' ? -1 : 1));
     const activeError = errors[0] || null;
     const motionRaw = mapTpsToMotion({
       tps: activeTps,
@@ -555,7 +583,7 @@ async function activate(host, options = {}) {
     });
     const speedFactor = smoother.push(motionRaw.rawSpeedFactor);
 
-    const queue = buildOrderedAttentionQueue(pendingApprovals, errors, unreadReplies);
+    const queue = buildOrderedAttentionQueue(pendingApprovals, quotaAlerts, errors, unreadReplies);
     let activeIndex = -1;
     if (queue.length === 0) {
       selectedDesktopBubbleId = null;
@@ -604,6 +632,7 @@ async function activate(host, options = {}) {
         },
         attention: {
           pendingApprovals,
+          quotaAlerts,
           unreadReplies,
           errors,
           activeBubble,
@@ -727,10 +756,18 @@ async function activate(host, options = {}) {
       const badge = bubble
         ? bubble.kind === 'approval'
           ? (bubble.interactionType === 'askQuestion' ? '需要回复' : '需要审批')
-          : bubble.kind === 'error'
-            ? '异常'
-            : '新回复'
+          : bubble.kind === 'quota-alert'
+            ? (bubble.severity === 'critical' ? '额度告急' : '额度预警')
+            : bubble.kind === 'error'
+              ? '异常'
+              : '新回复'
         : undefined;
+      const overlayBubbleKind = bubble
+        ? (bubble.kind === 'quota-alert' ? (bubble.severity === 'critical' ? 'error' : 'info') : bubble.kind)
+        : undefined;
+      const overlayAccentHex = bubble?.kind === 'quota-alert'
+        ? (bubble.severity === 'critical' ? '#ef4444' : '#f59e0b')
+        : theme.accentHex;
       await overlayHandle.updateState({
         animState: petState.motion.animState,
         speedFactor: petState.motion.speedFactor,
@@ -740,14 +777,16 @@ async function activate(host, options = {}) {
         bubble: bubble
           ? {
               id: bubble.id,
-              kind: bubble.kind,
-              title: bubble.sessionTitle ? `[${bubble.sessionTitle}]` : '会话动态',
+              kind: overlayBubbleKind,
+              title: bubble.kind === 'quota-alert'
+                ? bubble.sessionTitle
+                : (bubble.sessionTitle ? `[${bubble.sessionTitle}]` : '会话动态'),
               subtitle: bubble.summary,
               badge,
               important: isImportant,
               index: petState.attention.activeIndex,
               total: petState.attention.totalCount,
-              accentHex: theme.accentHex,
+              accentHex: overlayAccentHex,
               dismissible: true
             }
           : null,
@@ -815,6 +854,7 @@ async function activate(host, options = {}) {
         const attn = curState.attention;
         const queue = buildOrderedAttentionQueue(
           attn.pendingApprovals,
+          attn.quotaAlerts,
           attn.errors,
           attn.unreadReplies
         );
@@ -828,6 +868,9 @@ async function activate(host, options = {}) {
           selectedDesktopBubbleId = null;
         }
         ackedBubbleIds.add(bid);
+        if (action === 'bubble-dismiss' && matchedBubble?.kind === 'quota-alert' && matchedBubble.alertId) {
+          void host.services?.call?.('quota', 'dismissAlert', [matchedBubble.alertId], { optional: true }).catch(() => {});
+        }
         const parts = bid.split(':');
         if (parts.length >= 3) {
           const cid = parts[0];
@@ -1140,6 +1183,24 @@ async function activate(host, options = {}) {
       readStateSnapshot = val && typeof val === 'object' ? val : {};
       void syncOutputs(false);
     }),
+    typeof host.state?.subscribe === 'function'
+      ? host.state.subscribe('state:quota.alerts@1', (/** @type {any} */ val) => {
+          const unwrapped = val && typeof val === 'object' && 'value' in val ? val.value : val;
+          quotaAlertsRaw = Array.isArray(unwrapped?.alerts) ? unwrapped.alerts : [];
+          void syncOutputs(true);
+        })
+      : () => {},
+    typeof host.events?.on === 'function'
+      ? host.events.on('quota:alert@1', (/** @type {any} */ payload) => {
+          if (!payload || typeof payload !== 'object' || !payload.id) return;
+          if (payload.channels?.pet === false) return;
+          quotaAlertsRaw = [
+            payload,
+            ...quotaAlertsRaw.filter((a) => a && a.id !== payload.id)
+          ];
+          void syncOutputs(true);
+        })
+      : () => {},
     host.settings.onChange(async (nextValues, changedKeys) => {
       if (!syncingDisplayMode && Array.isArray(changedKeys) && nextValues && typeof nextValues === 'object') {
         if (changedKeys.includes('displayMode')) {

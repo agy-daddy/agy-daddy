@@ -850,5 +850,10 @@ export const zhCN: I18nMessages = {
   'telemetry.accountCached': '缓存',
   'telemetry.accountNone': '无快照',
   'telemetry.accountResetPassed': '已过重置时间，切号或绑定 CLI Profile 刷新',
-  'telemetry.accountNoSnapshot': '该账号暂无配额快照'
+  'telemetry.accountNoSnapshot': '该账号暂无配额快照',
+  'quotaAlert.warningToast': '{account}额度预警：{pool} {window} 剩余 {pct}%',
+  'quotaAlert.criticalToast': '{account}额度告急：{pool} {window} 仅剩 {pct}%',
+  'quotaAlert.localShareToast': '{account}拼车占比超线：{pool} {window} 本机占 {pct}%',
+  'quotaAlert.viewAction': '查看',
+  'quotaAlert.dismiss': '忽略'
 };

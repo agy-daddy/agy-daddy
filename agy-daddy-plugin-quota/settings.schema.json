@@ -1244,6 +1244,323 @@
         "ru": "Управляет временем опроса неактивных аккаунтов с привязанным CLI-профилем; по запросу по умолчанию для защиты от 429",
         "it": "Controlla quando interrogare gli account inattivi con profilo CLI associato; su richiesta per impostazione predefinita per evitare limiti 429"
       }
+    },
+    {
+      "key": "enableQuotaAlerts",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "用量预警通知",
+        "zh-TW": "用量預警通知",
+        "en": "Quota Alert Notifications",
+        "ja": "クォータ警告通知",
+        "ko": "할당량 경고 알림",
+        "es": "Notificaciones de alerta de cuota",
+        "pt": "Notificações de alerta de cota",
+        "fr": "Notifications d'alerte de quota",
+        "ru": "Уведомления о квотах",
+        "it": "Notifiche di avviso quota"
+      },
+      "label": {
+        "zh-CN": "启用用量预警通知",
+        "zh-TW": "啟用用量預警通知",
+        "en": "Enable quota alert notifications",
+        "ja": "クォータ警告通知を有効にする",
+        "ko": "할당량 경고 알림 사용",
+        "es": "Activar notificaciones de alerta de cuota",
+        "pt": "Ativar notificações de alerta de cota",
+        "fr": "Activer les notifications d'alerte de quota",
+        "ru": "Включить уведомления об исчерпании квот",
+        "it": "Abilita notifiche di avviso quota"
+      },
+      "description": {
+        "zh-CN": "当配额剩余低于阈值或拼车本机占比超标时，向 PWA、PC Web 与伴侣宠物发送预警通知（同周期去重不刷屏）",
+        "zh-TW": "當配額剩餘低於閾值或拼車本機佔比超標時，向 PWA、PC Web 與伴侶寵物發送預警通知（同週期去重不洗版）",
+        "en": "Send deduplicated alerts to PWA, PC Web, and Companion Pet when remaining quota drops below thresholds or local share exceeds limit",
+        "ja": "残量がしきい値を下回るかローカル占有率が上限を超えた際、PWA・PC Web・ペットへ重複抑止付きで警告通知を送信します",
+        "ko": "남은 할당량이 임계값 아래로 떨어지거나 로컬 점유율이 한도를 초과하면 PWA, PC Web 및 펫으로 중복 방지 경고 알림을 보냅니다",
+        "es": "Envía alertas deduplicadas a PWA, PC Web y Mascota cuando la cuota restante baja del umbral o la cuota local supera el límite",
+        "pt": "Envia alertas deduplicados para PWA, PC Web e Mascote quando a cota restante cai abaixo dos limites ou a cota local excede o limite",
+        "fr": "Envoie des alertes dédupliquées vers PWA, PC Web et Compagnon lorsque le quota restant passe sous les seuils ou que la part locale dépasse la limite",
+        "ru": "Отправляет уведомления без спама в PWA, PC Web и питомцу при падении остатка квоты ниже порога или превышении локальной доли",
+        "it": "Invia avvisi deduplicati a PWA, PC Web e Pet quando la quota residua scende sotto le soglie o la quota locale supera il limite"
+      }
+    },
+    {
+      "key": "quotaAlertWarnThreshold",
+      "type": "number",
+      "min": 1,
+      "max": 100,
+      "default": 20,
+      "group": {
+        "zh-CN": "用量预警通知",
+        "zh-TW": "用量預警通知",
+        "en": "Quota Alert Notifications",
+        "ja": "クォータ警告通知",
+        "ko": "할당량 경고 알림",
+        "es": "Notificaciones de alerta de cuota",
+        "pt": "Notificações de alerta de cota",
+        "fr": "Notifications d'alerte de quota",
+        "ru": "Уведомления о квотах",
+        "it": "Notifiche di avviso quota"
+      },
+      "unit": {
+        "zh-CN": "%",
+        "zh-TW": "%",
+        "en": "%",
+        "ja": "%",
+        "ko": "%",
+        "es": "%",
+        "pt": "%",
+        "fr": "%",
+        "ru": "%",
+        "it": "%"
+      },
+      "placeholder": "20",
+      "label": {
+        "zh-CN": "警告阈值（剩余 ≤ %）",
+        "zh-TW": "警告閾值（剩餘 ≤ %）",
+        "en": "Warning threshold (remaining ≤ %)",
+        "ja": "警告しきい値（残量 ≤ %）",
+        "ko": "경고 임계값(잔여 ≤ %)",
+        "es": "Umbral de advertencia (restante ≤ %)",
+        "pt": "Limite de aviso (restante ≤ %)",
+        "fr": "Seuil d'avertissement (restant ≤ %)",
+        "ru": "Порог предупреждения (остаток ≤ %)",
+        "it": "Soglia di avviso (residua ≤ %)"
+      },
+      "description": {
+        "zh-CN": "配额池剩余百分比低于或等于该值时触发 warning 级别预警（默认 20%）",
+        "zh-TW": "配額池剩餘百分比低於或等於該值時觸發 warning 級別預警（預設 20%）",
+        "en": "Trigger a warning alert when pool remaining percentage is at or below this value (default 20%)",
+        "ja": "クォータプールの残量割合がこの値以下になったときに warning 警告を発報します（既定 20%）",
+        "ko": "할당량 풀 잔여 비율이 이 값 이하일 때 warning 경고를 발생시킵니다(기본값 20%)",
+        "es": "Activa una alerta de advertencia cuando el porcentaje restante sea menor o igual a este valor (predeterminado 20%)",
+        "pt": "Dispara um alerta de aviso quando a porcentagem restante for menor ou igual a este valor (padrão 20%)",
+        "fr": "Déclenche une alerte d'avertissement lorsque le pourcentage restant est inférieur ou égal à cette valeur (20% par défaut)",
+        "ru": "Вызывает предупреждение, когда остаток квоты пула меньше или равен этому значению (по умолчанию 20%)",
+        "it": "Attiva un avviso warning quando la percentuale residua è pari o inferiore a questo valore (predefinito 20%)"
+      }
+    },
+    {
+      "key": "quotaAlertCriticalThreshold",
+      "type": "number",
+      "min": 1,
+      "max": 100,
+      "default": 10,
+      "group": {
+        "zh-CN": "用量预警通知",
+        "zh-TW": "用量預警通知",
+        "en": "Quota Alert Notifications",
+        "ja": "クォータ警告通知",
+        "ko": "할당량 경고 알림",
+        "es": "Notificaciones de alerta de cuota",
+        "pt": "Notificações de alerta de cota",
+        "fr": "Notifications d'alerte de quota",
+        "ru": "Уведомления о квотах",
+        "it": "Notifiche di avviso quota"
+      },
+      "unit": {
+        "zh-CN": "%",
+        "zh-TW": "%",
+        "en": "%",
+        "ja": "%",
+        "ko": "%",
+        "es": "%",
+        "pt": "%",
+        "fr": "%",
+        "ru": "%",
+        "it": "%"
+      },
+      "placeholder": "10",
+      "label": {
+        "zh-CN": "严重阈值（剩余 ≤ %）",
+        "zh-TW": "嚴重閾值（剩餘 ≤ %）",
+        "en": "Critical threshold (remaining ≤ %)",
+        "ja": "重大しきい値（残量 ≤ %）",
+        "ko": "심각 임계값(잔여 ≤ %)",
+        "es": "Umbral crítico (restante ≤ %)",
+        "pt": "Limite crítico (restante ≤ %)",
+        "fr": "Seuil critique (restant ≤ %)",
+        "ru": "Критический порог (остаток ≤ %)",
+        "it": "Soglia critica (residua ≤ %)"
+      },
+      "description": {
+        "zh-CN": "配额池剩余百分比低于或等于该值时触发 critical 级别告急（默认 10%，需 ≤ 警告阈值）",
+        "zh-TW": "配額池剩餘百分比低於或等於該值時觸發 critical 級別告急（預設 10%，需 ≤ 警告閾值）",
+        "en": "Trigger a critical alert when pool remaining percentage is at or below this value (default 10%, clamped ≤ warning threshold)",
+        "ja": "クォータプールの残量割合がこの値以下になったときに critical 警告を発報します（既定 10%、警告しきい値以下）",
+        "ko": "할당량 풀 잔여 비율이 이 값 이하일 때 critical 경고를 발생시킵니다(기본값 10%, 경고 임계값 이하)",
+        "es": "Activa una alerta crítica cuando el porcentaje restante sea menor o igual a este valor (predeterminado 10%, ≤ umbral de advertencia)",
+        "pt": "Dispara um alerta crítico quando a porcentagem restante for menor ou igual a este valor (padrão 10%, ≤ limite de aviso)",
+        "fr": "Déclenche une alerte critique lorsque le pourcentage restant est inférieur ou égal à cette valeur (10% par défaut, ≤ seuil d'avertissement)",
+        "ru": "Вызывает критическое уведомление при остатке квоты пула ≤ этого значения (по умолчанию 10%, не выше порога предупреждения)",
+        "it": "Attiva un avviso critico quando la percentuale residua è pari o inferiore a questo valore (predefinito 10%, ≤ soglia di avviso)"
+      }
+    },
+    {
+      "key": "quotaAlertIncludeLocalShare",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "用量预警通知",
+        "zh-TW": "用量預警通知",
+        "en": "Quota Alert Notifications",
+        "ja": "クォータ警告通知",
+        "ko": "할당량 경고 알림",
+        "es": "Notificaciones de alerta de cuota",
+        "pt": "Notificações de alerta de cota",
+        "fr": "Notifications d'alerte de quota",
+        "ru": "Уведомления о квотах",
+        "it": "Notifiche di avviso quota"
+      },
+      "label": {
+        "zh-CN": "联动拼车本机占比超阈值预警",
+        "zh-TW": "聯動拼車本機佔比超閾值預警",
+        "en": "Alert on local cycle share threshold",
+        "ja": "ローカル周期占有率の超過警告を連動する",
+        "ko": "로컬 주기 점유율 임계값 경고 연동",
+        "es": "Alertar al superar el umbral de cuota local",
+        "pt": "Alertar ao exceder o limite de cota local",
+        "fr": "Alerter en cas de dépassement de la part locale",
+        "ru": "Уведомлять о превышении локальной доли квоты",
+        "it": "Avvisa al superamento della soglia di quota locale"
+      },
+      "description": {
+        "zh-CN": "当「拼车本机周期占比」已开启且本机占比达到其预警线时，同步推送预警通知",
+        "zh-TW": "當「拼車本機週期佔比」已開啟且本機佔比達到其預警線時，同步推送預警通知",
+        "en": "Also emit an alert when Local Cycle Quota Share is enabled and local share reaches its configured threshold",
+        "ja": "「ローカル周期占有率」が有効で占有率がしきい値に達した際にも警告通知を送信します",
+        "ko": "'로컬 주기 할당량 점유율'이 활성화되어 있고 로컬 점유율이 임계값에 도달하면 경고 알림을 함께 전송합니다",
+        "es": "También emite una alerta cuando la cuota de ciclo local está activada y la cuota local alcanza su umbral",
+        "pt": "Também emite um alerta quando a cota de ciclo local está ativa e a cota local atinge seu limite",
+        "fr": "Émet également une alerte lorsque le suivi de part locale est activé et atteint son seuil",
+        "ru": "Также отправляет уведомление при включённом учёте локальной доли и достижении её порога",
+        "it": "Emette un avviso anche quando la quota ciclo locale è attiva e raggiunge la soglia configurata"
+      }
+    },
+    {
+      "key": "quotaAlertNotifyPwa",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "用量预警通知",
+        "zh-TW": "用量預警通知",
+        "en": "Quota Alert Notifications",
+        "ja": "クォータ警告通知",
+        "ko": "할당량 경고 알림",
+        "es": "Notificaciones de alerta de cuota",
+        "pt": "Notificações de alerta de cota",
+        "fr": "Notifications d'alerte de quota",
+        "ru": "Уведомления о квотах",
+        "it": "Notifiche di avviso quota"
+      },
+      "label": {
+        "zh-CN": "通知 PWA 移动端",
+        "zh-TW": "通知 PWA 行動端",
+        "en": "Notify PWA mobile app",
+        "ja": "PWA モバイルに通知する",
+        "ko": "PWA 모바일 앱 알림",
+        "es": "Notificar a la app móvil PWA",
+        "pt": "Notificar aplicativo móvel PWA",
+        "fr": "Notifier l'application mobile PWA",
+        "ru": "Уведомлять мобильное приложение PWA",
+        "it": "Notifica app mobile PWA"
+      },
+      "description": {
+        "zh-CN": "在远程 PWA 页面展示预警 Toast / 提示条，并在开启推送时发送手机 Web Push",
+        "zh-TW": "在遠端 PWA 頁面展示預警 Toast / 提示條，並在開啟推播時發送手機 Web Push",
+        "en": "Show alert Toast/banner in the remote PWA and send mobile Web Push when push notifications are enabled",
+        "ja": "リモート PWA に警告トースト・バナーを表示し、プッシュ有効時は Web Push を送信します",
+        "ko": "원격 PWA에 경고 토스트/배너를 표시하고 푸시가 켜져 있으면 모바일 Web Push를 전송합니다",
+        "es": "Muestra un Toast/banner de alerta en la PWA remota y envía Web Push móvil si está activado",
+        "pt": "Exibe Toast/banner de alerta no PWA remoto e envia Web Push móvel quando ativado",
+        "fr": "Affiche un Toast/bannière d'alerte dans la PWA et envoie un Web Push mobile si activé",
+        "ru": "Показывает уведомление/баннер в PWA и отправляет Web Push на телефон, если включено",
+        "it": "Mostra Toast/banner di avviso nella PWA remota e invia Web Push su mobile se abilitato"
+      }
+    },
+    {
+      "key": "quotaAlertNotifyWeb",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "用量预警通知",
+        "zh-TW": "用量預警通知",
+        "en": "Quota Alert Notifications",
+        "ja": "クォータ警告通知",
+        "ko": "할당량 경고 알림",
+        "es": "Notificaciones de alerta de cuota",
+        "pt": "Notificações de alerta de cota",
+        "fr": "Notifications d'alerte de quota",
+        "ru": "Уведомления о квотах",
+        "it": "Notifiche di avviso quota"
+      },
+      "label": {
+        "zh-CN": "通知 PC Web 控制台",
+        "zh-TW": "通知 PC Web 主控台",
+        "en": "Notify PC Web console",
+        "ja": "PC Web コンソールに通知する",
+        "ko": "PC Web 콘솔 알림",
+        "es": "Notificar a la consola PC Web",
+        "pt": "Notificar console PC Web",
+        "fr": "Notifier la console PC Web",
+        "ru": "Уведомлять консоль PC Web",
+        "it": "Notifica console PC Web"
+      },
+      "description": {
+        "zh-CN": "在 PC Web 前台展示站内预警 Toast，页面处于后台时触发浏览器系统通知",
+        "zh-TW": "在 PC Web 前台展示站內預警 Toast，頁面處於背景時觸發瀏覽器系統通知",
+        "en": "Show in-app alert Toast when PC Web is active, or browser Notification when in background",
+        "ja": "PC Web がアクティブなときはアプリ内トーストを表示し、バックグラウンド時はブラウザ通知を送信します",
+        "ko": "PC Web이 활성 상태이면 인앱 경고 토스트를, 백그라운드 상태이면 브라우저 알림을 표시합니다",
+        "es": "Muestra un Toast de alerta cuando PC Web está activo, o una notificación del navegador en segundo plano",
+        "pt": "Exibe Toast de alerta quando o PC Web está ativo ou notificação do navegador em segundo plano",
+        "fr": "Affiche un Toast d'alerte lorsque PC Web est actif, ou une notification navigateur en arrière-plan",
+        "ru": "Показывает Toast в активном PC Web или системное уведомление браузера в фоне",
+        "it": "Mostra Toast di avviso quando PC Web è attivo o notifica del browser in background"
+      }
+    },
+    {
+      "key": "quotaAlertNotifyPet",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "用量预警通知",
+        "zh-TW": "用量預警通知",
+        "en": "Quota Alert Notifications",
+        "ja": "クォータ警告通知",
+        "ko": "할당량 경고 알림",
+        "es": "Notificaciones de alerta de cuota",
+        "pt": "Notificações de alerta de cota",
+        "fr": "Notifications d'alerte de quota",
+        "ru": "Уведомления о квотах",
+        "it": "Notifiche di avviso quota"
+      },
+      "label": {
+        "zh-CN": "通知伴侣宠物（桌面/网页）",
+        "zh-TW": "通知伴侶寵物（桌面/網頁）",
+        "en": "Notify Companion Pet (Desktop & Web)",
+        "ja": "コンパニオンペットに通知する（デスクトップ/Web）",
+        "ko": "컴패니언 펫 알림(데스크톱/웹)",
+        "es": "Notificar a la mascota (Escritorio y Web)",
+        "pt": "Notificar mascote (Desktop e Web)",
+        "fr": "Notifier le compagnon (Bureau et Web)",
+        "ru": "Уведомлять питомца (рабочий стол и веб)",
+        "it": "Notifica Companion Pet (Desktop e Web)"
+      },
+      "description": {
+        "zh-CN": "在 macOS 桌面置顶宠与 PC Web 悬浮宠弹出预警气泡（优先级低于审批气泡，支持点击静默）",
+        "zh-TW": "在 macOS 桌面置頂寵與 PC Web 懸浮寵彈出預警氣泡（優先級低於審批氣泡，支援點擊靜默）",
+        "en": "Show alert bubbles on macOS desktop pet and PC Web overlay pet (lower priority than approvals, dismissible)",
+        "ja": "macOS デスクトップペットと PC Web ペットに警告バブルを表示します（承認バブルより低優先、個別消去可能）",
+        "ko": "macOS 데스크톱 펫과 PC Web 플로팅 펫에 경고 말풍선을 표시합니다(승인 말풍선보다 낮은 우선순위, 닫기 가능)",
+        "es": "Muestra burbujas de alerta en la mascota de escritorio y web (menor prioridad que aprobaciones, descartable)",
+        "pt": "Exibe balões de alerta no mascote desktop e web (prioridade menor que aprovações, dispensável)",
+        "fr": "Affiche des bulles d'alerte sur le compagnon bureau et web (priorité inférieure aux approbations, masquable)",
+        "ru": "Показывает пузырьки предупреждений на питомце macOS и веб-странице (ниже приоритета подтверждений, можно скрыть)",
+        "it": "Mostra fumetti di avviso sul pet desktop e web (priorità inferiore alle approvazioni, ignorabile)"
+      }
     }
   ]
 }

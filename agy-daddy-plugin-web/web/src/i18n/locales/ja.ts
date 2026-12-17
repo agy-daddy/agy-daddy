@@ -1357,5 +1357,13 @@ export const ja: I18nMessages = {
   'popover.quotaAccountCached': 'キャッシュ',
   'popover.quotaAccountNone': 'データなし',
   'popover.quotaAccountResetPassed': 'リセット時刻経過。切替または CLI プロファイル連携で更新',
-  'popover.quotaAccountNoSnapshot': 'このアカウントのクォータデータはありません'
+  'popover.quotaAccountNoSnapshot': 'このアカウントのクォータデータはありません',
+  'pet.quotaWarningBadge': 'クォータ警告',
+  'pet.quotaCriticalBadge': 'クォータ逼迫',
+  'quotaAlert.warningToast': '{account}クォータ警告：{pool} {window} 残り {pct}%',
+  'quotaAlert.criticalToast': '{account}クォータ逼迫：{pool} {window} 残り {pct}%',
+  'quotaAlert.localShareToast': '{account}ローカル占有率超過：{pool} {window} {pct}%',
+  'quotaAlert.notificationWarningTitle': '{account}クォータ警告 · {pool}',
+  'quotaAlert.notificationCriticalTitle': '{account}クォータ逼迫 · {pool}',
+  'quotaAlert.viewAction': 'クォータを見る'
 };

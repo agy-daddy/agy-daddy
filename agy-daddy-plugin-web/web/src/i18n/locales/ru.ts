@@ -1357,5 +1357,13 @@ export const ru: I18nMessages = {
   'popover.quotaAccountCached': 'Кэш',
   'popover.quotaAccountNone': 'Нет данных',
   'popover.quotaAccountResetPassed': 'Время сброса прошло; переключите аккаунт или привяжите CLI-профиль',
-  'popover.quotaAccountNoSnapshot': 'Нет снимка квот для этого аккаунта'
+  'popover.quotaAccountNoSnapshot': 'Нет снимка квот для этого аккаунта',
+  'pet.quotaWarningBadge': 'Мало квоты',
+  'pet.quotaCriticalBadge': 'Квота критическая',
+  'quotaAlert.warningToast': '{account}Мало квоты: {pool} {window} осталось {pct}%',
+  'quotaAlert.criticalToast': '{account}Квота критическая: {pool} {window} осталось {pct}%',
+  'quotaAlert.localShareToast': '{account}Высокая локальная доля: {pool} {window} {pct}%',
+  'quotaAlert.notificationWarningTitle': '{account}Предупреждение квоты · {pool}',
+  'quotaAlert.notificationCriticalTitle': '{account}Критическая квота · {pool}',
+  'quotaAlert.viewAction': 'Открыть квоту'
 };

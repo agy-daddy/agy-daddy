@@ -868,6 +868,11 @@ export interface I18nMessages {
   'telemetry.accountNone': string;
   'telemetry.accountResetPassed': string;
   'telemetry.accountNoSnapshot': string;
+  'quotaAlert.warningToast': string;
+  'quotaAlert.criticalToast': string;
+  'quotaAlert.localShareToast': string;
+  'quotaAlert.viewAction': string;
+  'quotaAlert.dismiss': string;
 }
 
 export type I18nKey = keyof I18nMessages;

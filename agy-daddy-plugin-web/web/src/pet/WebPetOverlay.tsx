@@ -19,6 +19,7 @@ import styles from './WebPetOverlay.module.css';
 export interface WebPetOverlayProps {
   petData: PetStateResponse | null;
   onSelectSession: (cascadeId: string) => void;
+  onOpenQuota?: () => void;
   onOpenSettings: () => void;
   onRefreshPet: () => void;
 }
@@ -46,6 +47,7 @@ function bufferToBase64(buf: ArrayBuffer): string {
 export function WebPetOverlay({
   petData,
   onSelectSession,
+  onOpenQuota,
   onOpenSettings,
   onRefreshPet,
 }: WebPetOverlayProps) {
@@ -165,6 +167,7 @@ export function WebPetOverlay({
     if (!attn) return [];
     const raw: PetAttentionItem[] = [
       ...(attn.pendingApprovals ?? []),
+      ...(attn.quotaAlerts ?? []),
       ...(attn.errors ?? []),
       ...(attn.unreadReplies ?? []),
       ...(attn.activeBubble ? [attn.activeBubble] : []),
@@ -311,14 +314,18 @@ export function WebPetOverlay({
       const remaining = notifications.filter((item) => item.id !== bubble.id);
       setSelectedBubbleId(remaining[0]?.id ?? null);
       setDismissedBubbleIds((prev) => (prev.includes(bubble.id) ? prev : [...prev, bubble.id]));
-      onSelectSession(bubble.cascadeId);
+      if (bubble.kind === 'quota-alert' && onOpenQuota) {
+        onOpenQuota();
+      } else if (bubble.cascadeId) {
+        onSelectSession(bubble.cascadeId);
+      }
       void apiClient.interactPet?.({
         action: 'bubble-click',
         bubbleId: bubble.id,
         cascadeId: bubble.cascadeId,
       }).catch(() => {});
     },
-    [notifications, onSelectSession],
+    [notifications, onOpenQuota, onSelectSession],
   );
 
   const handleBubbleDismiss = useCallback(
@@ -402,7 +409,8 @@ export function WebPetOverlay({
     activeBubble &&
       (activeBubble.priority === 'high' ||
         activeBubble.requiresAction ||
-        activeBubble.kind === 'approval'),
+        activeBubble.kind === 'approval' ||
+        (activeBubble.kind === 'quota-alert' && activeBubble.severity === 'critical')),
   );
 
   const badgeLabel =
@@ -410,9 +418,13 @@ export function WebPetOverlay({
       ? activeBubble.interactionType === 'askQuestion'
         ? t('pet.askQuestionBadge')
         : t('pet.approvalBadge')
-      : activeBubble?.kind === 'error'
-        ? t('pet.errorBadge')
-        : t('pet.replyBadge');
+      : activeBubble?.kind === 'quota-alert'
+        ? activeBubble.severity === 'critical'
+          ? t('pet.quotaCriticalBadge')
+          : t('pet.quotaWarningBadge')
+        : activeBubble?.kind === 'error'
+          ? t('pet.errorBadge')
+          : t('pet.replyBadge');
 
   const statusText =
     petState.motion.animState === 'sleeping'
@@ -450,11 +462,14 @@ export function WebPetOverlay({
             className={`${styles.bubbleCard} ${
               isImportant
                 ? styles.bubbleCardImportant
-                : activeBubble.kind === 'error'
-                  ? styles.bubbleCardError
-                  : ''
+                : activeBubble.kind === 'quota-alert'
+                  ? styles.bubbleCardWarning
+                  : activeBubble.kind === 'error'
+                    ? styles.bubbleCardError
+                    : ''
             }`}
             data-testid="web-pet-bubble"
+            data-bubble-kind={activeBubble.kind}
             role="button"
             tabIndex={0}
             aria-label={`${activeBubble.sessionTitle || activeBubble.cascadeId}: ${activeBubble.summary}`}
@@ -476,9 +491,13 @@ export function WebPetOverlay({
                   className={`${styles.bubbleBadge} ${
                     activeBubble.kind === 'approval'
                       ? styles.bubbleBadgeApproval
-                      : activeBubble.kind === 'error'
-                        ? styles.bubbleBadgeError
-                        : ''
+                      : activeBubble.kind === 'quota-alert'
+                        ? activeBubble.severity === 'critical'
+                          ? styles.bubbleBadgeError
+                          : styles.bubbleBadgeWarning
+                        : activeBubble.kind === 'error'
+                          ? styles.bubbleBadgeError
+                          : ''
                   }`}
                 >
                   {badgeLabel}

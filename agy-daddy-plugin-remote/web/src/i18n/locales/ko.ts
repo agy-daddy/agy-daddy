@@ -821,5 +821,10 @@ export const ko: I18nMessages = {
   'telemetry.accountCached': '캐시됨',
   'telemetry.accountNone': '데이터 없음',
   'telemetry.accountResetPassed': '초기화 시간 경과. 계정 전환 또는 CLI 프로필 연결 필요',
-  'telemetry.accountNoSnapshot': '이 계정의 할당량 스냅샷이 없습니다'
+  'telemetry.accountNoSnapshot': '이 계정의 할당량 스냅샷이 없습니다',
+  'quotaAlert.warningToast': '{account}할당량 경고: {pool} {window} {pct}% 남음',
+  'quotaAlert.criticalToast': '{account}할당량 긴급: {pool} {window} {pct}% 남음',
+  'quotaAlert.localShareToast': '{account}로컬 점유율 초과: {pool} {window} {pct}%',
+  'quotaAlert.viewAction': '보기',
+  'quotaAlert.dismiss': '닫기'
 };

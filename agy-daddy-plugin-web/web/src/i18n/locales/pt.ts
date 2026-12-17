@@ -1357,5 +1357,13 @@ export const pt: I18nMessages = {
   'popover.quotaAccountCached': 'Em cache',
   'popover.quotaAccountNone': 'Sem dados',
   'popover.quotaAccountResetPassed': 'Reinício passado; troque de conta ou vincule um perfil CLI',
-  'popover.quotaAccountNoSnapshot': 'Sem dados de cota para esta conta'
+  'popover.quotaAccountNoSnapshot': 'Sem dados de cota para esta conta',
+  'pet.quotaWarningBadge': 'Alerta de cota',
+  'pet.quotaCriticalBadge': 'Cota crítica',
+  'quotaAlert.warningToast': '{account}Cota baixa: {pool} {window} {pct}% restante',
+  'quotaAlert.criticalToast': '{account}Cota crítica: {pool} {window} {pct}% restante',
+  'quotaAlert.localShareToast': '{account}Cota local alta: {pool} {window} {pct}%',
+  'quotaAlert.notificationWarningTitle': '{account}Alerta de cota · {pool}',
+  'quotaAlert.notificationCriticalTitle': '{account}Cota crítica · {pool}',
+  'quotaAlert.viewAction': 'Ver cota'
 };

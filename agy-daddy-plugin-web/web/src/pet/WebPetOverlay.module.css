@@ -59,6 +59,13 @@
   border-color: var(--status-danger);
 }
 
+.bubbleCardWarning {
+  border-color: var(--status-warning);
+  box-shadow:
+    inset 3px 0 0 var(--status-warning),
+    var(--shadow-md);
+}
+
 .bubbleHeader {
   display: flex;
   align-items: center;
@@ -128,6 +135,11 @@
 .bubbleBadgeError {
   background: var(--status-danger-soft);
   color: var(--status-danger);
+}
+
+.bubbleBadgeWarning {
+  background: var(--status-warning-soft);
+  color: var(--status-warning);
 }
 
 .bubbleIgnoreBtn {

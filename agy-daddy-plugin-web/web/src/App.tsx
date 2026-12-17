@@ -18,6 +18,7 @@ import {
   type ConnectionStatus,
   type HostAdminTab,
 } from './host-admin/TopbarCapsules';
+import type { TopbarPopoverKind } from './host-admin/TopbarPopover';
 import { WriteConfirmModal } from './host-admin/WriteConfirmModal';
 import { formatSessionTitle, normalizeLocale, useI18n, type TranslateFn } from './i18n';
 import { ThreeColumnShell } from './layout/ThreeColumnShell';
@@ -55,6 +56,7 @@ import type {
   ProjectGroup,
   ProjectItem,
   QueuedMessage,
+  QuotaAlertItem,
   RemoteProvisionJob,
   RemoteStatusResponse,
   SessionDetail,
@@ -632,6 +634,11 @@ export function App() {
 
   const [topbarPanels, setTopbarPanels] = useState<TopbarPanels | null>(null);
   const [topbarLoading, setTopbarLoading] = useState<boolean>(true);
+  const [quotaAlerts, setQuotaAlerts] = useState<QuotaAlertItem[]>([]);
+  const [openTopbarPopoverReq, setOpenTopbarPopoverReq] = useState<{
+    key: TopbarPopoverKind;
+    nonce: number;
+  } | null>(null);
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatusResponse | null>(null);
   const [remoteLoading, setRemoteLoading] = useState<boolean>(true);
   const [webAccessStatus, setWebAccessStatus] = useState<WebAccessStatusResponse | null>(null);
@@ -917,6 +924,9 @@ export function App() {
           ...res.panels,
           context: sanitizeContextSlotForSession(res.panels.context, targetCascadeId),
         });
+        if (Array.isArray(res.quotaAlerts)) {
+          setQuotaAlerts(res.quotaAlerts.filter((item) => item && item.id && item.channels?.web !== false));
+        }
       } catch {
         // Topbar panels soft-degrade cleanly when unavailable
       } finally {
@@ -1355,6 +1365,9 @@ export function App() {
             quota: topbarVal.panels.quota,
           }));
         }
+        if (Array.isArray(topbarVal.quotaAlerts)) {
+          setQuotaAlerts(topbarVal.quotaAlerts.filter((item) => item && item.id && item.channels?.web !== false));
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -1737,6 +1750,54 @@ export function App() {
           }
           return;
         }
+        if (ev.topic === 'quota:alert@1') {
+          const al =
+            ev.payload && typeof ev.payload === 'object'
+              ? (ev.payload as Record<string, unknown>)
+              : null;
+          if (!al || typeof al.id !== 'string' || !al.id) return;
+          const channels = al.channels && typeof al.channels === 'object'
+            ? (al.channels as Record<string, unknown>)
+            : null;
+          if (channels && channels.web === false) return;
+          const translate = tRef.current;
+          const isCrit = al.severity === 'critical';
+          const poolName = String(al.poolTitle || al.poolId || 'Quota');
+          const winLabel = al.windowKey === 'weekly' ? 'Week' : '5h';
+          const accountPrefix = typeof al.accountLabel === 'string' && al.accountLabel
+            ? `[${al.accountLabel}] `
+            : '';
+          const title = translate(isCrit ? 'quotaAlert.criticalTitle' : 'quotaAlert.warningTitle', {
+            pool: `${accountPrefix}${poolName} (${winLabel})`,
+          });
+          const isLocalShare = al.kind === 'local_share_high';
+          const body = translate(isLocalShare ? 'quotaAlert.localShareBody' : 'quotaAlert.remainingBody', {
+            percent: Number(isLocalShare ? al.usedPercent : al.remainingPercent) || 0,
+            threshold: Number(al.threshold) || 0,
+          });
+          const openQuotaPopover = () => {
+            setOpenTopbarPopoverReq((prev) => ({
+              key: 'quota',
+              nonce: (prev?.nonce ?? 0) + 1,
+            }));
+          };
+          setQuotaAlerts((prev) => {
+            const nextItem = al as unknown as QuotaAlertItem;
+            return [nextItem, ...prev.filter((item) => item.id !== nextItem.id)];
+          });
+          showSidebarToast(`${title} · ${body}`, {
+            actionLabel: translate('quotaAlert.viewAction'),
+            onAction: openQuotaPopover,
+          });
+          notificationManagerRef.current?.notify({
+            id: `quota-alert:${al.id}`,
+            title,
+            body,
+            tag: `agy-quota-alert-${al.id}`,
+            onClick: openQuotaPopover,
+          });
+          return;
+        }
         if (ev.topic === 'host:worktree-sessions-changed@1') {
           const val =
             ev.payload && typeof ev.payload === 'object'
@@ -2047,6 +2108,21 @@ export function App() {
               setSidebarWorktreeBasePath(pSettings.worktreeBasePath.trim());
             }
           }
+          return;
+        }
+        if (patch.key === 'state:quota.alerts@1') {
+          const valObj =
+            patch.value && typeof patch.value === 'object'
+              ? (patch.value as Record<string, unknown>)
+              : null;
+          const rawList = Array.isArray(valObj?.alerts)
+            ? (valObj.alerts as QuotaAlertItem[])
+            : Array.isArray(patch.value)
+              ? (patch.value as QuotaAlertItem[])
+              : [];
+          setQuotaAlerts(
+            rawList.filter((item) => item && typeof item.id === 'string' && item.id && item.channels?.web !== false),
+          );
           return;
         }
         const match = /^state:(context|usage|quota)\.(snapshot|status|summary)@1$/.exec(patch.key);
@@ -3799,6 +3875,12 @@ export function App() {
               onStopTask={handleStopTask}
               onSelectTaskSession={(sid) => handleSelectSession(sid)}
               focusedTaskRequest={focusedTaskRequest}
+              openPopoverRequest={openTopbarPopoverReq}
+              quotaAlerts={quotaAlerts}
+              onDismissQuotaAlert={(alertId) => {
+                setQuotaAlerts((prev) => prev.filter((item) => item.id !== alertId));
+                void apiClient.dismissQuotaAlert?.(alertId).catch(() => {});
+              }}
               onRefreshSession={
                 activeSessionId ? () => void loadSessionDetail(activeSessionId) : undefined
               }
@@ -4603,6 +4685,12 @@ export function App() {
           <LazyWebPetOverlay
             petData={petData}
             onSelectSession={handleSelectSession}
+            onOpenQuota={() =>
+              setOpenTopbarPopoverReq((prev) => ({
+                key: 'quota',
+                nonce: (prev?.nonce ?? 0) + 1,
+              }))
+            }
             onOpenSettings={() => handleOpenAdmin('plugins', 'agy-daddy.pet')}
             onRefreshPet={refreshPet}
           />

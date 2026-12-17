@@ -4242,6 +4242,22 @@ class MobileRemoteServer {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/v1/quota/alerts/dismiss') {
+      const body = await readJsonBody(req);
+      const alertId = String(body?.id || body?.alertId || '').trim();
+      if (!alertId) {
+        sendJson(res, 400, { ok: false, error: 'ALERT_ID_REQUIRED' });
+        return;
+      }
+      if (typeof h.dismissQuotaAlert === 'function') {
+        const result = await h.dismissQuotaAlert({ alertId, req, channel, clientId, permissionLevel });
+        sendResult(res, result);
+        return;
+      }
+      sendJson(res, 503, { ok: false, error: 'QUOTA_SERVICE_UNAVAILABLE' });
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/v1/tasks') {
       const sessionId = (urlObj.searchParams.get('sessionId') || '').trim();
       const project = (urlObj.searchParams.get('project') || '').trim();

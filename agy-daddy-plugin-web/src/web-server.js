@@ -3118,6 +3118,21 @@ class WebServer {
         return;
       }
 
+      if (method === 'POST' && pathname === '/api/v1/quota/alerts/dismiss') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const alertId = String(body?.id || body?.alertId || '').trim();
+        if (!alertId) {
+          sendJson(res, 400, { ok: false, error: 'ALERT_ID_REQUIRED' });
+          return;
+        }
+        const result = typeof proxy.dismissQuotaAlert === 'function'
+          ? await proxy.dismissQuotaAlert(alertId)
+          : { ok: false, statusCode: 503, error: 'QUOTA_SERVICE_UNAVAILABLE' };
+        sendActionResult(res, result);
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/v1/remote/status') {
         const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
         const result = await proxy.getRemoteStatus();

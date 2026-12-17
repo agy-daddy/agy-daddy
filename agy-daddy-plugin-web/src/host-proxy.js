@@ -1240,10 +1240,45 @@ function createHostProxy({ host, commands } = {}) {
     const entries = await Promise.all(
       TOPBAR_PANELS.map(async (name) => [name, await fetchTopbarPanel(name, options)])
     );
+    let quotaAlerts = [];
+    if (host?.state && typeof host.state.get === 'function') {
+      try {
+        const rawAlerts = unwrapStateEntry(host.state.get('state:quota.alerts@1'));
+        const list = Array.isArray(rawAlerts?.alerts)
+          ? rawAlerts.alerts
+          : (Array.isArray(rawAlerts) ? rawAlerts : []);
+        quotaAlerts = list.filter((item) => item && typeof item === 'object' && item.id && item.channels?.web !== false);
+      } catch {
+        // Soft-ignore state read failures
+      }
+    }
     return {
       ok: true,
-      panels: Object.fromEntries(entries)
+      panels: Object.fromEntries(entries),
+      quotaAlerts
     };
+  }
+
+  async function dismissQuotaAlert(alertId) {
+    const cleanId = String(alertId || '').trim();
+    if (!cleanId) {
+      return { ok: false, statusCode: 400, error: 'ALERT_ID_REQUIRED' };
+    }
+    if (!host?.services || typeof host.services.call !== 'function') {
+      return { ok: false, statusCode: 503, error: 'QUOTA_SERVICE_UNAVAILABLE' };
+    }
+    try {
+      const res = await host.services.call('quota', 'dismissAlert', [{ id: cleanId }], { optional: true });
+      if (res && res.ok === true && 'value' in res && isPlainObject(res.value)) {
+        return { ok: true, ...res.value };
+      }
+      if (isPlainObject(res) && res.ok !== false && res.unavailable !== true) {
+        return { ok: true, ...res };
+      }
+      return { ok: false, statusCode: 503, error: res?.error || 'QUOTA_SERVICE_UNAVAILABLE' };
+    } catch (err) {
+      return { ok: false, statusCode: 503, error: err?.message || 'QUOTA_SERVICE_UNAVAILABLE' };
+    }
   }
 
   async function callOptionalRemoteService(methodName) {
@@ -2090,6 +2125,7 @@ function localExportMarkdown(events = [], opts = {}) {
     getHostUpdateSettings,
     setHostUpdateSettings,
     getTopbar,
+    dismissQuotaAlert,
     getRemoteStatus,
     getComposerState,
     getComposerDispatchMode,

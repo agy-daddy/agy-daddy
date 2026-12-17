@@ -13,6 +13,7 @@ export interface SseClientCallbacks {
   onProjectJob?: (payload: Record<string, unknown>) => void;
   onApprovalRequested?: (payload: Record<string, unknown>) => void;
   onApprovalResolved?: (payload: Record<string, unknown>) => void;
+  onQuotaAlert?: (payload: Record<string, unknown>) => void;
   onAuthRevoked?: (payload: Record<string, unknown>) => void;
 }
 
@@ -186,6 +187,7 @@ export class RemoteSseClient {
     bind('project.job', (d) => this.callbacks.onProjectJob?.(d));
     bind('approval.requested', (d) => this.callbacks.onApprovalRequested?.(d));
     bind('approval.resolved', (d) => this.callbacks.onApprovalResolved?.(d));
+    bind('quota.alert', (d) => this.callbacks.onQuotaAlert?.(d));
     bind('auth.revoked', (d) => {
       this.disconnect();
       this.callbacks.onAuthRevoked?.(d);

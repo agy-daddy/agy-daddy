@@ -3659,6 +3659,10 @@ async function activate(host) {
       const composerBootDispatch = composerSnapForBoot?.settings?.dispatchMode === 'queue' || composerSnapForBoot?.settings?.dispatchMode === 'steer'
         ? composerSnapForBoot.settings.dispatchMode
         : null;
+      const quotaAlertsSnapForBoot = unwrapStateEntry(host.state?.get?.('state:quota.alerts@1'));
+      const quotaAlertsForBoot = Array.isArray(quotaAlertsSnapForBoot?.alerts)
+        ? quotaAlertsSnapForBoot.alerts.filter((item) => item && item.id && item.channels?.pwa !== false)
+        : [];
       return {
         ok: true,
         channel,
@@ -3713,6 +3717,7 @@ async function activate(host) {
         },
         voiceSupported: false,
         runningTasksCount: snap.runningTasksCount ?? 0,
+        quotaAlerts: quotaAlertsForBoot,
         telemetry: { panels: snap.panels, runningTasksCount: snap.runningTasksCount ?? 0, channel }
       };
     },
@@ -4618,6 +4623,17 @@ async function activate(host) {
         return { ok: true, commandId, result: res?.ok ? res.value : { ok: false, error: res?.error || 'QUOTA_UNAVAILABLE' } };
       }
       return { ok: false, statusCode: 403, error: 'COMMAND_FORBIDDEN_ON_MOBILE', commandId };
+    },
+    async dismissQuotaAlert({ alertId }) {
+      const cleanId = String(alertId || '').trim();
+      if (!cleanId) {
+        return { ok: false, statusCode: 400, error: 'ALERT_ID_REQUIRED' };
+      }
+      const res = await callServiceWithTimeout(host, 'quota', 'dismissAlert', [{ id: cleanId }], 3000);
+      if (res?.ok && res.value && typeof res.value === 'object') {
+        return { ok: true, ...res.value };
+      }
+      return { ok: false, statusCode: 503, error: res?.error || 'QUOTA_SERVICE_UNAVAILABLE' };
     }
   };
 
@@ -5360,6 +5376,44 @@ async function activate(host) {
     const enriched = enrichApprovalRecord(payload, latestWorktreeSessions);
     sseBroker.emit('approval.resolved', { approval: enriched });
   });
+  const stopQuotaAlertsStateSub = host.state?.subscribe?.('state:quota.alerts@1', (rawVal) => {
+    sseBroker.emit('state.patch', {
+      key: 'state:quota.alerts@1',
+      value: unwrapStateEntry(rawVal)
+    });
+  });
+  const stopQuotaAlertSub = host.events?.on?.('quota:alert@1', (payload) => {
+    if (!isPlainObject(payload)) return;
+    if (payload.channels && payload.channels.pwa === false) return;
+    sseBroker.emit('quota.alert', { alert: payload });
+    if (config.enablePushNotifications !== false) {
+      const badgeEnabled = config.enableAppBadge !== false;
+      const severityLabel = payload.severity === 'critical' ? '额度告急' : '额度预警';
+      const accountPrefix = payload.accountLabel ? `[${payload.accountLabel}] ` : '';
+      const poolName = payload.poolTitle || payload.poolId || 'Quota';
+      const winLabel = payload.windowKey === 'weekly' ? 'Week' : '5h';
+      const title = `${accountPrefix}${severityLabel} · ${poolName} (${winLabel})`;
+      const countdown = payload.countdownText ? ` · ${payload.countdownText}` : '';
+      const body = payload.kind === 'local_share_high'
+        ? `本机占比 ${payload.usedPercent}%（≥ ${payload.threshold}%）${countdown}`
+        : `剩余 ${payload.remainingPercent}%（≤ ${payload.threshold}%）${countdown}`;
+      void webPush.sendNotification({
+        type: 'quota_alert',
+        alertId: payload.id,
+        severity: payload.severity,
+        kind: payload.kind,
+        poolId: payload.poolId,
+        windowKey: payload.windowKey,
+        url: '/?enter=1&sheet=telemetry&tab=quota',
+        title,
+        body,
+        tag: `agy-quota-alert-${payload.id}`,
+        badgeEnabled,
+        badgeCount: badgeEnabled ? 1 : 0,
+        unreadCount: badgeEnabled ? 1 : 0
+      }).catch(() => {});
+    }
+  });
   const stopStatusRoute = await host.bridge.registerRoute('/status', async () => {
     await refreshPcWebStatus();
     return serviceMethods.getStatus();
@@ -5484,6 +5538,8 @@ async function activate(host) {
     stopApprovalsStateSub,
     stopApprovalRequestedSub,
     stopApprovalResolvedSub,
+    stopQuotaAlertsStateSub,
+    stopQuotaAlertSub,
     stopWorktreeSub,
     () => { sessionOrgStore.dispose(); },
     () => { remoteProvisioner.dispose(); },

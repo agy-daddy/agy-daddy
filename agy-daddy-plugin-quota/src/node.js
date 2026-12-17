@@ -28,6 +28,10 @@ const {
   formatShareWeights,
   createQuotaCycleTracker
 } = require('./quota-cycle');
+const {
+  normalizeAlertSettings,
+  createQuotaAlertEngine
+} = require('./quota-alert-engine');
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
@@ -43,10 +47,13 @@ const MAX_RETRY_AFTER_MS = 3600000;
 const LOW_FREQ_INACTIVE_REFRESH_MS = 15 * 60 * 1000;
 const RPC_TIMEOUT_MS = 8000;
 const STATE_KEY = 'state:quota.snapshot@1';
+const ALERTS_STATE_KEY = 'state:quota.alerts@1';
+const ALERT_EVENT_TOPIC = 'quota:alert@1';
 const LOCALE_STATE_KEY = 'state:host.locale@1';
 const STORAGE_SNAPSHOT_FILE = 'latest-snapshot.json';
 const STORAGE_CONSENT_FILE = 'cli-consent.json';
 const STORAGE_CYCLE_FILE = 'quota-cycle-state.json';
+const STORAGE_ALERTS_FILE = 'quota-alerts-state.json';
 
 let disposers = [];
 
@@ -95,7 +102,6 @@ function normalizeQuotaSettings(raw = {}) {
     hiddenModels: normalizeHiddenModels(src.hiddenModels),
     modelShortcuts: serializeModelShortcuts(src.modelShortcuts),
     enableLocalQuotaShare: src.enableLocalQuotaShare === true,
-    localShareAlertThreshold: normalizeShareAlertThreshold(src.localShareAlertThreshold),
     localShareWeights: formatShareWeights(src.localShareWeights),
     showAllVaultAccounts: src.showAllVaultAccounts !== false,
     cliProfileRoots: typeof src.cliProfileRoots === 'string' && src.cliProfileRoots.trim()
@@ -103,7 +109,9 @@ function normalizeQuotaSettings(raw = {}) {
       : DEFAULT_CLI_PROFILE_ROOTS,
     inactiveAccountRefreshMode: ['manual', 'on_open', 'low_freq'].includes(src.inactiveAccountRefreshMode)
       ? src.inactiveAccountRefreshMode
-      : 'on_open'
+      : 'on_open',
+    ...normalizeAlertSettings(src),
+    localShareAlertThreshold: normalizeShareAlertThreshold(src.localShareAlertThreshold)
   };
 }
 
@@ -220,6 +228,7 @@ async function activate(host, options = {}) {
   let activeCliAbortController = null;
   let cachedHostLocale = '';
   const cycleTracker = createQuotaCycleTracker();
+  const alertEngine = createQuotaAlertEngine();
 
   /** @param {string} [explicitLocale] */
   function resolveNodeLocale(explicitLocale) {
@@ -484,7 +493,54 @@ async function activate(host, options = {}) {
   function persistSnapshot(snapshot) {
     if (disposed) return Promise.resolve(false);
     try { host.state?.set?.(STATE_KEY, snapshot); } catch {}
+    evaluateAlertsForSnapshot(snapshot, nowFn());
     return persistSnapshotIfChanged(snapshot).catch(() => false);
+  }
+
+  async function readAlertsState() {
+    if (typeof host.storage?.readJson !== 'function') return null;
+    try {
+      return await host.storage.readJson(STORAGE_ALERTS_FILE);
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeAlertsState() {
+    const storageAny = /** @type {any} */ (host.storage);
+    if (typeof storageAny?.writeJsonAsync === 'function') {
+      await storageAny.writeJsonAsync(STORAGE_ALERTS_FILE, alertEngine.serialize()).catch(() => {});
+      return;
+    }
+    if (typeof host.storage?.writeJson === 'function') {
+      await Promise.resolve(host.storage.writeJson(STORAGE_ALERTS_FILE, alertEngine.serialize())).catch(() => {});
+    }
+  }
+
+  function publishAlertsState(activeAlerts, nowMs = nowFn()) {
+    try {
+      host.state?.set?.(ALERTS_STATE_KEY, {
+        alerts: activeAlerts,
+        updatedAt: nowMs
+      });
+    } catch {}
+  }
+
+  function evaluateAlertsForSnapshot(snapshot, nowMs = nowFn()) {
+    if (disposed) return;
+    if (!snapshot && currentSettings.enableQuotaAlerts) return;
+    const result = alertEngine.evaluate(snapshot, currentSettings, nowMs);
+    if (result.emittedAlerts.length > 0) {
+      for (const alert of result.emittedAlerts) {
+        try {
+          host.events?.emit?.(ALERT_EVENT_TOPIC, alert);
+        } catch {}
+      }
+    }
+    if (result.stateChanged || result.emittedAlerts.length > 0) {
+      publishAlertsState(result.activeAlerts, nowMs);
+      void writeAlertsState().catch(() => {});
+    }
   }
 
   function buildBackoffSnapshot(nowMs, sourceOverride, localeOverride) {
@@ -594,6 +650,10 @@ async function activate(host, options = {}) {
   if (storedCycleState) {
     cycleTracker.importState(storedCycleState);
   }
+  const storedAlertsState = await readAlertsState();
+  if (storedAlertsState) {
+    alertEngine.hydrate(storedAlertsState);
+  }
   const storedConsentAt = await readConsentState();
   if (storedConsentAt) {
     if (currentSettings.quotaUsageEnabled) {
@@ -623,6 +683,9 @@ async function activate(host, options = {}) {
     if (restored && restored.backoffUntilMs > initNowMs) {
       backoffState = restored;
     }
+  }
+  if (alertEngine.getActiveAlerts().length > 0) {
+    publishAlertsState(alertEngine.getActiveAlerts(), initNowMs);
   }
 
   const stopVaultSub = typeof host.state?.subscribe === 'function'
@@ -1120,6 +1183,23 @@ async function activate(host, options = {}) {
         source: latestSnapshot?.source || (isCliActive() ? 'cli' : 'rpc'),
         cliStatus: latestSnapshot?.cliStatus || null
       };
+    },
+    async getAlerts() {
+      return {
+        ok: true,
+        alerts: alertEngine.getActiveAlerts()
+      };
+    },
+    async dismissAlert(idOrBody) {
+      const id = typeof idOrBody === 'string'
+        ? idOrBody.trim()
+        : String(idOrBody?.id || idOrBody?.alertId || '').trim();
+      const res = alertEngine.dismissAlert(id);
+      if (res.dismissed) {
+        publishAlertsState(res.activeAlerts, nowFn());
+        await writeAlertsState();
+      }
+      return { ok: true, ...res };
     }
   };
 
@@ -1245,6 +1325,12 @@ async function activate(host, options = {}) {
             cliConsent: getConsentMeta()
           };
           try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
+        }
+
+        if (isValidQuotaSnapshot(latestSnapshot)) {
+          evaluateAlertsForSnapshot(latestSnapshot, nowFn());
+        } else if (!currentSettings.enableQuotaAlerts) {
+          evaluateAlertsForSnapshot(null, nowFn());
         }
       })
     : () => {};
@@ -1505,6 +1591,13 @@ async function activate(host, options = {}) {
   const stopCycleCalibrateRoute = await host.bridge.registerRoute('/cycle-calibrate', async (body) => await handleCycleCalibrateRoute(body || {}));
   const stopCycleResetRoute = await host.bridge.registerRoute('/cycle-reset', async (body) => await handleCycleResetRoute(body || {}));
   const stopCycleActivityRoute = await host.bridge.registerRoute('/cycle-activity', async (body) => await handleCycleActivityRoute(body || {}));
+  const stopAlertsRoute = await host.bridge.registerRoute('/alerts', async () => ({
+    ok: true,
+    alerts: alertEngine.getActiveAlerts()
+  }));
+  const stopAlertsDismissRoute = await host.bridge.registerRoute('/alerts/dismiss', async (/** @type {any} */ body) => (
+    await serviceMethods.dismissAlert(body)
+  ));
 
   syncLowFreqRefreshTimer();
 
@@ -1528,7 +1621,9 @@ async function activate(host, options = {}) {
     stopCycleStatusRoute,
     stopCycleCalibrateRoute,
     stopCycleResetRoute,
-    stopCycleActivityRoute
+    stopCycleActivityRoute,
+    stopAlertsRoute,
+    stopAlertsDismissRoute
   );
 }
 

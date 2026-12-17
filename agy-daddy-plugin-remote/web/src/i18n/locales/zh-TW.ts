@@ -822,5 +822,11 @@ export const zhTW: I18nMessages = {
     'telemetry.accountCached': '快取',
     'telemetry.accountNone': '無快照',
     'telemetry.accountResetPassed': '已過重置時間，切號或綁定 CLI Profile 重新整理',
-    'telemetry.accountNoSnapshot': '此帳號暫無配額快照'
-  };
+    'telemetry.accountNoSnapshot': '此帳號暫無配額快照',
+  'quotaAlert.viewAction': '檢視配額',
+  'quotaAlert.warningTitle': '額度預警 · {pool}',
+  'quotaAlert.criticalTitle': '額度告急 · {pool}',
+  'quotaAlert.remainingBody': '剩餘 {percent}%（≤ {threshold}%）',
+  'quotaAlert.localShareBody': '本機佔比 {percent}%（≥ {threshold}%）',
+  'quotaAlert.dismiss': '忽略'
+};

@@ -1664,9 +1664,29 @@ export interface TopbarPanels {
   [key: string]: TopbarPanelSlot;
 }
 
+export interface QuotaAlertItem {
+  id: string;
+  kind: 'quota_low' | 'local_share_high' | string;
+  severity: 'warning' | 'critical' | string;
+  accountId?: string;
+  accountLabel?: string;
+  poolId?: string;
+  poolTitle?: string;
+  windowKey?: '5h' | 'weekly' | string;
+  remainingPercent?: number | null;
+  usedPercent?: number | null;
+  threshold?: number | null;
+  resetTimeText?: string;
+  countdownText?: string;
+  channels?: { pwa?: boolean; web?: boolean; pet?: boolean };
+  triggeredAt?: number;
+  cycleKey?: string;
+}
+
 export interface TopbarResponse {
   ok: boolean;
   panels: TopbarPanels;
+  quotaAlerts?: QuotaAlertItem[];
 }
 
 export interface ComposerQuickPrompt {
@@ -2059,13 +2079,26 @@ export type PetRoamMode = 'none' | 'bottom-edge' | 'screen-edges' | 'free-workar
 
 export interface PetAttentionItem {
   id: string;
-  kind: 'approval' | 'reply' | 'error';
+  kind: 'approval' | 'quota-alert' | 'reply' | 'error';
   cascadeId: string;
   sessionTitle: string;
   stepIndex?: number;
   interactionType?: string;
   requiresAction?: boolean;
   priority?: 'high' | 'normal';
+  severity?: 'warning' | 'critical';
+  alertKind?: 'quota_low' | 'local_share_high' | string;
+  badge?: string;
+  poolId?: string;
+  poolTitle?: string;
+  windowKey?: '5h' | 'weekly' | string;
+  remainingPercent?: number | null;
+  usedPercent?: number | null;
+  threshold?: number | null;
+  accountId?: string;
+  accountLabel?: string;
+  countdownText?: string;
+  resetTimeText?: string;
   summary: string;
   timestamp?: number;
   createdAt?: number;
@@ -2096,6 +2129,7 @@ export interface PetBusState {
   };
   attention: {
     pendingApprovals: PetAttentionItem[];
+    quotaAlerts?: PetAttentionItem[];
     unreadReplies: PetAttentionItem[];
     errors?: PetAttentionItem[];
     activeBubble: PetAttentionItem | null;

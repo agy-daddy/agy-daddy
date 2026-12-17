@@ -1,6 +1,7 @@
 // @ts-check
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { getBuiltinThemes, getBuiltinThemeById } = require('./shared/themes');
 const { mapTpsToMotion, createSpeedSmoother } = require('./shared/pet-rig-evaluator');
@@ -46,15 +47,131 @@ function getCustomThemesDir(host) {
   return path.join(stateDir, 'plugin-data', host.pluginId, 'custom-themes');
 }
 
-function buildOrderedAttentionQueue(pendingApprovals = [], errors = [], unreadReplies = []) {
+function buildOrderedAttentionQueue(pendingApprovals = [], quotaAlerts = [], errors = [], unreadReplies = []) {
   const seen = new Set();
   const queue = [];
-  for (const item of [...pendingApprovals, ...errors, ...unreadReplies]) {
+  const sortedQuotaAlerts = [...(Array.isArray(quotaAlerts) ? quotaAlerts : [])].sort((a, b) => {
+    const rankA = a?.severity === 'critical' ? 0 : 1;
+    const rankB = b?.severity === 'critical' ? 0 : 1;
+    return rankA - rankB;
+  });
+  for (const item of [...pendingApprovals, ...sortedQuotaAlerts, ...errors, ...unreadReplies]) {
     if (!item || !item.id || seen.has(item.id)) continue;
     seen.add(item.id);
     queue.push(item);
   }
   return queue;
+}
+
+const PET_LOCALES_DIR = path.resolve(__dirname, '..', 'locales');
+/** @type {Map<string, Record<string, string>>} */
+const petLocaleCache = new Map();
+
+/** @param {any} raw */
+function normalizePetLocale(raw) {
+  const val = typeof raw === 'string'
+    ? raw
+    : (raw && typeof raw === 'object' ? String(raw.bcp47 || raw.locale || raw.lang || '') : '');
+  const clean = String(val || '').trim();
+  if (!clean) return 'zh-CN';
+  const lower = clean.toLowerCase();
+  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant' || lower.startsWith('zh-hant-')) return 'zh-TW';
+  if (lower === 'zh' || lower === 'zh-cn' || lower === 'zh-hans' || lower.startsWith('zh-')) return 'zh-CN';
+  const base = lower.split('-')[0];
+  return base || 'en';
+}
+
+/** @param {string} locale */
+function loadPetLocaleDict(locale) {
+  const norm = normalizePetLocale(locale);
+  if (petLocaleCache.has(norm)) {
+    return /** @type {Record<string, string>} */ (petLocaleCache.get(norm));
+  }
+  const candidates = Array.from(new Set([norm, 'en', 'zh-CN']));
+  for (const code of candidates) {
+    const filePath = path.join(PET_LOCALES_DIR, `${code}.json`);
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (parsed && typeof parsed === 'object') {
+          petLocaleCache.set(norm, parsed);
+          return parsed;
+        }
+      }
+    } catch {}
+  }
+  return {};
+}
+
+/**
+ * @param {string} locale
+ * @param {string} key
+ * @param {Record<string, string | number>} [vars]
+ * @param {string} [fallback]
+ */
+function tPet(locale, key, vars = {}, fallback = '') {
+  const dict = loadPetLocaleDict(locale);
+  let template = typeof dict[key] === 'string' && dict[key] ? dict[key] : fallback;
+  for (const [k, v] of Object.entries(vars)) {
+    template = template.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+  }
+  return template;
+}
+
+function formatQuotaAlertTitle(alert, locale = 'zh-CN') {
+  const pool = String(alert?.poolTitle || alert?.poolId || 'Quota').trim();
+  const win = alert?.windowKey === 'weekly'
+    ? tPet(locale, 'quotaAlert.windowWeekly', {}, 'Week')
+    : tPet(locale, 'quotaAlert.window5h', {}, '5h');
+  const account = String(alert?.accountLabel || '').trim();
+  const base = `${pool} (${win})`;
+  return account ? `[${account}] ${base}` : base;
+}
+
+function formatQuotaAlertSummary(alert, locale = 'zh-CN') {
+  const countdown = alert?.countdownText ? ` · ${alert.countdownText}` : '';
+  if (alert?.kind === 'local_share_high') {
+    const text = tPet(
+      locale,
+      'quotaAlert.localShareSummary',
+      { percent: alert.usedPercent ?? '--', threshold: alert.threshold ?? '--' },
+      `Local share ${alert.usedPercent ?? '--'}% (≥${alert.threshold ?? '--'}%)`
+    );
+    return `${text}${countdown}`;
+  }
+  const text = tPet(
+    locale,
+    'quotaAlert.remainingSummary',
+    { percent: alert?.remainingPercent ?? '--', threshold: alert?.threshold ?? '--' },
+    `${alert?.remainingPercent ?? '--'}% remaining (≤${alert?.threshold ?? '--'}%)`
+  );
+  return `${text}${countdown}`;
+}
+
+function toPetQuotaAlertItem(alert, locale = 'zh-CN') {
+  const isCritical = alert?.severity === 'critical';
+  return {
+    id: String(alert.id),
+    kind: 'quota-alert',
+    severity: isCritical ? 'critical' : 'warning',
+    alertKind: alert.kind || 'quota_low',
+    cascadeId: `quota:${alert.accountId || 'default'}:${alert.poolId || 'pool'}`,
+    sessionTitle: formatQuotaAlertTitle(alert, locale),
+    summary: formatQuotaAlertSummary(alert, locale),
+    priority: isCritical ? 'high' : 'normal',
+    requiresAction: isCritical,
+    poolId: alert.poolId || '',
+    poolTitle: alert.poolTitle || alert.poolId || '',
+    windowKey: alert.windowKey || '5h',
+    remainingPercent: alert.remainingPercent ?? null,
+    usedPercent: alert.usedPercent ?? null,
+    threshold: alert.threshold ?? null,
+    accountId: alert.accountId || 'default',
+    accountLabel: alert.accountLabel || '',
+    countdownText: alert.countdownText || '',
+    resetTimeText: alert.resetTimeText || '',
+    timestamp: Number(alert.triggeredAt) || Date.now()
+  };
 }
 
 const VALID_DISPLAY_MODES = ['both', 'desktop-only', 'web-only', 'none'];
@@ -170,6 +287,28 @@ async function activate(host, options = {}) {
   let modelCatalogFetchedAt = 0;
   let modelCatalogInFlight = false;
   let lastCatalogMissRefreshAt = 0;
+  /** @type {any[]} */
+  let rawQuotaAlerts = [];
+  let currentHostLocale = 'zh-CN';
+
+  function syncQuotaAlertsFromState(val) {
+    const list = Array.isArray(val?.alerts) ? val.alerts : Array.isArray(val) ? val : [];
+    rawQuotaAlerts = list.filter((item) => item && typeof item === 'object' && item.id && item.channels?.pet !== false);
+  }
+
+  try {
+    const initLocale = host.state?.get?.('state:host.locale@1');
+    if (initLocale && typeof /** @type {any} */ (initLocale).then !== 'function') {
+      currentHostLocale = normalizePetLocale(initLocale);
+    }
+  } catch {}
+
+  try {
+    const initQuotaAlerts = host.state?.get?.('state:quota.alerts@1');
+    if (initQuotaAlerts && typeof /** @type {any} */ (initQuotaAlerts).then !== 'function') {
+      syncQuotaAlertsFromState(initQuotaAlerts);
+    }
+  } catch {}
 
   async function refreshModelCatalog(force = false) {
     if (disposed || modelCatalogInFlight) return;
@@ -256,7 +395,14 @@ async function activate(host, options = {}) {
         lastErrorBySession.delete(cid);
       }
     }
+    const activeQuotaAlertIds = new Set(rawQuotaAlerts.map((a) => String(a.id)));
     for (const bid of ackedBubbleIds) {
+      if (bid.startsWith('quota-alert:')) {
+        if (!activeQuotaAlertIds.has(bid)) {
+          ackedBubbleIds.delete(bid);
+        }
+        continue;
+      }
       const sep = bid.indexOf(':');
       if (sep > 0) {
         const cid = bid.slice(0, sep);
@@ -275,6 +421,15 @@ async function activate(host, options = {}) {
 
   /** @type {Record<string, any>} */
   const savedPersisted = host.storage?.readJson?.('pet-ui.json', {})?.data || {};
+  /** @type {Set<string>} */
+  const ackedQuotaAlertIds = new Set(
+    Array.isArray(savedPersisted.ackedQuotaAlertIds)
+      ? savedPersisted.ackedQuotaAlertIds.map((id) => String(id || '').trim()).filter(Boolean)
+      : []
+  );
+  for (const id of ackedQuotaAlertIds) {
+    ackedBubbleIds.add(id);
+  }
   let webAnchor = savedPersisted.webAnchor && typeof savedPersisted.webAnchor === 'object'
     ? {
         xRatio: Math.min(0.95, Math.max(0.02, Number(savedPersisted.webAnchor.xRatio ?? 0.88))),
@@ -291,7 +446,11 @@ async function activate(host, options = {}) {
 
   function persistUiPrefs() {
     try {
-      host.storage?.writeJson?.('pet-ui.json', { webAnchor, desktopBounds });
+      host.storage?.writeJson?.('pet-ui.json', {
+        webAnchor,
+        desktopBounds,
+        ackedQuotaAlertIds: Array.from(ackedQuotaAlertIds).slice(-200)
+      });
     } catch {}
   }
 
@@ -555,7 +714,11 @@ async function activate(host, options = {}) {
     });
     const speedFactor = smoother.push(motionRaw.rawSpeedFactor);
 
-    const queue = buildOrderedAttentionQueue(pendingApprovals, errors, unreadReplies);
+    const quotaAlerts = rawQuotaAlerts
+      .filter((alert) => alert && alert.id && !ackedBubbleIds.has(String(alert.id)) && !ackedQuotaAlertIds.has(String(alert.id)))
+      .map((alert) => toPetQuotaAlertItem(alert, currentHostLocale));
+
+    const queue = buildOrderedAttentionQueue(pendingApprovals, quotaAlerts, errors, unreadReplies);
     let activeIndex = -1;
     if (queue.length === 0) {
       selectedDesktopBubbleId = null;
@@ -604,6 +767,7 @@ async function activate(host, options = {}) {
         },
         attention: {
           pendingApprovals,
+          quotaAlerts,
           unreadReplies,
           errors,
           activeBubble,
@@ -722,14 +886,21 @@ async function activate(host, options = {}) {
       const bubble = petState.attention.activeBubble;
       const isImportant = Boolean(
         bubble &&
-        (bubble.priority === 'high' || bubble.requiresAction || bubble.kind === 'approval')
+        (bubble.priority === 'high' ||
+          bubble.requiresAction ||
+          bubble.kind === 'approval' ||
+          (bubble.kind === 'quota-alert' && bubble.severity === 'critical'))
       );
       const badge = bubble
         ? bubble.kind === 'approval'
           ? (bubble.interactionType === 'askQuestion' ? '需要回复' : '需要审批')
-          : bubble.kind === 'error'
-            ? '异常'
-            : '新回复'
+          : bubble.kind === 'quota-alert'
+            ? (bubble.severity === 'critical'
+              ? tPet(currentHostLocale, 'quotaAlert.criticalBadge', {}, 'Quota Critical')
+              : tPet(currentHostLocale, 'quotaAlert.warnBadge', {}, 'Quota Warning'))
+            : bubble.kind === 'error'
+              ? '异常'
+              : '新回复'
         : undefined;
       await overlayHandle.updateState({
         animState: petState.motion.animState,
@@ -740,8 +911,10 @@ async function activate(host, options = {}) {
         bubble: bubble
           ? {
               id: bubble.id,
-              kind: bubble.kind,
-              title: bubble.sessionTitle ? `[${bubble.sessionTitle}]` : '会话动态',
+              kind: bubble.kind === 'quota-alert' ? 'info' : bubble.kind,
+              title: bubble.kind === 'quota-alert'
+                ? (bubble.sessionTitle || tPet(currentHostLocale, 'quotaAlert.defaultTitle', {}, 'Quota Alert'))
+                : (bubble.sessionTitle ? `[${bubble.sessionTitle}]` : '会话动态'),
               subtitle: bubble.summary,
               badge,
               important: isImportant,
@@ -793,6 +966,7 @@ async function activate(host, options = {}) {
       const attn = curState.attention;
       const queue = buildOrderedAttentionQueue(
         attn.pendingApprovals,
+        attn.quotaAlerts,
         attn.errors,
         attn.unreadReplies
       );
@@ -815,6 +989,7 @@ async function activate(host, options = {}) {
         const attn = curState.attention;
         const queue = buildOrderedAttentionQueue(
           attn.pendingApprovals,
+          attn.quotaAlerts,
           attn.errors,
           attn.unreadReplies
         );
@@ -828,6 +1003,17 @@ async function activate(host, options = {}) {
           selectedDesktopBubbleId = null;
         }
         ackedBubbleIds.add(bid);
+        const isQuotaAlert =
+          matchedBubble?.kind === 'quota-alert' ||
+          rawQuotaAlerts.some((item) => String(item?.id || '') === bid);
+        if (isQuotaAlert) {
+          ackedQuotaAlertIds.add(bid);
+          rawQuotaAlerts = rawQuotaAlerts.filter((item) => String(item?.id || '') !== bid);
+          persistUiPrefs();
+          if (typeof host.services?.call === 'function') {
+            await host.services.call('quota', 'dismissAlert', [{ id: bid }], { optional: true }).catch(() => null);
+          }
+        }
         const parts = bid.split(':');
         if (parts.length >= 3) {
           const cid = parts[0];
@@ -841,17 +1027,24 @@ async function activate(host, options = {}) {
         }
       }
       if (action === 'bubble-click') {
-        const targetCascadeId = String(
-          payload.cascadeId || matchedBubble?.cascadeId || (bid.includes(':') ? bid.split(':')[0] : '')
-        ).trim();
-        if (targetCascadeId) {
-          host.events?.emit?.('pet:focus-session@1', { cascadeId: targetCascadeId, bubbleId: bid });
-        }
-        if (source !== 'web') {
-          if (targetCascadeId) {
-            await host.commands?.execute?.('host.openSession', [targetCascadeId]).catch(() => null);
-          } else {
+        if (matchedBubble?.kind === 'quota-alert') {
+          host.events?.emit?.('pet:open-quota@1', { alertId: bid, poolId: matchedBubble.poolId || '' });
+          if (source !== 'web') {
             await host.commands?.execute?.('host.focusWindow', []).catch(() => null);
+          }
+        } else {
+          const targetCascadeId = String(
+            payload.cascadeId || matchedBubble?.cascadeId || (bid.includes(':') ? bid.split(':')[0] : '')
+          ).trim();
+          if (targetCascadeId) {
+            host.events?.emit?.('pet:focus-session@1', { cascadeId: targetCascadeId, bubbleId: bid });
+          }
+          if (source !== 'web') {
+            if (targetCascadeId) {
+              await host.commands?.execute?.('host.openSession', [targetCascadeId]).catch(() => null);
+            } else {
+              await host.commands?.execute?.('host.focusWindow', []).catch(() => null);
+            }
           }
         }
       }
@@ -1140,6 +1333,27 @@ async function activate(host, options = {}) {
       readStateSnapshot = val && typeof val === 'object' ? val : {};
       void syncOutputs(false);
     }),
+    host.state.subscribe('state:host.locale@1', (val) => {
+      currentHostLocale = normalizePetLocale(val);
+      void syncOutputs(true);
+    }),
+    host.state.subscribe('state:quota.alerts@1', (val) => {
+      syncQuotaAlertsFromState(val);
+      void syncOutputs(true);
+    }),
+    typeof host.events?.on === 'function'
+      ? host.events.on('quota:alert@1', (/** @type {any} */ payload) => {
+          if (!payload || typeof payload !== 'object' || !payload.id) return;
+          if (payload.channels?.pet === false) return;
+          const idx = rawQuotaAlerts.findIndex((a) => a.id === payload.id);
+          if (idx >= 0) {
+            rawQuotaAlerts[idx] = payload;
+          } else {
+            rawQuotaAlerts = [...rawQuotaAlerts, payload];
+          }
+          void syncOutputs(true);
+        })
+      : () => {},
     host.settings.onChange(async (nextValues, changedKeys) => {
       if (!syncingDisplayMode && Array.isArray(changedKeys) && nextValues && typeof nextValues === 'object') {
         if (changedKeys.includes('displayMode')) {

@@ -113,7 +113,7 @@ function discoverFromHubDaemonFiles(options = {}) {
   const home = options.homeDir || os.homedir();
   const daemonDirs = Array.isArray(options.daemonDirs)
     ? options.daemonDirs
-    : ['antigravity', 'antigravity-ide'].map((dir) => path.join(home, '.gemini', dir, 'daemon'));
+    : ['antigravity', 'antigravity-ide', 'antigravity-cli'].map((dir) => path.join(home, '.gemini', dir, 'daemon'));
 
   const candidates = [];
   for (const dirPath of daemonDirs) {
@@ -138,11 +138,16 @@ function discoverFromHubDaemonFiles(options = {}) {
         const port = httpsPort || httpPort;
         if (!csrfToken || !port) continue;
         const protocol = httpsPort ? 'https' : 'http';
+        const subclientType = typeof parsed?.subclientType === 'string' ? parsed.subclientType.trim() : '';
+        const isCliDir = dirPath.endsWith(`${path.sep}antigravity-cli${path.sep}daemon`) || dirPath.endsWith('/antigravity-cli/daemon');
+        const targetKind = subclientType === 'hub' || isCliDir ? 'hub' : 'desktop';
         candidates.push({
           mtimeMs: stat.mtimeMs,
           origin: `${protocol}://127.0.0.1:${port}`,
           csrfToken,
-          source: 'hub-daemon'
+          source: 'hub-daemon',
+          subclientType: subclientType || null,
+          targetKind
         });
       } catch {}
     }
@@ -163,9 +168,10 @@ async function resolveHostCredentials(options = {}) {
           const client = new CdpClient(page.webSocketDebuggerUrl, options);
           try {
             await client.connect();
-            const token = await client.evaluate('window.__APP_CONFIG__?.csrfToken || ""');
-            if (token && typeof token === 'string') {
-              return { origin, csrfToken: token, page, source: 'cdp-app-config' };
+            const rawToken = await client.evaluate('window.__APP_CONFIG__?.csrfToken || ""');
+            const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+            if (token) {
+              return { origin, csrfToken: token, page, source: 'cdp-app-config', subclientType: null, targetKind: 'desktop' };
             }
           } finally {
             client.close();
@@ -178,8 +184,9 @@ async function resolveHostCredentials(options = {}) {
           const match = String(html).match(/window\.__APP_CONFIG__\s*=\s*(.*?);/);
           if (match) {
             const parsed = JSON.parse(match[1]);
-            if (parsed?.csrfToken) {
-              return { origin, csrfToken: parsed.csrfToken, page, source: 'http-html-bootstrap' };
+            const htmlToken = typeof parsed?.csrfToken === 'string' ? parsed.csrfToken.trim() : '';
+            if (htmlToken) {
+              return { origin, csrfToken: htmlToken, page, source: 'http-html-bootstrap', subclientType: null, targetKind: 'desktop' };
             }
           }
         } catch {}
@@ -190,7 +197,14 @@ async function resolveHostCredentials(options = {}) {
   // 3. 回退到 daemon/hub_<port>.json
   const hub = discoverFromHubDaemonFiles(options);
   if (hub) {
-    return { origin: hub.origin, csrfToken: hub.csrfToken, page: null, source: hub.source };
+    return {
+      origin: hub.origin,
+      csrfToken: hub.csrfToken,
+      page: null,
+      source: hub.source,
+      subclientType: hub.subclientType || null,
+      targetKind: hub.targetKind || 'desktop'
+    };
   }
 
   throw new Error('Unable to resolve LanguageServer RPC credentials');

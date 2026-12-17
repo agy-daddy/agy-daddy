@@ -102,8 +102,14 @@ function classifyFsCapability(rawPath, { pluginDataDir = '', homeDir = os.homedi
   if (pluginDataDir && (p === pluginDataDir || p.startsWith(`${pluginDataDir}${path.sep}`))) {
     return 'fs:plugin-data';
   }
-  const brainBase = path.join(homeDir, '.gemini', 'antigravity');
-  if (p === brainBase || p.startsWith(`${brainBase}${path.sep}`) || p.includes(`${path.sep}Antigravity${path.sep}User${path.sep}globalStorage`)) {
+  const brainBases = [
+    path.join(homeDir, '.gemini', 'antigravity'),
+    path.join(homeDir, '.gemini', 'antigravity-cli')
+  ];
+  if (
+    brainBases.some((base) => p === base || p.startsWith(`${base}${path.sep}`)) ||
+    p.includes(`${path.sep}Antigravity${path.sep}User${path.sep}globalStorage`)
+  ) {
     return 'fs:brain-read';
   }
   return 'fs:user-files';
@@ -1198,5 +1204,6 @@ if (require.main === module) {
 
 module.exports = {
   matchOutboundDomain,
-  createScopedNetFetch
+  createScopedNetFetch,
+  classifyFsCapability
 };

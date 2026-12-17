@@ -4559,8 +4559,7 @@ class AgyDaddyDaemon extends EventEmitter {
         try {
           const u = new URL(r.url);
           if (u.origin && /^https?:\/\/127\.0\.0\.1:\d+$/.test(u.origin)) {
-            this.bridge.setOrigin(u.origin);
-            break;
+            this.bridge.addOrigin(u.origin);
           }
         } catch {}
       }

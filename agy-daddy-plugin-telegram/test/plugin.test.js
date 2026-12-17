@@ -467,3 +467,44 @@ test('CLI / 安装器全链路：可通过注册表或本地路径安装、启�
   assert.match(formatted, /等待审批 \(waiting_approval\)/);
   assert.match(formatted, /会话: 会话 abcdef12/);
 });
+
+test('rpc-bridge: GetAllCascadeTrajectories 返回空对象时回退到 ListConversations', async () => {
+  const { createRpcBridge } = require('../src/rpc-bridge');
+  const calls = [];
+  const bridge = createRpcBridge({
+    call: async (method) => {
+      calls.push(method);
+      if (method === 'GetAllCascadeTrajectories') {
+        return {};
+      }
+      if (method === 'product.v1.ConversationService/ListConversations') {
+        return {
+          conversations: [
+            {
+              id: 'conv-hub-1',
+              annotations: { title: 'Hub Telegram Test' },
+              state: { runState: 'RUN_STATE_RUNNING', stepCount: 3, updateTime: '2026-12-17T03:00:00Z' }
+            }
+          ]
+        };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        return { steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT' }] };
+      }
+      return {};
+    }
+  });
+
+  const sessions = await bridge.listSessions(5);
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].id, 'conv-hub-1');
+  assert.equal(sessions[0].title, 'Hub Telegram Test');
+  assert.equal(sessions[0].status, 'running');
+
+  const state = await bridge.getSessionState('conv-hub-1');
+  assert.equal(state.exists, true);
+  assert.equal(state.title, 'Hub Telegram Test');
+  assert.equal(state.status, 'running');
+  assert.equal(state.stepCount, 3);
+  assert.ok(calls.includes('product.v1.ConversationService/ListConversations'));
+});

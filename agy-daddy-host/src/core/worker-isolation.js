@@ -328,11 +328,13 @@ function buildWorkerPermissionArgs(options = {}) {
   if (pluginDir) addPathWithRealpath(fsReadSet, pluginDir, homeDir);
 
   if (perms.has('fs:brain-read')) {
-    addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'brain'), homeDir);
-    addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'conversations'), homeDir);
-    addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'conversation_summaries.db'), homeDir);
-    addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'conversation_summaries.db-wal'), homeDir);
-    addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'conversation_summaries.db-shm'), homeDir);
+    for (const cliRoot of ['antigravity', 'antigravity-cli']) {
+      addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', cliRoot, 'brain'), homeDir);
+      addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', cliRoot, 'conversations'), homeDir);
+      addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', cliRoot, 'conversation_summaries.db'), homeDir);
+      addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', cliRoot, 'conversation_summaries.db-wal'), homeDir);
+      addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', cliRoot, 'conversation_summaries.db-shm'), homeDir);
+    }
     const appGlobalStorage = platform === 'darwin'
       ? path.join(homeDir, 'Library', 'Application Support', 'Antigravity', 'User', 'globalStorage')
       : (platform === 'win32'

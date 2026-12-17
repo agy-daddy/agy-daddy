@@ -117,6 +117,28 @@ function findPendingApproval(steps = [], cascadeId = '', locale = 'zh-CN') {
   return null;
 }
 
+function normalizeConversationSummary(conv) {
+  const runState = String(conv?.state?.runState || '').toUpperCase();
+  let status = 'CASCADE_RUN_STATUS_IDLE';
+  if (runState.includes('RUNNING') || runState.includes('CANCELLING')) {
+    status = 'CASCADE_RUN_STATUS_RUNNING';
+  } else if (runState.includes('WAITING') || runState.includes('PENDING')) {
+    status = 'CASCADE_RUN_STATUS_WAITING_FOR_USER';
+  } else if (runState.includes('ERROR') || runState.includes('FAILED')) {
+    status = 'CASCADE_RUN_STATUS_ERROR';
+  }
+  const title = typeof conv?.annotations?.title === 'string' && conv.annotations.title.trim()
+    ? conv.annotations.title.trim()
+    : (typeof conv?.state?.summary === 'string' ? conv.state.summary.trim() : '');
+  return {
+    summary: title,
+    title,
+    status,
+    stepCount: Number(conv?.state?.stepCount || 0),
+    lastModifiedTime: String(conv?.state?.updateTime || conv?.metadata?.createTime || '')
+  };
+}
+
 function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
   function ensureRpc() {
     if (!rpc || typeof rpc.call !== 'function') {
@@ -129,7 +151,19 @@ function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
       ensureRpc();
       const resp = await rpc.call('GetAllCascadeTrajectories', {});
       const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
-      return Object.entries(summaries)
+      let entries = Object.entries(summaries);
+      if (entries.length === 0) {
+        const convRes = await rpc.call('product.v1.ConversationService/ListConversations', {
+          pageSize: Math.max(20, limit),
+          includeArchived: false
+        }).catch(() => null);
+        if (Array.isArray(convRes?.conversations)) {
+          entries = convRes.conversations
+            .filter((c) => typeof c?.id === 'string' && c.id.trim())
+            .map((c) => [c.id.trim(), normalizeConversationSummary(c)]);
+        }
+      }
+      return entries
         .map(([id, s]) => ({
           id,
           title: pickSessionTitle(s, id),
@@ -149,7 +183,19 @@ function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
         rpc.call('GetCascadeTrajectorySteps', { cascadeId })
       ]);
       const summaries = isPlainObject(trajRes?.trajectorySummaries) ? trajRes.trajectorySummaries : {};
-      const summary = summaries[cascadeId] || null;
+      let summary = summaries[cascadeId] || null;
+      if (!summary) {
+        const convRes = await rpc.call('product.v1.ConversationService/ListConversations', {
+          pageSize: 100,
+          includeArchived: true
+        }).catch(() => null);
+        const matched = Array.isArray(convRes?.conversations)
+          ? convRes.conversations.find((c) => String(c?.id || '').trim() === cascadeId)
+          : null;
+        if (matched) {
+          summary = normalizeConversationSummary(matched);
+        }
+      }
       const steps = Array.isArray(stepsRes?.steps) ? stepsRes.steps : [];
       return {
         exists: Boolean(summary),

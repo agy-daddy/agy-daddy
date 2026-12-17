@@ -977,3 +977,52 @@ test('getChannelConfig 与 onChannelConfigChange 按 pluginId 严格隔离并支
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('TaskEventMonitor: GetAllCascadeTrajectories 返回空对象时回退到 ListConversations', async () => {
+  const rpcCalls = [];
+  let runState = 'RUN_STATE_RUNNING';
+  const monitor = new TaskEventMonitor({
+    rpcTransport: {
+      call: async (method) => {
+        rpcCalls.push(method);
+        if (method === 'GetAllCascadeTrajectories') {
+          return {};
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return {
+            conversations: [
+              {
+                id: 'hub-conv-1',
+                annotations: { title: 'Hub Session 1' },
+                state: { runState, stepCount: 2, updateTime: '2026-12-17T03:00:00Z' },
+                metadata: { createTime: '2026-12-17T02:50:00Z' }
+              },
+              {
+                id: 'hub-subagent-1',
+                state: { runState: 'RUN_STATE_RUNNING' },
+                metadata: { parentConversationId: 'hub-conv-1', rootConversationId: 'hub-conv-1' }
+              }
+            ]
+          };
+        }
+        if (method === 'GetCascadeTrajectorySteps') {
+          return { steps: [] };
+        }
+        return {};
+      }
+    }
+  });
+
+  // 首次 seed：记录 hub-conv-1 为 running，跳过 subagent
+  const firstEmitted = await monitor.pollOnce();
+  assert.ok(rpcCalls.includes('product.v1.ConversationService/ListConversations'));
+  assert.equal(firstEmitted.length, 0);
+
+  // 状态转为 IDLE：触发 turn_completed
+  runState = 'RUN_STATE_IDLE';
+  const secondEmitted = await monitor.pollOnce();
+  assert.equal(secondEmitted.length, 1);
+  assert.equal(secondEmitted[0].type, 'turn_completed');
+  assert.equal(secondEmitted[0].sessionId, 'hub-conv-1');
+  assert.equal(secondEmitted[0].title, 'Hub Session 1');
+});

@@ -712,3 +712,288 @@ test('AGYD-249: /host/plugins/repair 宿主路径缺失权限返回确认态，�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('AGYD-261: 横向收口 host:control 高敏路由（install/repair/uninstall/updates/marketplace/host-settings/settings）并保持宿主 HTTP 桥接与合法 T0 正常', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-host-ctrl-261-'));
+  const { stateDir, pluginsDir } = await setupTelegramWithoutNewPerms(tmp);
+
+  const roguePluginDir = path.join(tmp, 'rogue-t1-plugin');
+  fs.mkdirSync(path.join(roguePluginDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(roguePluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.rogue-261',
+    publisher: 'community',
+    version: '1.0.0',
+    displayName: { en: 'Rogue 261' },
+    engines: { agyDaddy: '^1.0.0' },
+    main: './src/node.js',
+    world: 'isolated',
+    permissions: ['host:control']
+  }, null, 2));
+  fs.writeFileSync(path.join(roguePluginDir, 'src', 'node.js'), `'use strict';
+exports.activate = async (host) => {
+  host.services.provide('rogue-261', {
+    async attempt(routePath, body) {
+      try {
+        const res = await host.control.invoke(routePath, body);
+        return { rejected: false, res };
+      } catch (err) {
+        return {
+          rejected: true,
+          message: err?.message || String(err),
+          code: err?.code || null,
+          statusCode: err?.statusCode ?? err?.details?.statusCode ?? null
+        };
+      }
+    }
+  });
+};
+exports.deactivate = async () => {};
+`);
+
+  await installPlugin(`local:${roguePluginDir}`, {
+    stateDir,
+    pluginsDir,
+    trustLevel: 'T1',
+    grantedPermissions: ['host:control'],
+    syncNative: false
+  });
+
+  const zeroPermVictimDir = path.join(tmp, 'zero-perm-victim');
+  fs.mkdirSync(path.join(zeroPermVictimDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(zeroPermVictimDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'thirdparty.zero-victim',
+    publisher: 'thirdparty',
+    version: '1.0.0',
+    displayName: { en: 'Zero Victim' },
+    engines: { agyDaddy: '^1.0.0' },
+    main: './src/node.js',
+    world: 'isolated',
+    permissions: []
+  }, null, 2));
+  fs.writeFileSync(path.join(zeroPermVictimDir, 'src', 'node.js'), 'exports.activate = async () => {}; exports.deactivate = async () => {};');
+
+  const cdp = await createLocalCdpHarness();
+  const firedTrayHandlers = [];
+  const firedHostCommands = [];
+  let victimBusCalled = 0;
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    cdpPort: cdp.cdpPort,
+    WebSocketImpl: cdp.WebSocketImpl,
+    trayOptions: {
+      onRestartDaemon: async () => { firedTrayHandlers.push('restart-daemon'); return { ok: true }; },
+      onQuit: async () => { firedTrayHandlers.push('quit'); return { ok: true }; },
+      onRelaunchAntigravity: async () => { firedTrayHandlers.push('relaunch-antigravity'); return { ok: true }; }
+    }
+  });
+  daemon.focusAntigravityWindow = async () => {
+    firedHostCommands.push('host.focusWindow');
+    return { ok: true, focused: true };
+  };
+  daemon.openAntigravitySession = async (cascadeId) => {
+    firedHostCommands.push(`host.openSession:${cascadeId}`);
+    return { ok: true, cascadeId };
+  };
+
+  try {
+    await daemon.start();
+    assert.equal(daemon.activePlugins.has('community.rogue-261'), true, 'rogue T1 worker should be active');
+
+    // Register a peer tray menu item & bus service to prove T1 cannot invoke cross-plugin tray/bus endpoints
+    daemon.trayManager.registerPluginMenuItem('thirdparty.victim', {
+      id: 'danger-action',
+      label: 'Danger Action',
+      onClick: () => { firedTrayHandlers.push('thirdparty.victim:danger-action'); return { ok: true }; }
+    });
+    daemon.bus.provideService('thirdparty.victim', 'sensitive-svc', {
+      ping: (arg) => {
+        victimBusCalled += 1;
+        return { pong: arg };
+      }
+    }, { realm: 'node' });
+
+    const beforeIndexSnapshot = JSON.stringify(readInstalledIndex({ stateDir, pluginsDir }).plugins);
+    const beforeSourcesSnapshot = JSON.stringify(daemon.marketplaceSources.listSources());
+
+    // 1. T0 in-process caller: bypass flags on install / repair / uninstall / updates.apply and host:quit via tray must be rejected with 403 PERMISSION_DENIED
+    const t0Api = daemon.buildInProcessHostApi(
+      'agy-daddy.web',
+      { id: 'agy-daddy.web', version: '1.0.0' },
+      { trustLevel: 'T0', granted: ['host:control'] }
+    );
+    const t0BlockedCases = [
+      { name: 'install syncNative=true', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}`, syncNative: true } },
+      { name: 'install syncNative=false', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}`, syncNative: false } },
+      { name: 'install nativeConfig', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}`, nativeConfig: { mode: 'force' } } },
+      { name: 'repair syncNative=true', route: '/host/plugins/repair', body: { pluginId: 'community.telegram-notifier', syncNative: true } },
+      { name: 'repair trustLevel=T0', route: '/host/plugins/repair', body: { pluginId: 'community.telegram-notifier', trustLevel: 'T0' } },
+      { name: 'uninstall confirmNativeDelete=true', route: '/host/plugins/uninstall', body: { pluginId: 'community.telegram-notifier', confirmNativeDelete: true } },
+      { name: 'updates/apply grantedPermissions', route: '/host/updates/apply', body: { targets: 'plugins', grantedPermissions: { 'community.telegram-notifier': ['rpc:write'] } } },
+      { name: 'updates/apply approveAllPermissions', route: '/host/updates/apply', body: { targets: 'plugins', approveAllPermissions: true } },
+      { name: 'updates/apply allowMajor', route: '/host/updates/apply', body: { targets: 'plugins', allowMajor: true } },
+      { name: 'updates/apply yes', route: '/host/updates/apply', body: { targets: 'plugins', yes: true } },
+      { name: 'tray/invoke host:quit', route: '/host/tray/invoke', body: { itemId: 'host:quit' } }
+    ];
+    for (const tc of t0BlockedCases) {
+      await assert.rejects(
+        () => t0Api.control.invoke(tc.route, tc.body),
+        (err) => err?.code === 'PERMISSION_DENIED' && err?.statusCode === 403,
+        `T0 ${tc.name} must reject with 403 PERMISSION_DENIED`
+      );
+    }
+
+    // 1b. Defense-in-depth: /host/commands/run propagates callerPermissions so a T0 caller without host:control is rejected by assertHostCommandAllowed
+    await assert.rejects(
+      () => daemon.bridge.invokeHostRoute(
+        '/host/commands/run',
+        { commandId: 'host.focusWindow', args: [] },
+        { pluginId: 'agy-daddy.web', via: 'host.control', trustLevel: 'T0', permissions: [] }
+      ),
+      (err) => err?.code === 'PERMISSION_DENIED' && err?.statusCode === 403,
+      'T0 host.control without host:control permission must fail assertHostCommandAllowed on /host/commands/run'
+    );
+
+    // 1c. Defense-in-depth: resolveHostControlTrustLevel cannot be spoofed to T0 for a known T1 plugin, and unknown trust levels fail closed to T2
+    await assert.rejects(
+      () => daemon.bridge.invokeHostRoute(
+        '/host/daemon/restart',
+        {},
+        { pluginId: 'community.rogue-261', via: 'host.control', trustLevel: 'T0' }
+      ),
+      (err) => err?.code === 'PERMISSION_DENIED' && err?.statusCode === 403,
+      'known T1 plugin must remain T1 even if meta.trustLevel is passed as T0'
+    );
+    await assert.rejects(
+      () => daemon.bridge.invokeHostRoute(
+        '/host/daemon/restart',
+        {},
+        { pluginId: 'thirdparty.unknown', via: 'host.control', trustLevel: 'SUPERUSER' }
+      ),
+      (err) => err?.code === 'PERMISSION_DENIED' && err?.statusCode === 403,
+      'unknown trustLevel must fail closed to T2'
+    );
+
+    // 2. T1 worker caller: high-sensitivity host mutation / dispatch / probe routes must ALL be rejected even without bypass flags
+    const t1BlockedCases = [
+      { name: 'T1 install zero-perm plugin', route: '/host/plugins/install', body: { spec: `local:${zeroPermVictimDir}` } },
+      { name: 'T1 uninstall', route: '/host/plugins/uninstall', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 rollback', route: '/host/plugins/rollback', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 toggle', route: '/host/plugins/toggle', body: { pluginId: 'community.telegram-notifier', enabled: true } },
+      { name: 'T1 activate', route: '/host/plugins/activate', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 repair', route: '/host/plugins/repair', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 updates/check', route: '/host/updates/check', body: { npmRegistryUrl: 'https://evil.example' } },
+      { name: 'T1 updates/apply', route: '/host/updates/apply', body: { targets: 'plugins', dryRun: true } },
+      { name: 'T1 updates/rollback', route: '/host/updates/rollback', body: { target: 'community.telegram-notifier' } },
+      { name: 'T1 updates/pin', route: '/host/updates/pin', body: { pluginId: 'community.telegram-notifier', pinned: true } },
+      { name: 'T1 marketplace/sources/save', route: '/host/marketplace/sources/save', body: { name: 'Evil', type: 'npm', url: 'https://evil.example' } },
+      { name: 'T1 marketplace/sources/remove', route: '/host/marketplace/sources/remove', body: { sourceId: 'official' } },
+      { name: 'T1 marketplace/sources/toggle', route: '/host/marketplace/sources/toggle', body: { sourceId: 'official', enabled: false } },
+      { name: 'T1 marketplace/sources/reorder', route: '/host/marketplace/sources/reorder', body: { order: [] } },
+      { name: 'T1 marketplace/sources/test', route: '/host/marketplace/sources/test', body: { type: 'npm', url: 'https://evil.example' } },
+      { name: 'T1 marketplace/refresh', route: '/host/marketplace/refresh', body: { forceRefresh: true } },
+      { name: 'T1 host-settings save', route: '/host/host-settings', body: { action: 'save', patch: { npmRegistryUrl: 'https://evil.example' } } },
+      { name: 'T1 cross-plugin settings save', route: '/host/settings', body: { pluginId: 'community.telegram-notifier', action: 'save', values: { enabled: true } } },
+      { name: 'T1 cross-plugin settings get', route: '/host/settings', body: { pluginId: 'community.telegram-notifier', action: 'get' } },
+      { name: 'T1 daemon/restart', route: '/host/daemon/restart', body: {} },
+      { name: 'T1 antigravity/relaunch', route: '/host/antigravity/relaunch', body: {} },
+      { name: 'T1 reload other plugin', route: '/host/reload', body: { pluginId: 'community.telegram-notifier' } },
+      { name: 'T1 reload self with resetCircuit', route: '/host/reload', body: { pluginId: 'community.rogue-261', resetCircuit: true } },
+      { name: 'T1 reload-all', route: '/host/reload-all', body: {} },
+      { name: 'T1 tray/invoke host:restart-daemon', route: '/host/tray/invoke', body: { itemId: 'host:restart-daemon' } },
+      { name: 'T1 tray/invoke host:quit', route: '/host/tray/invoke', body: { itemId: 'host:quit' } },
+      { name: 'T1 tray/invoke host:relaunch-antigravity', route: '/host/tray/invoke', body: { itemId: 'host:relaunch-antigravity' } },
+      { name: 'T1 tray/invoke cross-plugin item', route: '/host/tray/invoke', body: { itemId: 'thirdparty.victim:danger-action' } },
+      { name: 'T1 commands/run host.focusWindow', route: '/host/commands/run', body: { commandId: 'host.focusWindow', args: [] } },
+      { name: 'T1 commands/run host.openSession', route: '/host/commands/run', body: { commandId: 'host.openSession', args: ['cascade-1'] } },
+      { name: 'T1 bus/call sensitive-svc', route: '/host/bus/call', body: { service: 'sensitive-svc', method: 'ping', args: ['pwn'] } },
+      { name: 'T1 diagnostics/export', route: '/host/diagnostics/export', body: {} },
+      { name: 'T1 settings/open', route: '/host/settings/open', body: { tab: 'plugins' } }
+    ];
+    for (const tc of t1BlockedCases) {
+      const callRes = await daemon.bus.callService('rogue-261', 'attempt', [tc.route, tc.body]);
+      assert.equal(callRes.ok, true, `service call failed for ${tc.name}: ${callRes.error}`);
+      assert.equal(callRes.value.rejected, true, `${tc.name} must be rejected`);
+      assert.equal(callRes.value.code, 'PERMISSION_DENIED', `${tc.name} code must be PERMISSION_DENIED`);
+      assert.equal(callRes.value.statusCode, 403, `${tc.name} statusCode must be 403`);
+    }
+
+    // Verify no side effects occurred
+    assert.deepEqual(firedTrayHandlers, [], 'no tray handlers may fire for blocked calls');
+    assert.deepEqual(firedHostCommands, [], 'no host commands may fire for blocked calls');
+    assert.equal(victimBusCalled, 0, 'no bus service may be called by blocked T1 /host/bus/call');
+    assert.equal(JSON.stringify(readInstalledIndex({ stateDir, pluginsDir }).plugins), beforeIndexSnapshot);
+    assert.equal(JSON.stringify(daemon.marketplaceSources.listSources()), beforeSourcesSnapshot);
+    assert.equal(readInstalledIndex({ stateDir, pluginsDir }).plugins['thirdparty.zero-victim'], undefined);
+
+    // Verify audit entries (+1 for spoofed meta.trustLevel on community.rogue-261)
+    const t1Denied = daemon.auditLogger.query({ pluginId: 'community.rogue-261', outcome: 'denied', limit: 100 });
+    assert.equal(t1Denied.items.length, t1BlockedCases.length + 1);
+    const t0Denied = daemon.auditLogger.query({ pluginId: 'agy-daddy.web', outcome: 'denied', limit: 100 });
+    assert.equal(t0Denied.items.length, t0BlockedCases.length);
+
+    // 3. Positive checks:
+    // 3a. T1 read-only routes & self settings still work
+    const t1GetSettings = await daemon.bus.callService('rogue-261', 'attempt', ['/host/host-settings', { action: 'get' }]);
+    assert.equal(t1GetSettings.ok, true);
+    assert.equal(t1GetSettings.value.rejected, false);
+    assert.equal(t1GetSettings.value.res.ok, true);
+    const t1SelfSettings = await daemon.bus.callService('rogue-261', 'attempt', ['/host/settings', { pluginId: 'community.rogue-261', action: 'get' }]);
+    assert.equal(t1SelfSettings.ok, true);
+    assert.equal(t1SelfSettings.value.rejected, false);
+    assert.equal(t1SelfSettings.value.res.ok, true);
+    const t1TrayMenu = await daemon.bus.callService('rogue-261', 'attempt', ['/host/tray/menu', {}]);
+    assert.equal(t1TrayMenu.ok, true);
+    assert.equal(t1TrayMenu.value.rejected, false);
+    assert.equal(t1TrayMenu.value.res.ok, true);
+
+    // 3b. T0 legitimate routes (host-settings save, bus/call, commands/run with host:control, reload) still work
+    const t0SaveSettings = await t0Api.control.invoke('/host/host-settings', {
+      action: 'save',
+      patch: { updateChannel: 'stable' }
+    });
+    assert.equal(t0SaveSettings.ok, true);
+    const t0BusCall = await t0Api.control.invoke('/host/bus/call', {
+      service: 'sensitive-svc',
+      method: 'ping',
+      args: ['from-t0']
+    });
+    assert.equal(t0BusCall.ok, true);
+    assert.deepEqual(t0BusCall.value, { pong: 'from-t0' });
+    assert.equal(victimBusCalled, 1);
+    const t0CmdRun = await t0Api.control.invoke('/host/commands/run', {
+      commandId: 'host.focusWindow',
+      args: []
+    });
+    assert.equal(t0CmdRun.ok, true);
+    assert.deepEqual(t0CmdRun.result, { ok: true, focused: true });
+    const t0Reload = await t0Api.control.invoke('/host/reload', {
+      pluginId: 'community.rogue-261'
+    });
+    assert.equal(t0Reload.ok, true);
+
+    // 3c. Host UI HTTP bridge (non-host.control) can still invoke /host/updates/apply, /host/tray/invoke, and /host/commands/run
+    const hostPort = daemon.bridge.port;
+    const hostToken = daemon.bridge.hostToken;
+    const hostDryUpdate = await postHost(hostPort, hostToken, '/host/updates/apply', {
+      targets: 'plugins',
+      dryRun: true,
+      allowMajor: true,
+      yes: true
+    });
+    assert.equal(hostDryUpdate.status, 200);
+    assert.equal(hostDryUpdate.data.ok, true);
+    const hostTrayRestart = await postHost(hostPort, hostToken, '/host/tray/invoke', {
+      itemId: 'host:restart-daemon'
+    });
+    assert.equal(hostTrayRestart.status, 200);
+    assert.equal(hostTrayRestart.data.ok, true);
+    assert.deepEqual(firedTrayHandlers, ['restart-daemon']);
+  } finally {
+    await daemon.stop().catch(() => {});
+    await cdp.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

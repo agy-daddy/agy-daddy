@@ -115,8 +115,20 @@ function isElementVisiblyActive(el, doc) {
 
 function isValidFileViewerHeader(headerEl, doc) {
   if (!isElementVisiblyActive(headerEl, doc)) return false;
-  if (hasClassToken(headerEl, 'group/file-row') && !hasExplicitFileViewerAriaLabel(headerEl)) {
-    return false;
+  // 2.41+ aux pane reuses one header row component for every tab kind
+  // (aria-label="<Tab> header"). Only the File Viewer row may host the capsule,
+  // otherwise Review/Terminal headers would get a viewer control injected.
+  const ariaLabel = String(headerEl?.getAttribute?.('aria-label') || '').trim();
+  const explicitFileViewerLabel = hasExplicitFileViewerAriaLabel(headerEl);
+  if (/ header$/i.test(ariaLabel) && !explicitFileViewerLabel) return false;
+  if (hasClassToken(headerEl, 'group/file-row')) {
+    // group/file-row is shared by aux-pane tabs and by sidebar file-list rows;
+    // only an explicitly labelled File Viewer header inside the aux pane is valid.
+    if (!explicitFileViewerLabel) return false;
+    const inAuxPane = typeof headerEl.closest === 'function'
+      ? Boolean(headerEl.closest('[data-side-panel-focus-scope]'))
+      : false;
+    if (!inAuxPane) return false;
   }
   const bodyEl = resolveFileViewerBody(headerEl);
   if (bodyEl && hasClassToken(bodyEl, 'group/file-row')) {

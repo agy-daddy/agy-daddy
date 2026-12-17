@@ -1155,9 +1155,29 @@ async function activate(host, options = {}) {
         metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
       });
       if (disposed) return;
-      if (resp && typeof resp.trajectorySummaries === 'object') {
+      if (resp && typeof resp.trajectorySummaries === 'object' && Object.keys(resp.trajectorySummaries).length > 0) {
         trajectorySummaries = resp.trajectorySummaries;
         pruneSessionCaches(trajectorySummaries);
+      } else {
+        try {
+          /** @type {any} */
+          const listResp = await host.rpc.call('product.v1.ConversationService/ListConversations', {
+            pageSize: 100,
+            includeArchived: false
+          });
+          const convs = Array.isArray(listResp?.conversations) ? listResp.conversations : [];
+          if (convs.length > 0) {
+            trajectorySummaries = Object.fromEntries(
+              convs
+                .map((c) => [String(c?.conversationId || c?.cascadeId || c?.id || '').trim(), c])
+                .filter(([id]) => Boolean(id))
+            );
+            pruneSessionCaches(trajectorySummaries);
+          } else if (resp && typeof resp.trajectorySummaries === 'object') {
+            trajectorySummaries = resp.trajectorySummaries;
+            pruneSessionCaches(trajectorySummaries);
+          }
+        } catch {}
       }
       await syncOutputs(false);
       if (!disposed && hasWatchedSessionNeedingTailPoll()) {

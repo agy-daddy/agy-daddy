@@ -199,7 +199,24 @@ async function activate(host) {
         const allResp = await host.rpc.call('GetAllCascadeTrajectories', {
           metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
         });
-        const summaries = allResp?.trajectorySummaries || {};
+        let summaries = allResp?.trajectorySummaries || {};
+        if (Object.keys(summaries).length === 0) {
+          try {
+            /** @type {any} */
+            const listResp = await host.rpc.call('product.v1.ConversationService/ListConversations', {
+              pageSize: 100,
+              includeArchived: true
+            });
+            const convs = Array.isArray(listResp?.conversations) ? listResp.conversations : [];
+            if (convs.length > 0) {
+              summaries = Object.fromEntries(
+                convs
+                  .map((c) => [String(c?.conversationId || c?.cascadeId || c?.id || '').trim(), c])
+                  .filter(([id]) => Boolean(id))
+              );
+            }
+          } catch {}
+        }
         const fromRpc = resolveWorkspaceFromTrajectories(summaries, {
           cascadeId,
           contextCascadeId,
@@ -250,8 +267,21 @@ async function activate(host) {
       return [...TERMINAL_CATALOG];
     },
     resolveWorkspaceFromBrain(brainDir, cascadeId, opts = {}) {
-      const dir = brainDir || process.env.AGY_DADDY_BRAIN_DIR || path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
-      return extractWorkspaceFromBrainDir(dir, cascadeId, opts);
+      const home = opts.homeDir || os.homedir();
+      const candidates = brainDir
+        ? [path.resolve(brainDir)]
+        : process.env.AGY_DADDY_BRAIN_DIR
+          ? [path.resolve(process.env.AGY_DADDY_BRAIN_DIR)]
+          : [
+              path.join(home, '.gemini', 'antigravity', 'brain'),
+              path.join(home, '.gemini', 'antigravity-ide', 'brain'),
+              path.join(home, '.gemini', 'antigravity-cli', 'brain')
+            ];
+      for (const dir of candidates) {
+        const found = extractWorkspaceFromBrainDir(dir, cascadeId, opts);
+        if (found) return found;
+      }
+      return null;
     },
     async resolveWorkspace(opts = {}) {
       const resolved = await resolveLaunchWorkspace(opts || {});

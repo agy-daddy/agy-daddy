@@ -57,25 +57,50 @@ function ensureFileExtension(filePath, format = 'md') {
   return `${clean}${ext}`;
 }
 
+function getDefaultBrainDirs(options = {}) {
+  if (options.brainDir) return [path.resolve(options.brainDir)];
+  if (process.env.AGY_DADDY_BRAIN_DIR) return [path.resolve(process.env.AGY_DADDY_BRAIN_DIR)];
+  const home = options.homeDir || os.homedir();
+  return [
+    path.join(home, '.gemini', 'antigravity', 'brain'),
+    path.join(home, '.gemini', 'antigravity-ide', 'brain'),
+    path.join(home, '.gemini', 'antigravity-cli', 'brain')
+  ];
+}
+
 function getDefaultBrainDir(options = {}) {
   if (options.brainDir) return path.resolve(options.brainDir);
   if (process.env.AGY_DADDY_BRAIN_DIR) return path.resolve(process.env.AGY_DADDY_BRAIN_DIR);
-  return path.join(options.homeDir || os.homedir(), '.gemini', 'antigravity', 'brain');
+  const candidates = getDefaultBrainDirs(options);
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) return dir;
+  }
+  return candidates[0];
 }
 
 function listBrainSessions(options = {}) {
-  const dir = getDefaultBrainDir(options);
-  if (!dir || !fs.existsSync(dir)) return [];
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  return entries
-    .filter((e) => e.isDirectory() && /^[a-z0-9-]{8,}$/i.test(e.name))
-    .map((e) => {
+  const dirs = getDefaultBrainDirs(options);
+  const byId = new Map();
+  for (const dir of dirs) {
+    if (!dir || !fs.existsSync(dir)) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || !/^[a-z0-9-]{8,}$/i.test(e.name)) continue;
       const full = path.join(dir, e.name);
       let mtimeMs = 0;
       try { mtimeMs = fs.statSync(full).mtimeMs; } catch {}
-      return { id: e.name, path: full, mtimeMs };
-    })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const prev = byId.get(e.name);
+      if (!prev || mtimeMs > prev.mtimeMs) {
+        byId.set(e.name, { id: e.name, path: full, mtimeMs });
+      }
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
 function pickLatestCascadeId(summariesObj = {}) {
@@ -1396,6 +1421,7 @@ module.exports = {
   normalizeExportFormats,
   ensureFileExtension,
   getDefaultBrainDir,
+  getDefaultBrainDirs,
   listBrainSessions,
   pickLatestCascadeId,
   sanitizeFilenamePart,

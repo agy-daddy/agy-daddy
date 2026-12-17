@@ -30,13 +30,18 @@ test('Phase 4 基础设施 3 仓结构完备且 chat-nav 内置全文检索与 c
 
   const harness = createMockHostHarness({
     seedAnchors: [
-      { tag: 'div', attr: 'data-testid', val: 'autoscroll-viewport' },
-      { tag: 'div', attr: 'data-testid', val: 'turn-cards-container' },
       { tag: 'button', attr: 'data-testid', val: 'thinking-collapsible-trigger' }
     ]
   });
 
-  const listEl = harness.mockDoc.querySelector('[data-testid="turn-cards-container"]');
+  // Mirror the real 2.41.x DOM: the turn list lives *inside* the autoscroll
+  // viewport, which is what `chat.messageList` declares.
+  const viewportEl = createMockElement('div', harness.mockDoc);
+  viewportEl.setAttribute('data-testid', 'autoscroll-viewport');
+  harness.mockDoc.body.appendChild(viewportEl);
+  const listEl = createMockElement('div', harness.mockDoc);
+  listEl.setAttribute('data-testid', 'turn-cards-container');
+  viewportEl.appendChild(listEl);
   for (const txt of ['Step 1: boot host', 'Step 2: verify builtin chat search']) {
     const c = createMockElement('div', harness.mockDoc);
     c.textContent = txt;

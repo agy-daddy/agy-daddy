@@ -5714,7 +5714,7 @@ async function mount(ctx) {
       if (trigger && typeof trigger.click === 'function') {
         trigger.click();
       } else {
-        void ctx?.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.sidebar' });
+        openSidebarPluginSettings();
       }
     });
 
@@ -5724,7 +5724,7 @@ async function mount(ctx) {
     sidebarSettingsBtnEl.setAttribute('title', t('action.sidebarSettings'));
     sidebarSettingsBtnEl.setAttribute('aria-label', t('action.sidebarSettings'));
     sidebarSettingsBtnEl.addEventListener('click', () => {
-      void ctx?.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.sidebar' });
+      openSidebarPluginSettings();
     });
 
     const switchGroup = buildEl('div', 'agy-sb-view-switch-group');
@@ -5790,7 +5790,7 @@ async function mount(ctx) {
       nativeSidebarSettingsBtnEl.setAttribute('aria-label', t('action.sidebarSettings'));
       nativeSidebarSettingsBtnEl.addEventListener('click', (e) => {
         e?.stopPropagation?.();
-        void ctx?.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.sidebar' });
+        openSidebarPluginSettings();
       });
 
       const nativeSwitchGroup = buildEl('div', 'agy-sb-view-switch-group');
@@ -10724,6 +10724,18 @@ async function mount(ctx) {
     sidebarRootEl = null;
     applyVisibilityMode();
     setHealth('degraded', 'ANCHOR_MISSING');
+  }
+
+  // Fire-and-forget settings.open: the host rejects in-flight xworld requests
+  // when the plugin is disposed, so the returned promise must be observed or
+  // the rejection surfaces as an unhandledRejection after unload.
+  function openSidebarPluginSettings() {
+    try {
+      const pending = ctx?.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.sidebar' });
+      if (pending && typeof pending.catch === 'function') {
+        void pending.catch(() => {});
+      }
+    } catch {}
   }
 
   // Inject non-destructive Light DOM mode toggle stylesheet

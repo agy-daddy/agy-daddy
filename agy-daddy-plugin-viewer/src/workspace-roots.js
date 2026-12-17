@@ -100,6 +100,16 @@ function createWorkspaceRootsResolver(options = {}) {
       try {
         const resp = await host.rpc.call('GetAllCascadeTrajectories', {});
         rawCandidates = extractTrajectoryRootsFromResponse(resp);
+        if (rawCandidates.length === 0) {
+          const listResp = await host.rpc.call('product.v1.ConversationService/ListConversations', {
+            pageSize: 100,
+            includeArchived: false
+          }).catch(() => null);
+          const convs = Array.isArray(listResp?.conversations) ? listResp.conversations : [];
+          if (convs.length > 0) {
+            rawCandidates = extractTrajectoryRootsFromResponse({ trajectories: convs });
+          }
+        }
       } catch {
         rawCandidates = [];
       }

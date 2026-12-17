@@ -153,7 +153,20 @@ async function collectManualUserMessages({
     try {
       const traj = await rpc.call('GetAllCascadeTrajectories', {}, { timeoutMs: 8000 });
       const summaries = traj?.trajectorySummaries || traj?.summaries || {};
-      const ids = Object.keys(summaries).slice(0, 40);
+      let ids = Object.keys(summaries).slice(0, 40);
+      if (ids.length === 0) {
+        try {
+          const listResp = await rpc.call('product.v1.ConversationService/ListConversations', {
+            pageSize: 40,
+            includeArchived: false
+          }, { timeoutMs: 8000 });
+          const convs = Array.isArray(listResp?.conversations) ? listResp.conversations : [];
+          ids = convs
+            .map((c) => String(c?.conversationId || c?.cascadeId || c?.id || '').trim())
+            .filter(Boolean)
+            .slice(0, 40);
+        } catch {}
+      }
       for (const cid of ids) {
         try {
           const stepsRes = await rpc.call('GetCascadeTrajectorySteps', { cascadeId: cid }, { timeoutMs: 5000 });

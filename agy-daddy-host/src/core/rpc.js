@@ -139,6 +139,7 @@ function discoverFromHubDaemonFiles(options = {}) {
         if (!csrfToken || !port) continue;
         const protocol = httpsPort ? 'https' : 'http';
         const subclientType = typeof parsed?.subclientType === 'string' ? parsed.subclientType.trim() : '';
+        const lsVersion = typeof parsed?.lsVersion === 'string' ? parsed.lsVersion.trim() : '';
         const isCliDir = dirPath.endsWith(`${path.sep}antigravity-cli${path.sep}daemon`) || dirPath.endsWith('/antigravity-cli/daemon');
         const targetKind = subclientType === 'hub' || isCliDir ? 'hub' : 'desktop';
         candidates.push({
@@ -147,6 +148,9 @@ function discoverFromHubDaemonFiles(options = {}) {
           csrfToken,
           source: 'hub-daemon',
           subclientType: subclientType || null,
+          lsVersion: lsVersion || null,
+          httpPort,
+          httpsPort,
           targetKind
         });
       } catch {}
@@ -203,6 +207,7 @@ async function resolveHostCredentials(options = {}) {
       page: null,
       source: hub.source,
       subclientType: hub.subclientType || null,
+      lsVersion: hub.lsVersion || null,
       targetKind: hub.targetKind || 'desktop'
     };
   }

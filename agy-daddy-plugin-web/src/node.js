@@ -302,15 +302,24 @@ async function activate(host) {
       : seeds;
   }
 
-  const brainDir = typeof settings.brainDir === 'string' && settings.brainDir.trim()
+  const explicitBrainDir = typeof settings.brainDir === 'string' && settings.brainDir.trim()
     ? settings.brainDir.trim()
-    : (process.env.AGY_DADDY_BRAIN_DIR || path.join(os.homedir(), '.gemini', 'antigravity', 'brain'));
+    : (process.env.AGY_DADDY_BRAIN_DIR || '');
+  const brainDir = explicitBrainDir || path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+  const brainDirs = explicitBrainDir
+    ? [explicitBrainDir]
+    : [
+        path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
+        path.join(os.homedir(), '.gemini', 'antigravity-ide', 'brain'),
+        path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain')
+      ];
   const staticDir = path.resolve(__dirname, '..', 'dist', 'web');
 
   const harnessAdapter = createHarnessAdapter({ rpc: host.rpc });
   const workspaceService = createWorkspaceService({
     getAllowedRoots,
     brainDir,
+    brainDirs,
     worktreeDiscovery,
     hostGit: host?.git || null,
     hasRunningSessionInPath: async (targetPath) => {

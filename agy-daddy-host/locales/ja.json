@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "ボタン名（例：Claude / Dev）",
   "host.cmdEditor.enterAnyCmdDots": "任意のターミナルコマンドを入力...",
   "host.cmdEditor.enterAnyCmdHint": "任意のターミナルコマンドを入力（例：claude --continue）",
-  "host.cmdEditor.showOnTopbar": "トップバーに独立ボタンを表示"
+  "host.cmdEditor.showOnTopbar": "トップバーに独立ボタンを表示",
+  "host.pluginsList.hubSkippedChip": "Hub モードでスキップ",
+  "host.pluginsList.hubSkippedReason": "Hub モードでは V8 分離環境が必要なためスキップされました（{level}）"
 }

@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "Nom du bouton (ex. Claude / Dev)",
   "host.cmdEditor.enterAnyCmdDots": "Saisir une commande terminal...",
   "host.cmdEditor.enterAnyCmdHint": "Saisir une commande (ex. claude --continue)",
-  "host.cmdEditor.showOnTopbar": "Afficher un bouton dédié en barre supérieure"
+  "host.cmdEditor.showOnTopbar": "Afficher un bouton dédié en barre supérieure",
+  "host.pluginsList.hubSkippedChip": "Ignoré en mode Hub",
+  "host.pluginsList.hubSkippedReason": "Le mode Hub nécessite un environnement isolé V8 ; ignoré ({level})"
 }

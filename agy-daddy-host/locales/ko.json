@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "버튼 이름 (예: Claude / Dev)",
   "host.cmdEditor.enterAnyCmdDots": "터미널 명령 입력...",
   "host.cmdEditor.enterAnyCmdHint": "터미널 명령 입력 (예: claude --continue)",
-  "host.cmdEditor.showOnTopbar": "상단 바에 독립 버튼 표시"
+  "host.cmdEditor.showOnTopbar": "상단 바에 독립 버튼 표시",
+  "host.pluginsList.hubSkippedChip": "Hub 모드에서 건너뜀",
+  "host.pluginsList.hubSkippedReason": "Hub 모드에서는 V8 격리 환경이 필요하여 건너뛰었습니다({level})"
 }

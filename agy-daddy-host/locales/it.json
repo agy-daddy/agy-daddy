@@ -1365,5 +1365,7 @@
   "host.cmdEditor.btnNameHint": "Nome pulsante (es. Claude / Dev)",
   "host.cmdEditor.enterAnyCmdDots": "Inserisci comando terminale...",
   "host.cmdEditor.enterAnyCmdHint": "Inserisci comando (es. claude --continue)",
-  "host.cmdEditor.showOnTopbar": "Mostra pulsante dedicato nella barra superiore"
+  "host.cmdEditor.showOnTopbar": "Mostra pulsante dedicato nella barra superiore",
+  "host.pluginsList.hubSkippedChip": "Saltato in modalità Hub",
+  "host.pluginsList.hubSkippedReason": "La modalità Hub richiede un ambiente isolato V8; saltato ({level})"
 }

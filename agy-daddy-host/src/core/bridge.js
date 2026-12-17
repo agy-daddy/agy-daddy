@@ -35,6 +35,10 @@ class DynamicBridgeServer {
     this.diagnosticsToken = options.diagnosticsToken || crypto.randomBytes(24).toString('hex');
     this.server = null;
     this.port = 0;
+    /** @type {Set<import('http').ServerResponse>} */
+    this.hostEventClients = new Set();
+    /** @type {NodeJS.Timeout | null} */
+    this._sseKeepaliveTimer = null;
   }
 
   get allowedOrigin() {
@@ -406,11 +410,22 @@ class DynamicBridgeServer {
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
 
     if (req.method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Methods', 'POST');
+      res.setHeader('Access-Control-Allow-Methods', reqUrl === '/host/events' ? 'GET, POST' : 'POST');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-AGY-Plugin-Token,X-AGY-Host-Token');
       res.setHeader('Access-Control-Max-Age', '86400');
       res.writeHead(204);
       res.end();
+      return;
+    }
+
+    if (reqUrl === '/host/events' && (req.method === 'GET' || req.method === 'POST')) {
+      const providedHostToken = String(req.headers['x-agy-host-token'] || '');
+      if (!safeTokenEqual(providedHostToken, this.hostToken)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden host token' }));
+        return;
+      }
+      this.handleHostEventsSse(req, res);
       return;
     }
 
@@ -489,7 +504,77 @@ class DynamicBridgeServer {
     return { port: this.port, hostToken: this.hostToken };
   }
 
+  handleHostEventsSse(req, res) {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.write(': connected\n\n');
+    this.hostEventClients.add(res);
+    if (!this._sseKeepaliveTimer) {
+      this._sseKeepaliveTimer = setInterval(() => {
+        for (const client of Array.from(this.hostEventClients)) {
+          if (client.writableEnded || client.destroyed) {
+            this.hostEventClients.delete(client);
+            continue;
+          }
+          try {
+            client.write(': keepalive\n\n');
+          } catch {
+            this.hostEventClients.delete(client);
+          }
+        }
+      }, 25000);
+      if (typeof this._sseKeepaliveTimer.unref === 'function') {
+        this._sseKeepaliveTimer.unref();
+      }
+    }
+    const cleanup = () => {
+      this.hostEventClients.delete(res);
+      if (this.hostEventClients.size === 0 && this._sseKeepaliveTimer) {
+        clearInterval(this._sseKeepaliveTimer);
+        this._sseKeepaliveTimer = null;
+      }
+    };
+    req.once('close', cleanup);
+    res.once('close', cleanup);
+    res.once('error', cleanup);
+  }
+
+  broadcastHostEvent(eventName, payload = {}) {
+    const safeEvent = String(eventName || 'message').replace(/[\r\n]/g, '');
+    const frame = `event: ${safeEvent}\ndata: ${JSON.stringify(payload)}\n\n`;
+    let sent = 0;
+    for (const client of Array.from(this.hostEventClients)) {
+      if (client.writableEnded || client.destroyed) {
+        this.hostEventClients.delete(client);
+        continue;
+      }
+      try {
+        client.write(frame);
+        sent++;
+      } catch {
+        this.hostEventClients.delete(client);
+      }
+    }
+    return sent;
+  }
+
+  closeHostEventClients() {
+    if (this._sseKeepaliveTimer) {
+      clearInterval(this._sseKeepaliveTimer);
+      this._sseKeepaliveTimer = null;
+    }
+    for (const client of Array.from(this.hostEventClients)) {
+      try { client.end(); } catch {}
+    }
+    this.hostEventClients.clear();
+  }
+
   async stop() {
+    this.closeHostEventClients();
     if (!this.server) return;
     const srv = this.server;
     this.server = null;

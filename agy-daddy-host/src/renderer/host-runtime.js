@@ -17619,37 +17619,38 @@
       topbarEntryRow.appendChild(topbarEntryToggleWrap);
       entryCard.appendChild(topbarEntryRow);
 
-      const hideTrayRow = doc.createElement('div');
-      hideTrayRow.className = 'settings-pref-row';
-      const hideTrayInfo = doc.createElement('div');
-      hideTrayInfo.className = 'ag-sv-row-info';
-      const hideTrayLbl = doc.createElement('span');
-      hideTrayLbl.className = 'ag-sv-row-title';
-      hideTrayLbl.textContent = t('host.appearance.hideTrayTitle');
-      const hideTrayDesc = doc.createElement('span');
-      hideTrayDesc.className = 'ag-sv-row-desc';
-      hideTrayDesc.textContent = t('host.appearance.hideTrayDesc');
-      hideTrayInfo.appendChild(hideTrayLbl);
-      hideTrayInfo.appendChild(hideTrayDesc);
+      const showTrayRow = doc.createElement('div');
+      showTrayRow.className = 'settings-pref-row';
+      const showTrayInfo = doc.createElement('div');
+      showTrayInfo.className = 'ag-sv-row-info';
+      const showTrayLbl = doc.createElement('span');
+      showTrayLbl.className = 'ag-sv-row-title';
+      showTrayLbl.textContent = t('host.appearance.showTrayTitle');
+      const showTrayDesc = doc.createElement('span');
+      showTrayDesc.className = 'ag-sv-row-desc';
+      showTrayDesc.textContent = t('host.appearance.showTrayDesc');
+      showTrayInfo.appendChild(showTrayLbl);
+      showTrayInfo.appendChild(showTrayDesc);
 
-      const hideTrayToggleWrap = doc.createElement('label');
-      hideTrayToggleWrap.className = 'ag-toggle-label';
-      const hideTrayInput = doc.createElement('input');
-      hideTrayInput.type = 'checkbox';
-      hideTrayInput.id = 'agy-hide-tray-icon';
-      hideTrayInput.checked = state.hostSettings.hideTrayIcon === true;
-      hideTrayInput.setAttribute('data-host-setting', 'hideTrayIcon');
-      hideTrayInput.setAttribute('aria-label', t('host.appearance.hideTrayTitle'));
-      hideTrayInput.addEventListener('change', () => {
-        const nextVal = Boolean(hideTrayInput.checked);
-        state.hostSettings.hideTrayIcon = nextVal;
-        void persistHostSettings({ hideTrayIcon: nextVal });
+      const showTrayToggleWrap = doc.createElement('label');
+      showTrayToggleWrap.className = 'ag-toggle-label';
+      const showTrayInput = doc.createElement('input');
+      showTrayInput.type = 'checkbox';
+      showTrayInput.id = 'agy-show-tray-icon';
+      showTrayInput.checked = state.hostSettings.hideTrayIcon !== true;
+      showTrayInput.setAttribute('data-host-setting', 'showTrayIcon');
+      showTrayInput.setAttribute('aria-label', t('host.appearance.showTrayTitle'));
+      showTrayInput.addEventListener('change', () => {
+        const nextShow = Boolean(showTrayInput.checked);
+        const nextHide = !nextShow;
+        state.hostSettings.hideTrayIcon = nextHide;
+        void persistHostSettings({ hideTrayIcon: nextHide });
         renderSettingsBody();
       });
-      hideTrayToggleWrap.appendChild(hideTrayInput);
-      hideTrayRow.appendChild(hideTrayInfo);
-      hideTrayRow.appendChild(hideTrayToggleWrap);
-      entryCard.appendChild(hideTrayRow);
+      showTrayToggleWrap.appendChild(showTrayInput);
+      showTrayRow.appendChild(showTrayInfo);
+      showTrayRow.appendChild(showTrayToggleWrap);
+      entryCard.appendChild(showTrayRow);
 
       const nativeRow = doc.createElement('div');
       nativeRow.className = 'settings-pref-row';

@@ -781,3 +781,60 @@ test('createLauncherController: 将通知回调透传给 watchdog，warnBareHost
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('attachLiveTray：live 模式下接管托盘、响应 hideTrayIcon 动态切换并在 daemon.stop() 时自动清理', async () => {
+  const { attachLiveTray } = require('../src/cli');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-live-tray-'));
+  const backend = new MemoryTrayBackend();
+  const daemon = new AgyDaddyDaemon({
+    stateDir: root,
+    plugins: [],
+    trayOptions: { backend }
+  });
+  let cleanup = null;
+
+  try {
+    await daemon.start();
+    const attachRes = await attachLiveTray(daemon, {
+      appPath: '/Applications/Antigravity.app',
+      openBrowserFn: () => true
+    });
+    cleanup = attachRes.cleanup;
+
+    assert.equal(attachRes.ok, true);
+    assert.equal(daemon.trayManager.managed, true);
+    assert.equal(daemon.trayManager.started, true);
+    assert.equal(backend.started, true);
+
+    const menuBefore = await daemon.bridge.invokeHostRoute('/host/tray/menu', {});
+    assert.equal(menuBefore.managed, true);
+    assert.equal(menuBefore.started, true);
+    assert.equal(menuBefore.visible, true);
+    assert.equal(menuBefore.lastError, null);
+
+    // 切换隐藏 -> 托盘后端停止，daemon 保持运行
+    await daemon.bridge.invokeHostRoute('/host/host-settings', { action: 'save', values: { hideTrayIcon: true } });
+    assert.equal(backend.started, false);
+    assert.equal(daemon.trayManager.started, false);
+    assert.equal(daemon.running, true);
+
+    const menuHidden = await daemon.bridge.invokeHostRoute('/host/tray/menu', {});
+    assert.equal(menuHidden.managed, true);
+    assert.equal(menuHidden.started, false);
+    assert.equal(menuHidden.visible, false);
+
+    // 恢复显示 -> 托盘后端重新拉起
+    await daemon.bridge.invokeHostRoute('/host/host-settings', { action: 'save', values: { hideTrayIcon: false } });
+    assert.equal(backend.started, true);
+    assert.equal(daemon.trayManager.started, true);
+
+    // daemon.stop() 自动 dispose 自有的 trayManager
+    await daemon.stop();
+    assert.equal(backend.started, false);
+    assert.equal(daemon.trayManager.managed, false);
+  } finally {
+    cleanup?.();
+    await daemon.stop().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

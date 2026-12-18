@@ -41,7 +41,8 @@ const {
   checkAndPullGitUpdate
 } = require('./core/lifecycle');
 const { createLiveWatchdog } = require('./core/live-watchdog');
-const { createLauncherController, readLauncherLock } = require('./core/launcher');
+const { createLauncherController, readLauncherLock, defaultOpenBrowserUrl } = require('./core/launcher');
+const { registerStandaloneDiagnostics } = require('./core/diagnostics-page');
 const { auditUpstreamsAndBaselines } = require('./core/upstreams');
 const { checkUpdates } = require('./core/update-checker');
 const { applyUpdates, rollbackUpdate, setPluginPinned } = require('./core/updater');
@@ -54,7 +55,7 @@ const { installSidecarShell, getSidecarShellStatus, uninstallSidecarShell } = re
 const { runHubCommand } = require('./core/hub-cli');
 
 const BOOLEAN_FLAGS = new Set([
-  'json', 'dry-run', 'force', 'yes', 'y', 'help', 'copy', 'once', 'skip-inject', 'skip-cdp', 'reset-token', 'no-open', 'no-auto-relaunch', 'replace', 'rollback-rules', 'no-native', 'tray', 'launch-app', 'dock-icon', 'no-takeover', 'official', 'check', 'rollback', 'allow-major', 'all', 'off',
+  'json', 'dry-run', 'force', 'yes', 'y', 'help', 'copy', 'once', 'skip-inject', 'skip-cdp', 'reset-token', 'no-open', 'no-auto-relaunch', 'no-tray', 'replace', 'rollback-rules', 'no-native', 'tray', 'launch-app', 'dock-icon', 'no-takeover', 'official', 'check', 'rollback', 'allow-major', 'all', 'off',
   'test', 'disabled', 'clear-token', 'token-stdin', 'up', 'down', 'refresh', 'pii', 'stdin', 'stats', 'attach'
 ]);
 
@@ -244,11 +245,12 @@ function stopRunningDaemon(stateDir = getStateDir(), options = {}) {
  * @param {{
  *   getWatchdog?: () => ({ stop: () => void } | null),
  *   clearWatchdog?: () => void,
+ *   onCleanup?: () => void,
  *   daemon: { stop: () => Promise<any> },
  *   exit?: (code: number) => any
  * }} opts
  */
-function createLiveShutdownHandler({ getWatchdog, clearWatchdog, daemon, exit = (code) => process.exit(code) }) {
+function createLiveShutdownHandler({ getWatchdog, clearWatchdog, onCleanup, daemon, exit = (code) => process.exit(code) }) {
   let shuttingDown = false;
   return async () => {
     if (shuttingDown) return;
@@ -258,8 +260,157 @@ function createLiveShutdownHandler({ getWatchdog, clearWatchdog, daemon, exit = 
       wd.stop();
       if (typeof clearWatchdog === 'function') clearWatchdog();
     }
+    if (typeof onCleanup === 'function') {
+      try { onCleanup(); } catch {}
+    }
     await daemon.stop().catch(() => {});
     exit(0);
+  };
+}
+
+/**
+ * Wires tray management, action handlers, and standalone diagnostics for `live` mode.
+ */
+async function attachLiveTray(daemon, options = {}) {
+  if (!daemon || !daemon.trayManager) {
+    return { ok: false, skipped: true, cleanup: () => {} };
+  }
+  const platform = options.platform || process.platform;
+  const env = options.env || process.env;
+  const spawnFn = options.spawnFn || spawn;
+  const spawnSyncFn = options.spawnSyncFn || spawnSync;
+  const openBrowserFn = options.openBrowserFn || defaultOpenBrowserUrl;
+  const appPath = options.appPath || daemon.getTargetAppResolution?.()?.targetAppPath || '';
+
+  const launchAction = async () => {
+    const targetAppPath = appPath || daemon.getTargetAppResolution?.()?.targetAppPath || '';
+    const spec = await daemon.collectHostLaunchSpec(targetAppPath);
+    const hostProc = inspectAntigravityHostProcess({ platform, env }) || { running: false, pid: null, hasDebugSwitch: false };
+    if (hostProc.running && hostProc.hasDebugSwitch) {
+      if (platform === 'darwin' && !isTestMode() && targetAppPath) {
+        try {
+          spawnSyncFn('open', ['-a', targetAppPath], {
+            encoding: 'utf8',
+            timeout: 3000,
+            stdio: 'ignore',
+            env: sanitizeHostAppLaunchEnv(env)
+          });
+        } catch {}
+      }
+      const inject = await daemon.injectActiveTargets({ resetCircuitOnLaunch: true });
+      return { ok: true, action: 'focused-and-injected', inject };
+    }
+    if (hostProc.running && !hostProc.hasDebugSwitch) {
+      const relaunchRes = await relaunchAntigravityWithCdp({
+        appPath: targetAppPath,
+        proxyEnv: spec.env,
+        extraArgs: spec.args,
+        onlyIfBare: true,
+        stateDir: daemon.stateDir,
+        env,
+        platform
+      });
+      if (relaunchRes?.ok && Array.isArray(relaunchRes.targets) && relaunchRes.targets.length > 0) {
+        await daemon.injectActiveTargets({ resetCircuitOnLaunch: true });
+      }
+      return { ok: Boolean(relaunchRes?.ok), action: 'relaunch-attempted', relaunch: relaunchRes };
+    }
+    const launchEnv = sanitizeHostAppLaunchEnv(env, spec.env);
+    if (platform === 'darwin') {
+      const child = spawnFn('open', spec.macOpenArgs, { detached: true, stdio: 'ignore', env: launchEnv });
+      child?.unref?.();
+    } else if (platform === 'win32') {
+      const child = spawnFn(targetAppPath || 'Antigravity.exe', spec.args, { detached: true, stdio: 'ignore', env: launchEnv, windowsHide: false });
+      child?.unref?.();
+    } else {
+      const child = spawnFn(targetAppPath || 'antigravity', spec.args, { detached: true, stdio: 'ignore', env: launchEnv });
+      child?.unref?.();
+    }
+    return { ok: true, action: 'launched' };
+  };
+
+  const relaunchAction = async () => {
+    const targetAppPath = appPath || daemon.getTargetAppResolution?.()?.targetAppPath || '';
+    const spec = await daemon.collectHostLaunchSpec(targetAppPath);
+    const relaunchRes = await relaunchAntigravityWithCdp({
+      appPath: targetAppPath,
+      proxyEnv: spec.env,
+      extraArgs: spec.args,
+      onlyIfBare: false,
+      stateDir: daemon.stateDir,
+      env,
+      platform
+    });
+    if (relaunchRes?.ok && Array.isArray(relaunchRes.targets) && relaunchRes.targets.length > 0) {
+      await daemon.injectActiveTargets({ resetCircuitOnLaunch: true });
+    }
+    return { ok: Boolean(relaunchRes?.ok), action: 'relaunch-attempted', relaunch: relaunchRes };
+  };
+
+  const openSettingsAction = async () => {
+    const res = await daemon.openPluginSettings({ tab: 'plugins' });
+    if (res.ok && res.via === 'cdp' && platform === 'darwin' && !isTestMode() && appPath) {
+      try {
+        spawnSyncFn('open', ['-a', appPath], {
+          encoding: 'utf8',
+          timeout: 3000,
+          stdio: 'ignore',
+          env: sanitizeHostAppLaunchEnv(env)
+        });
+      } catch {}
+    } else if (res.ok && res.via === 'web-url' && res.url && !isTestMode()) {
+      openBrowserFn(res.url, { env });
+    }
+    return res;
+  };
+
+  const openDiagnosticsAction = async () => {
+    if (!daemon.bridge?.port) return { ok: false, reason: 'DAEMON_NOT_STARTED' };
+    const url = `http://127.0.0.1:${daemon.bridge.port}/diagnostics`;
+    const opened = isTestMode() ? true : Boolean(openBrowserFn(url, { env }));
+    return { ok: opened, via: 'diagnostics-url', url };
+  };
+
+  daemon.trayManager.managed = true;
+  daemon.trayManager.setActionHandlers({
+    onLaunchAntigravity: launchAction,
+    onRelaunchAntigravity: relaunchAction,
+    onOpenDiagnostics: openDiagnosticsAction,
+    onOpenPluginSettings: openSettingsAction,
+    onCheckUpdates: openSettingsAction,
+    onRestartDaemon: () => (typeof options.onRestartDaemon === 'function' ? options.onRestartDaemon() : daemon.options?.onRestartDaemon?.()),
+    onQuit: () => (typeof options.onShutdown === 'function' ? options.onShutdown() : daemon.stop()),
+    executeCommand: (cmdId, args, opts) => daemon.executeCommand(cmdId, args, opts)
+  });
+
+  const unregisterDiagnostics = registerStandaloneDiagnostics(daemon, {
+    onRelaunch: relaunchAction
+  });
+
+  const hideTrayIcon = Boolean(daemon.getHostSettings()?.hideTrayIcon);
+  let trayRes = { ok: true };
+  try {
+    trayRes = await daemon.trayManager.setVisible(!hideTrayIcon);
+    if (trayRes && trayRes.ok === false) {
+      daemon.hostLogger?.warn('tray', 'Failed to initialize tray in live mode', {
+        hideTrayIcon,
+        error: trayRes.error || trayRes.reason || 'UNKNOWN'
+      });
+    }
+  } catch (err) {
+    daemon.hostLogger?.error('tray', 'Error initializing tray in live mode', {
+      hideTrayIcon,
+      error: err?.message || String(err)
+    });
+    trayRes = { ok: false, error: err?.message || String(err) };
+  }
+
+  return {
+    ok: trayRes?.ok !== false,
+    trayRes,
+    cleanup: () => {
+      try { unregisterDiagnostics(); } catch {}
+    }
   };
 }
 
@@ -1511,6 +1662,16 @@ async function main(argv = process.argv.slice(2)) {
       }
       throw err;
     }
+    let cleanupLiveTray = null;
+    let shutdown = null;
+    if (!flags.once && !flags['no-tray']) {
+      const trayAttach = await attachLiveTray(daemon, {
+        appPath: resolvedTargetApp?.targetAppPath,
+        onRestartDaemon: () => daemon.options?.onRestartDaemon?.(),
+        onShutdown: () => shutdown?.()
+      });
+      cleanupLiveTray = trayAttach.cleanup;
+    }
     let inject = { ok: true, skipped: true, targetsInjected: 0, pluginsInjected: 0, errors: [] };
     if (!flags['skip-inject']) {
       inject = await daemon.injectActiveTargets();
@@ -1521,6 +1682,9 @@ async function main(argv = process.argv.slice(2)) {
       activePlugins: Array.from(daemon.activePlugins.keys()),
       activationErrors: started.activationErrors || [],
       inject,
+      trayManaged: Boolean(daemon.trayManager?.managed),
+      trayStarted: Boolean(daemon.trayManager?.started),
+      trayVisible: Boolean(daemon.trayManager?.managed && daemon.trayManager?.visible !== false),
       once: Boolean(flags.once)
     };
     if (flags.json) {
@@ -1543,9 +1707,10 @@ async function main(argv = process.argv.slice(2)) {
         await watchdog.tick();
       }
     }
-    const shutdown = createLiveShutdownHandler({
+    shutdown = createLiveShutdownHandler({
       getWatchdog: () => watchdog,
       clearWatchdog: () => { watchdog = null; },
+      onCleanup: () => { cleanupLiveTray?.(); },
       daemon
     });
     process.on('SIGTERM', () => { void shutdown(); });
@@ -1762,4 +1927,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseFlags, stopRunningDaemon, stopProcessByPid, createLiveShutdownHandler };
+module.exports = { main, parseFlags, stopRunningDaemon, stopProcessByPid, createLiveShutdownHandler, attachLiveTray };

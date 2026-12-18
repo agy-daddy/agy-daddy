@@ -1959,23 +1959,23 @@ test('外观设置：右上角 Agy-Daddy 入口显隐与注入原生设置面板
     assert.ok(mountEl);
     const nativeShadow = mountEl.shadowRoot;
     const topbarEntryToggle = nativeShadow.querySelector('#agy-show-topbar-entry');
-    const hideTrayToggle = nativeShadow.querySelector('#agy-hide-tray-icon');
+    const showTrayToggle = nativeShadow.querySelector('#agy-show-tray-icon');
     const injectNativeToggle = nativeShadow.querySelector('#agy-inject-native-settings');
     assert.ok(topbarEntryToggle);
-    assert.ok(hideTrayToggle);
+    assert.ok(showTrayToggle);
     assert.ok(injectNativeToggle);
     assert.equal(topbarEntryToggle.checked, true);
-    assert.equal(hideTrayToggle.checked, false);
+    assert.equal(showTrayToggle.checked, true);
     assert.equal(injectNativeToggle.checked, true);
 
-    // 1.5 开启隐藏通知栏图标 -> 状态同步并持久化，再关闭恢复
-    hideTrayToggle.checked = true;
-    hideTrayToggle.dispatchEvent({ type: 'change', target: hideTrayToggle });
+    // 1.5 关闭显示通知栏图标 -> hideTrayIcon=true 并持久化，再开启恢复 hideTrayIcon=false
+    showTrayToggle.checked = false;
+    showTrayToggle.dispatchEvent({ type: 'change', target: showTrayToggle });
     assert.equal(host.getHostSettings().hideTrayIcon, true);
-    const hideTrayToggleAfter = doc.querySelector('#agy-native-settings-mount').shadowRoot.querySelector('#agy-hide-tray-icon');
-    assert.equal(hideTrayToggleAfter.checked, true);
-    hideTrayToggleAfter.checked = false;
-    hideTrayToggleAfter.dispatchEvent({ type: 'change', target: hideTrayToggleAfter });
+    const showTrayToggleAfter = doc.querySelector('#agy-native-settings-mount').shadowRoot.querySelector('#agy-show-tray-icon');
+    assert.equal(showTrayToggleAfter.checked, false);
+    showTrayToggleAfter.checked = true;
+    showTrayToggleAfter.dispatchEvent({ type: 'change', target: showTrayToggleAfter });
     assert.equal(host.getHostSettings().hideTrayIcon, false);
 
     // 2. 关闭右上角 Agy-Daddy 入口 -> #agy-btn-settings 隐藏并持久化

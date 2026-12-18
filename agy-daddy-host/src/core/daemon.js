@@ -776,7 +776,6 @@ class AgyDaddyDaemon extends EventEmitter {
       bus: this.bus,
       stateDir: this.stateDir,
       appName: 'Agy-Daddy Launcher',
-      logger: this.hostLogger,
       recordFailure: (pluginId, err) => this.recordPluginFailure(pluginId, err),
       executeCommand: (cmdId, args, opts) => this.executeCommand(cmdId, args, opts),
       ...(options.trayOptions || {})
@@ -851,6 +850,9 @@ class AgyDaddyDaemon extends EventEmitter {
       redactor: this.redactor,
       getExtraSecrets: () => this.collectKnownSecrets()
     });
+    if (this._ownsTrayManager && !this.trayManager.logger) {
+      this.trayManager.logger = this.hostLogger;
+    }
     this.auditLogger = options.auditLogger || new CapabilityAuditLogger({
       stateDir: this.stateDir,
       redactor: this.redactor,

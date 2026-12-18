@@ -838,3 +838,71 @@ test('attachLiveTray：live 模式下接管托盘、响应 hideTrayIcon 动态�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('TrayManager：后端错误重置 started 后重试恢复不会重复订阅 click/error 处理器', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-tray-sub-'));
+  const backend = new MemoryTrayBackend();
+  const tray = new TrayManager({ backend, stateDir: root });
+  try {
+    let restartCalls = 0;
+    tray.setActionHandlers({
+      onRestartDaemon: async () => {
+        restartCalls++;
+        return { ok: true };
+      }
+    });
+
+    await tray.start();
+    assert.equal(backend.clickHandlers.size, 1);
+    assert.equal(backend.errorHandlers.size, 1);
+
+    // 模拟异步拉起失败：后端已停止并触发 error 回调
+    backend.started = false;
+    for (const fn of Array.from(backend.errorHandlers)) fn(new Error('tray open failed'));
+    assert.equal(tray.started, false);
+    assert.equal(backend.clickHandlers.size, 0, '错误导致 started 重置后应清空 click 订阅');
+    assert.equal(backend.errorHandlers.size, 0, '错误导致 started 重置后应清空 error 订阅');
+
+    // 下次 setVisible(true) 恢复重试，只保留一份订阅
+    const retryRes = await tray.setVisible(true, { forceStart: true });
+    assert.equal(retryRes.ok, true);
+    assert.equal(tray.started, true);
+    assert.equal(backend.clickHandlers.size, 1);
+    assert.equal(backend.errorHandlers.size, 1);
+
+    backend.simulateClick(DEFAULT_TRAY_MENU_IDS.RESTART_DAEMON);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(restartCalls, 1, '单次点击只应触发一次托盘动作');
+  } finally {
+    await tray.dispose().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AgyDaddyDaemon：自有 trayManager 绑定 hostLogger，托盘错误写入宿主日志', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-tray-log-'));
+  const backend = new MemoryTrayBackend();
+  const daemon = new AgyDaddyDaemon({
+    stateDir: root,
+    plugins: [],
+    trayOptions: { backend }
+  });
+  try {
+    assert.equal(daemon.trayManager.logger, daemon.hostLogger);
+    await daemon.start();
+    daemon.trayManager.managed = true;
+    await daemon.trayManager.setVisible(true);
+    backend.started = false;
+    for (const fn of Array.from(backend.errorHandlers)) fn(new Error('tray helper exited'));
+
+    const logs = daemon.hostLogger.readRecent({ limit: 50 });
+    const joined = logs.lines.join('\n');
+    assert.match(joined, /Tray backend error/);
+    assert.match(joined, /tray helper exited/);
+    assert.equal(backend.clickHandlers.size, 0);
+    assert.equal(backend.errorHandlers.size, 0);
+  } finally {
+    await daemon.stop().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

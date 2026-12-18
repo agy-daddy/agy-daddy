@@ -1325,6 +1325,7 @@ class TrayManager {
       return { ok: true, alreadyStarted: true };
     }
     this.lastError = null;
+    this._clearBackendSubscriptions();
     this.unsubBackendClick = this.backend.onClick((itemId) => {
       void this.handleMenuClick(itemId);
     });
@@ -1337,6 +1338,7 @@ class TrayManager {
         };
         if (this.backend && this.backend.started === false) {
           this.started = false;
+          this._clearBackendSubscriptions();
         }
         this.logger?.error?.('tray', 'Tray backend error', { message });
         if (this.bus) {
@@ -1363,14 +1365,7 @@ class TrayManager {
       const message = err?.message || String(err);
       this.started = false;
       this.lastError = { message, at: Date.now() };
-      if (this.unsubBackendClick) {
-        try { this.unsubBackendClick(); } catch {}
-        this.unsubBackendClick = null;
-      }
-      if (this.unsubBackendError) {
-        try { this.unsubBackendError(); } catch {}
-        this.unsubBackendError = null;
-      }
+      this._clearBackendSubscriptions();
       this.logger?.error?.('tray', 'Tray backend start failed', { message });
       if (this.bus) {
         try {
@@ -1386,20 +1381,24 @@ class TrayManager {
       const message = res.error || res.reason || 'TRAY_START_FAILED';
       this.started = false;
       this.lastError = { message, at: Date.now() };
-      if (this.unsubBackendClick) {
-        try { this.unsubBackendClick(); } catch {}
-        this.unsubBackendClick = null;
-      }
-      if (this.unsubBackendError) {
-        try { this.unsubBackendError(); } catch {}
-        this.unsubBackendError = null;
-      }
+      this._clearBackendSubscriptions();
       this.logger?.error?.('tray', 'Tray backend start returned failure', { message });
       return { ok: false, error: message };
     }
     this.started = true;
     await this.refreshMenu(true);
     return res;
+  }
+
+  _clearBackendSubscriptions() {
+    if (this.unsubBackendClick) {
+      try { this.unsubBackendClick(); } catch {}
+      this.unsubBackendClick = null;
+    }
+    if (this.unsubBackendError) {
+      try { this.unsubBackendError(); } catch {}
+      this.unsubBackendError = null;
+    }
   }
 
   async start() {
@@ -1484,14 +1483,7 @@ class TrayManager {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
     }
-    if (this.unsubBackendClick) {
-      try { this.unsubBackendClick(); } catch {}
-      this.unsubBackendClick = null;
-    }
-    if (this.unsubBackendError) {
-      try { this.unsubBackendError(); } catch {}
-      this.unsubBackendError = null;
-    }
+    this._clearBackendSubscriptions();
     await this.backend.stop();
   }
 

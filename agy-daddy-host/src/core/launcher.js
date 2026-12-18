@@ -596,5 +596,6 @@ function createLauncherController(options = {}) {
 module.exports = {
   readLauncherLock,
   defaultSendSystemNotification,
+  defaultOpenBrowserUrl,
   createLauncherController
 };

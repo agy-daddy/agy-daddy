@@ -771,6 +771,7 @@ class AgyDaddyDaemon extends EventEmitter {
     this.lastHostLaunchProxyPort = null;
     this.crashWindowMs = Number(options.crashWindowMs) > 0 ? Number(options.crashWindowMs) : 60000;
     this.maxCrashes = Number(options.maxCrashes) > 0 ? Number(options.maxCrashes) : 3;
+    this._ownsTrayManager = !options.trayManager;
     this.trayManager = options.trayManager || new TrayManager({
       bus: this.bus,
       stateDir: this.stateDir,
@@ -849,6 +850,9 @@ class AgyDaddyDaemon extends EventEmitter {
       redactor: this.redactor,
       getExtraSecrets: () => this.collectKnownSecrets()
     });
+    if (this._ownsTrayManager && !this.trayManager.logger) {
+      this.trayManager.logger = this.hostLogger;
+    }
     this.auditLogger = options.auditLogger || new CapabilityAuditLogger({
       stateDir: this.stateDir,
       redactor: this.redactor,
@@ -1288,9 +1292,24 @@ class AgyDaddyDaemon extends EventEmitter {
 
   async syncTrayVisibility(hostSettings = null) {
     const hs = hostSettings || this.getHostSettings();
+    /** @type {any} */
     let res = { ok: true, skipped: true };
     if (this.trayManager && this.trayManager.managed && typeof this.trayManager.setVisible === 'function') {
-      res = await this.trayManager.setVisible(hs.hideTrayIcon !== true);
+      try {
+        res = await this.trayManager.setVisible(hs.hideTrayIcon !== true);
+        if (res && res.ok === false) {
+          this.hostLogger?.warn('tray', 'Failed to sync tray visibility', {
+            hideTrayIcon: hs.hideTrayIcon === true,
+            error: res.error || res.reason || 'UNKNOWN'
+          });
+        }
+      } catch (err) {
+        this.hostLogger?.error('tray', 'Error syncing tray visibility', {
+          hideTrayIcon: hs.hideTrayIcon === true,
+          error: err?.message || String(err)
+        });
+        res = { ok: false, error: err?.message || String(err) };
+      }
     }
     if (typeof this.options.onHostSettingsChange === 'function') {
       try {
@@ -4379,11 +4398,15 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.bridge.registerHostRoute('/host/tray/menu', async () => {
       const items = this.trayManager.buildMenuModel();
+      const managed = Boolean(this.trayManager.managed);
+      const started = Boolean(this.trayManager.started);
       return {
         ok: true,
         appName: this.trayManager.appName,
-        visible: this.trayManager.visible !== false,
-        started: Boolean(this.trayManager.started),
+        managed,
+        started,
+        visible: (managed || started) && this.trayManager.visible !== false,
+        lastError: this.trayManager.lastError || null,
         items,
         errors: this.trayManager.getPluginErrors()
       };
@@ -5418,11 +5441,15 @@ class AgyDaddyDaemon extends EventEmitter {
       }
 
       try { this.approvalQueue?.dispose?.(); } catch {}
-      const [extRes, wtRes, ovRes] = await Promise.all([
+      const cleanupTasks = [
         runWithTimeout(() => this.externalAgentManager.disposeAll(), stageTimeoutMs),
         runWithTimeout(() => this.worktreeSessionRegistry?.dispose?.(), stageTimeoutMs),
         runWithTimeout(() => this.overlayManager.dispose(), stageTimeoutMs)
-      ]);
+      ];
+      if (this._ownsTrayManager && this.trayManager && typeof this.trayManager.dispose === 'function') {
+        cleanupTasks.push(runWithTimeout(() => this.trayManager.dispose(), stageTimeoutMs));
+      }
+      const [extRes, wtRes, ovRes] = await Promise.all(cleanupTasks);
       stageTimings.externalAgentsMs = extRes.durationMs;
       stageTimings.worktreeRegistryMs = wtRes.durationMs;
       stageTimings.overlayDisposeMs = ovRes.durationMs;

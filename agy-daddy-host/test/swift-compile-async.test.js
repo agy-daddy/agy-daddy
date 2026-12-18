@@ -388,3 +388,99 @@ test('compileSwiftBinaryAsync: 多调用方共享编译时仅在全部中止后�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('NativeTrayBackend + TrayManager: 异步编译/拉起失败后同步重置 TrayManager.started 并可在下次 setVisible(true) 恢复重试', { skip: process.platform === 'win32' }, async () => {
+  const dir = makeTempDir('agy-tray-recover-');
+  let tray = null;
+  try {
+    const swiftSrc = path.join(dir, 'tray.swift');
+    fs.writeFileSync(swiftSrc, '// tray\n', 'utf8');
+    const stateDir = path.join(dir, 'state');
+    const bundlePathOverride = path.join(dir, 'Agy-Daddy Launcher.app');
+
+    let shouldFailOpen = true;
+    let openCalls = 0;
+    const receivedMenus = [];
+
+    const spawnFn = (bin, args) => {
+      if (String(bin).includes('codesign') || String(bin).includes('lsregister')) {
+        const tool = createFakeChild();
+        queueMicrotask(() => tool.emit('close', 0, null));
+        return tool;
+      }
+      if (String(bin).includes('swiftc')) {
+        const outIdx = args.indexOf('-o');
+        fs.writeFileSync(args[outIdx + 1], 'fake-tray-exe', 'utf8');
+        const tool = createFakeChild();
+        queueMicrotask(() => tool.emit('close', 0, null));
+        return tool;
+      }
+      if (String(bin).includes('open')) {
+        openCalls++;
+        const proc = createFakeChild();
+        if (shouldFailOpen) {
+          queueMicrotask(() => {
+            proc.stderr.emit('data', Buffer.from('LSOpenURLsWithRole() failed with error -10810'));
+            proc.emit('exit', 1, null);
+          });
+          return proc;
+        }
+        const sockIdx = args.indexOf('--socket');
+        const socketPath = args[sockIdx + 1];
+        const client = net.createConnection(socketPath, () => {
+          client.write(`${JSON.stringify({ type: 'ready', pid: 62626 })}\n`);
+        });
+        let buf = '';
+        client.on('data', (chunk) => {
+          buf += chunk.toString('utf8');
+          const lines = buf.split('\n');
+          buf = lines.pop();
+          for (const line of lines) {
+            if (line.trim()) receivedMenus.push(JSON.parse(line));
+          }
+        });
+        return proc;
+      }
+      return createFakeChild();
+    };
+
+    const backend = new NativeTrayBackend({
+      platform: 'darwin',
+      stateDir,
+      swiftSrc,
+      bundlePathOverride,
+      spawnFn
+    });
+    tray = new TrayManager({ backend, stateDir });
+
+    const firstRes = await tray.setVisible(true, { forceStart: true });
+    assert.equal(firstRes.ok, true);
+
+    const failDeadline = Date.now() + 2000;
+    while (!tray.lastError && Date.now() < failDeadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(openCalls, 1);
+    assert.ok(tray.lastError);
+    assert.match(tray.lastError.message, /LSOpenURLsWithRole/);
+    assert.equal(backend.started, false);
+    assert.equal(tray.started, false, 'TrayManager.started must reset to false when async launch fails');
+
+    // Clear failure and retry via setVisible(true)
+    shouldFailOpen = false;
+    const retryRes = await tray.setVisible(true, { forceStart: true });
+    assert.equal(retryRes.ok, true);
+
+    const okDeadline = Date.now() + 2000;
+    while (receivedMenus.length < 1 && Date.now() < okDeadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(openCalls, 2);
+    assert.equal(tray.started, true);
+    assert.equal(backend.started, true);
+    assert.equal(tray.lastError, null);
+  } finally {
+    if (tray) await tray.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

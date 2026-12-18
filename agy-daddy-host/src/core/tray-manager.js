@@ -784,12 +784,17 @@ class NativeTrayBackend {
     this.socketPath = socketPath;
 
     let readyResolved = false;
+    let stderrBuf = '';
     await new Promise((resolve, reject) => {
+      const cleanupAndReject = (err) => {
+        if (readyResolved) return;
+        readyResolved = true;
+        clearTimeout(timer);
+        this.cleanupMacSocket();
+        reject(err);
+      };
       const timer = setTimeout(() => {
-        if (!readyResolved) {
-          readyResolved = true;
-          reject(new Error(`Timed out waiting for Agy-Daddy Tray app socket ready (${socketPath})`));
-        }
+        cleanupAndReject(new Error(`Timed out waiting for Agy-Daddy Tray app socket ready (${socketPath})`));
       }, 8000);
       if (typeof timer.unref === 'function') timer.unref();
 
@@ -815,9 +820,7 @@ class NativeTrayBackend {
 
         sock.on('error', (err) => {
           if (!readyResolved) {
-            readyResolved = true;
-            clearTimeout(timer);
-            reject(err);
+            cleanupAndReject(err);
           } else if (!this.stopping) {
             this.emitError(err);
           }
@@ -825,9 +828,7 @@ class NativeTrayBackend {
 
         sock.on('close', () => {
           if (!readyResolved) {
-            readyResolved = true;
-            clearTimeout(timer);
-            reject(new Error('Tray app socket closed before ready'));
+            cleanupAndReject(new Error('Tray app socket closed before ready'));
             return;
           }
           if (!this.stopping && this.started) {
@@ -839,9 +840,7 @@ class NativeTrayBackend {
       this.socketServer = server;
       server.once('error', (err) => {
         if (!readyResolved) {
-          readyResolved = true;
-          clearTimeout(timer);
-          reject(err);
+          cleanupAndReject(err);
         } else {
           this.emitError(err);
         }
@@ -862,12 +861,23 @@ class NativeTrayBackend {
         if (this.iconPath) {
           args.push('--icon', this.iconPath);
         }
-        const launcherProc = this.spawnFn(openBin, args, { stdio: 'ignore' });
+        const launcherProc = this.spawnFn(openBin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+        if (launcherProc.stderr && typeof launcherProc.stderr.on === 'function') {
+          launcherProc.stderr.on('data', (chunk) => {
+            if (stderrBuf.length < 4096) {
+              stderrBuf += String(chunk);
+            }
+          });
+        }
         launcherProc.once('error', (err) => {
-          if (!readyResolved) {
-            readyResolved = true;
-            clearTimeout(timer);
-            reject(err);
+          cleanupAndReject(err);
+        });
+        launcherProc.once('exit', (code, signal) => {
+          if (!readyResolved && (signal || (code !== null && code !== 0))) {
+            const detail = stderrBuf.trim();
+            cleanupAndReject(new Error(
+              `Failed to launch Agy-Daddy Tray app via open (code=${code}, signal=${signal})${detail ? `: ${detail}` : ''}`
+            ));
           }
         });
         launcherProc.unref();
@@ -950,6 +960,7 @@ class NativeTrayBackend {
     this.crashTimestamps = this.crashTimestamps.filter((ts) => now - ts < 60000);
     this.crashTimestamps.push(now);
     if (this.crashTimestamps.length > 5) {
+      this.started = false;
       this.emitError(new Error('Tray helper crash limit reached (5 crashes in 60s); stopping auto-restart'));
       return;
     }
@@ -1265,6 +1276,8 @@ class TrayManager {
     this.refreshTimer = null;
     this.unsubBackendClick = null;
     this.unsubBackendError = null;
+    this.lastError = null;
+    this.logger = options.logger || null;
     this.lastSnapshot = [];
   }
 
@@ -1311,32 +1324,81 @@ class TrayManager {
     if (this.started) {
       return { ok: true, alreadyStarted: true };
     }
+    this.lastError = null;
+    this._clearBackendSubscriptions();
     this.unsubBackendClick = this.backend.onClick((itemId) => {
       void this.handleMenuClick(itemId);
     });
     if (typeof this.backend.onError === 'function') {
       this.unsubBackendError = this.backend.onError((err) => {
+        const message = err?.message || String(err);
+        this.lastError = {
+          message,
+          at: Date.now()
+        };
+        if (this.backend && this.backend.started === false) {
+          this.started = false;
+          this._clearBackendSubscriptions();
+        }
+        this.logger?.error?.('tray', 'Tray backend error', { message });
         if (this.bus) {
           try {
             this.bus.emitEvent('agy-daddy.host', 'tray:backend-error@1', {
-              message: err?.message || String(err),
-              at: Date.now()
+              message,
+              at: this.lastError.at
             });
           } catch {}
         }
       });
     }
     const presentation = this.getTrayPresentation();
-    const res = await this.backend.start({
-      tooltip: presentation.tooltip,
-      title: presentation.title,
-      iconPath: this.options.iconPath !== undefined
-        ? this.options.iconPath
-        : resolveDefaultTrayIconPath({ assetsDir: this.options.assetsDir })
-    });
+    let res;
+    try {
+      res = await this.backend.start({
+        tooltip: presentation.tooltip,
+        title: presentation.title,
+        iconPath: this.options.iconPath !== undefined
+          ? this.options.iconPath
+          : resolveDefaultTrayIconPath({ assetsDir: this.options.assetsDir })
+      });
+    } catch (err) {
+      const message = err?.message || String(err);
+      this.started = false;
+      this.lastError = { message, at: Date.now() };
+      this._clearBackendSubscriptions();
+      this.logger?.error?.('tray', 'Tray backend start failed', { message });
+      if (this.bus) {
+        try {
+          this.bus.emitEvent('agy-daddy.host', 'tray:backend-error@1', {
+            message,
+            at: this.lastError.at
+          });
+        } catch {}
+      }
+      return { ok: false, error: message };
+    }
+    if (res && res.ok === false) {
+      const message = res.error || res.reason || 'TRAY_START_FAILED';
+      this.started = false;
+      this.lastError = { message, at: Date.now() };
+      this._clearBackendSubscriptions();
+      this.logger?.error?.('tray', 'Tray backend start returned failure', { message });
+      return { ok: false, error: message };
+    }
     this.started = true;
     await this.refreshMenu(true);
     return res;
+  }
+
+  _clearBackendSubscriptions() {
+    if (this.unsubBackendClick) {
+      try { this.unsubBackendClick(); } catch {}
+      this.unsubBackendClick = null;
+    }
+    if (this.unsubBackendError) {
+      try { this.unsubBackendError(); } catch {}
+      this.unsubBackendError = null;
+    }
   }
 
   async start() {
@@ -1356,7 +1418,16 @@ class TrayManager {
       return { ok: true, visible: false, started: false, faultOverride: false };
     }
     if (!this.started && (this.managed || this._forceStartRequested)) {
-      await this._startInternal();
+      const startRes = await this._startInternal();
+      if (startRes && startRes.ok === false) {
+        return {
+          ok: false,
+          visible: false,
+          started: false,
+          faultOverride: this.faultOverride,
+          error: startRes.error
+        };
+      }
     } else if (this.started) {
       await this.refreshMenu(true);
     }
@@ -1412,14 +1483,7 @@ class TrayManager {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
     }
-    if (this.unsubBackendClick) {
-      try { this.unsubBackendClick(); } catch {}
-      this.unsubBackendClick = null;
-    }
-    if (this.unsubBackendError) {
-      try { this.unsubBackendError(); } catch {}
-      this.unsubBackendError = null;
-    }
+    this._clearBackendSubscriptions();
     await this.backend.stop();
   }
 

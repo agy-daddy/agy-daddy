@@ -69,6 +69,159 @@
     return Boolean(s) && !s.startsWith('zh');
   }
 
+  function extractLoadedI18nLocales(perf) {
+    const locales = [];
+    try {
+      const entries = typeof perf?.getEntriesByType === 'function' ? perf.getEntriesByType('resource') : [];
+      if (!Array.isArray(entries)) return locales;
+      for (const entry of entries) {
+        const name = String(entry?.name || '');
+        const m = name.match(/\/i18n\/([a-zA-Z0-9_-]+)\.json(?:$|\?)/i);
+        if (m && m[1]) {
+          const norm = normalizeLocale(m[1], '');
+          if (norm && !locales.includes(norm)) locales.push(norm);
+        }
+      }
+    } catch {}
+    return locales;
+  }
+
+  const NATIVE_SAMPLE_MESSAGE_IDS = Object.freeze(['3413783541743956796', '3802460563478851898']);
+  const ENGLISH_SAMPLE_MESSAGES = new Set(['settings', 'setting', 'close', 'back to home', 'back to app']);
+
+  function sampleMessageMatchesLocale(locale, message) {
+    const s = String(message || '').trim();
+    if (!s) return false;
+    if (locale === 'zh-CN' || locale === 'zh-TW') return /[\u4e00-\u9fff]/.test(s);
+    if (locale === 'ja') return /[\u3040-\u30ff\u4e00-\u9fff]/.test(s);
+    if (locale === 'ko') return /[\uac00-\ud7af]/.test(s);
+    if (locale === 'ru') return /[\u0400-\u04ff]/.test(s);
+    return !ENGLISH_SAMPLE_MESSAGES.has(s.toLowerCase());
+  }
+
+  function detectNativeClientI18n(env = {}) {
+    const win = env.window !== undefined ? env.window : (typeof globalThis !== 'undefined' ? globalThis.window : null);
+    const doc = env.document !== undefined ? env.document : (typeof globalThis !== 'undefined' ? globalThis.document : null);
+    const perf = env.performance !== undefined ? env.performance : (win?.performance || (typeof globalThis !== 'undefined' ? globalThis.performance : null));
+
+    let rawUiLanguage = '';
+    try {
+      rawUiLanguage = String(win?.chrome?.i18n?.getUILanguage?.() || '').trim();
+    } catch {}
+    let rawHtmlLang = '';
+    try {
+      rawHtmlLang = String(doc?.documentElement?.lang || '').trim();
+    } catch {}
+
+    const uiLocale = normalizeLocale(rawUiLanguage, '');
+    const htmlLocale = normalizeLocale(rawHtmlLang, '');
+    const loadedI18nLocales = extractLoadedI18nLocales(perf);
+
+    let sampleMessage = '';
+    let hasGetMessage = false;
+    try {
+      if (typeof win?.chrome?.i18n?.getMessage === 'function') {
+        hasGetMessage = true;
+        for (const id of NATIVE_SAMPLE_MESSAGE_IDS) {
+          const candidateMessage = String(win.chrome.i18n.getMessage(id) || '').trim();
+          if (candidateMessage) {
+            sampleMessage = candidateMessage;
+            break;
+          }
+        }
+      }
+    } catch {}
+
+    // Pick candidate only from runtime language signals (never from page text or /i18n/ file presence alone).
+    // A single getUILanguage() signal is not trustworthy: it can reflect the OS locale while
+    // official i18n is still disabled. Require corroboration from documentElement.lang, a loaded
+    // /i18n/<locale>.json bundle, or a getMessage sample localized for that exact locale.
+    const sampleConfirmsUiLocale = Boolean(
+      uiLocale && SUPPORTED_LOCALE_SET.has(uiLocale) && sampleMessageMatchesLocale(uiLocale, sampleMessage)
+    );
+    let candidate = '';
+    if (uiLocale && SUPPORTED_LOCALE_SET.has(uiLocale)) {
+      const corroborated = Boolean(htmlLocale && htmlLocale === uiLocale)
+        || loadedI18nLocales.includes(uiLocale)
+        || sampleConfirmsUiLocale;
+      if (corroborated) {
+        candidate = uiLocale;
+      }
+    } else if (!rawUiLanguage && htmlLocale && SUPPORTED_LOCALE_SET.has(htmlLocale)) {
+      candidate = htmlLocale;
+    }
+
+    // Default English ('en') without explicit non-English /i18n/ activation means official i18n is not active.
+    let active = false;
+    let reason = 'inactive';
+    if (candidate && candidate !== 'en') {
+      if (hasGetMessage && sampleMessage && !sampleMessageMatchesLocale(candidate, sampleMessage)) {
+        active = false;
+        reason = 'sample-not-localized';
+      } else {
+        active = true;
+        reason = 'native-locale-active';
+      }
+    } else if (candidate === 'en') {
+      active = false;
+      reason = 'default-english';
+    } else if (rawUiLanguage || rawHtmlLang) {
+      active = false;
+      reason = SUPPORTED_LOCALE_SET.has(uiLocale || htmlLocale) ? 'insufficient-signals' : 'unsupported-locale';
+    }
+
+    const locale = active ? candidate : null;
+    const isZh = Boolean(locale && (locale === 'zh-CN' || locale === 'zh-TW'));
+    return {
+      active,
+      enabled: active,
+      locale,
+      isZh,
+      reason,
+      signals: {
+        rawUiLanguage,
+        uiLocale: uiLocale || null,
+        rawHtmlLang,
+        htmlLocale: htmlLocale || null,
+        loadedI18nLocales,
+        hasGetMessage,
+        sampleMessage
+      }
+    };
+  }
+
+  function getNativeClientI18nState(env = {}) {
+    return detectNativeClientI18n(env);
+  }
+
+  function resolveHostLocale(options = {}) {
+    const defaultLocale = normalizeLocale(options.defaultLocale || 'zh-CN', 'zh-CN');
+    const rawExplicit = String(options.explicitLocale || '').trim();
+    const nativeI18n = detectNativeClientI18n(options.env || {});
+    if (rawExplicit) {
+      const normExplicit = normalizeLocale(rawExplicit, '');
+      if (normExplicit && SUPPORTED_LOCALE_SET.has(normExplicit)) {
+        return {
+          locale: normExplicit,
+          source: 'explicit',
+          nativeI18n
+        };
+      }
+    }
+    if (nativeI18n.active && nativeI18n.locale) {
+      return {
+        locale: nativeI18n.locale,
+        source: 'native',
+        nativeI18n
+      };
+    }
+    return {
+      locale: defaultLocale,
+      source: 'default',
+      nativeI18n
+    };
+  }
+
   const bundles = new Map();
   const pendingLoads = new Map();
 
@@ -235,6 +388,9 @@
     normalizeLocale,
     isZhLocale,
     isEnLocale,
+    detectNativeClientI18n,
+    getNativeClientI18nState,
+    resolveHostLocale,
     registerLocaleBundle,
     hasLocaleBundle,
     getLocaleBundle,

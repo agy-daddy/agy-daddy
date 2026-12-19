@@ -189,7 +189,23 @@
       "description": "左侧边栏根节点",
       "versions": [
         {
-          "range": ">=2.41.0",
+          "range": ">=2.42.0",
+          "selectors": [
+            "div[role=\"navigation\"]:has([data-testid=\"conversation-list-sidebar\"])",
+            "div[role=\"navigation\"]:has([data-testid=\"sidebar-navigation-items\"])",
+            "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"]):not([data-testid=\"settings-sidebar\"])",
+            "div.bg-sidebar:has([data-testid=\"sidebar-navigation-items\"]):not([data-testid=\"settings-sidebar\"])",
+            "aside:has([data-testid=\"conversation-list-sidebar\"])",
+            "aside:has([data-testid=\"sidebar-navigation-items\"])",
+            "nav:has([data-testid=\"conversation-list-sidebar\"])",
+            "div.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
+            "aside.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
+            "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
+            "aside[data-testid=\"sidebar-panel\"]"
+          ]
+        },
+        {
+          "range": ">=2.41.0 <2.42.0",
           "selectors": [
             "div[role=\"navigation\"][aria-label=\"Sidebar\"]",
             "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"])",
@@ -197,8 +213,8 @@
             "aside:has([data-testid=\"conversation-list-sidebar\"])",
             "aside:has([data-testid=\"sidebar-navigation-items\"])",
             "nav:has([data-testid=\"conversation-list-sidebar\"])",
-            "div.bg-sidebar",
-            "aside.bg-sidebar",
+            "div.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
+            "aside.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
             "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
             "aside[data-testid=\"sidebar-panel\"]"
           ]
@@ -212,8 +228,8 @@
             "aside[data-testid=\"sidebar-panel\"]",
             "aside:has([data-testid=\"conversation-list-sidebar\"])",
             "aside:has([data-testid=\"sidebar-navigation-items\"])",
-            "div.bg-sidebar",
-            "aside.bg-sidebar"
+            "div.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
+            "aside.bg-sidebar:not([data-testid=\"settings-sidebar\"])"
           ]
         },
         {
@@ -242,7 +258,18 @@
       "description": "右侧边栏文件查看器标题栏",
       "versions": [
         {
-          "range": ">=2.41.0",
+          "range": ">=2.42.0",
+          "selectors": [
+            "[data-side-panel-focus-scope] [class*=\"group/file-row\"]",
+            "[data-testid=\"file-viewer-header\"]",
+            "[data-testid=\"aux-sidebar-header\"]",
+            "[data-testid=\"artifact-viewer-header\"]",
+            "[aria-label=\"File Viewer header\"]",
+            "[aria-label=\"文件查看器标题栏\"]"
+          ]
+        },
+        {
+          "range": ">=2.41.0 <2.42.0",
           "selectors": [
             "[aria-label=\"File Viewer header\"]",
             "[aria-label=\"文件查看器标题栏\"]",
@@ -264,7 +291,20 @@
       "description": "Antigravity 原生设置弹窗根容器",
       "versions": [
         {
-          "range": ">=2.41.0",
+          "range": ">=2.42.0",
+          "selectors": [
+            "[role=\"dialog\"].settings-modal-container",
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"])",
+            "[role=\"dialog\"]:has([data-testid=\"settings-main-scroller\"])",
+            "[role=\"dialog\"]:has([data-testid=\"settings-nav-item-Account\"])",
+            "[data-testid=\"settings-dialog\"]",
+            "[role=\"dialog\"][aria-label=\"Settings\"]",
+            "[role=\"dialog\"][aria-label*=\"Settings\"]",
+            "[role=\"dialog\"][aria-label*=\"设置\"]"
+          ]
+        },
+        {
+          "range": ">=2.41.0 <2.42.0",
           "selectors": [
             "[role=\"dialog\"][aria-label=\"Settings\"]",
             "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"])",
@@ -317,7 +357,19 @@
       "description": "Antigravity 原生设置弹窗右侧内容面板",
       "versions": [
         {
-          "range": ">=2.41.0",
+          "range": ">=2.42.0",
+          "selectors": [
+            "[role=\"dialog\"].settings-modal-container [data-testid=\"settings-main-scroller\"]",
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) [data-testid=\"settings-main-scroller\"]",
+            "[data-testid=\"settings-main-scroller\"]",
+            "[role=\"dialog\"].settings-modal-container main",
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) main",
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) [role=\"tabpanel\"]",
+            "[data-testid=\"settings-content\"]"
+          ]
+        },
+        {
+          "range": ">=2.41.0 <2.42.0",
           "selectors": [
             "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"]) [data-testid=\"settings-main-scroller\"]",
             "[data-testid=\"settings-main-scroller\"]",

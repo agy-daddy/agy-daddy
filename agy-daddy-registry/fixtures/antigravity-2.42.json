@@ -1,0 +1,101 @@
+{
+  "antigravityVersion": "2.42.0",
+  "capturedAt": "2026-12-20T00:00:00Z",
+  "sanitized": true,
+  "nodes": [
+    {
+      "tag": "button",
+      "attrs": { "data-testid": "toggle-aux-sidebar", "aria-label": "Toggle Side Panel" }
+    },
+    {
+      "tag": "div",
+      "attrs": { "data-testid": "agent-input-box" }
+    },
+    {
+      "tag": "div",
+      "attrs": { "data-lexical-editor": "true", "contenteditable": "true" }
+    },
+    {
+      "tag": "button",
+      "attrs": { "data-testid": "send-button", "aria-label": "Send message" }
+    },
+    {
+      "tag": "div",
+      "attrs": { "data-testid": "autoscroll-viewport" },
+      "children": [
+        {
+          "tag": "div",
+          "attrs": { "data-testid": "turn-cards-container" },
+          "children": [
+            { "tag": "button", "attrs": { "data-testid": "worked-for-collapsible" } },
+            { "tag": "button", "attrs": { "data-testid": "inline-permission-scope-once" } }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "div",
+      "attrs": { "data-testid": "inline-permission-card", "data-permission-action": "command" },
+      "children": [
+        { "tag": "button", "attrs": { "data-testid": "inline-permission-scope-once" } }
+      ]
+    },
+    {
+      "tag": "div",
+      "attrs": {
+        "role": "navigation",
+        "aria-label": "Sidebar",
+        "class": "h-full w-full flex flex-col pb-2 bg-sidebar"
+      },
+      "children": [
+        { "tag": "div", "attrs": { "data-testid": "sidebar-navigation-items" } },
+        {
+          "tag": "div",
+          "attrs": { "data-testid": "conversation-list-sidebar" },
+          "children": [
+            { "tag": "div", "attrs": { "data-testid": "conversation-row-sidebar" } }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "div",
+      "attrs": { "data-side-panel-focus-scope": "true" },
+      "children": [
+        {
+          "tag": "div",
+          "attrs": {
+            "aria-label": "File Viewer",
+            "class": "flex items-center justify-between group/file-row shrink-0 border-b"
+          }
+        }
+      ]
+    },
+    {
+      "tag": "button",
+      "attrs": { "data-testid": "settings-button", "aria-label": "Open Settings" }
+    },
+    {
+      "tag": "div",
+      "attrs": {
+        "role": "dialog",
+        "aria-label": "Settings",
+        "class": "agy-dialog bg-background w-full h-full overflow-hidden flex flex-col relative settings-modal-container"
+      },
+      "children": [
+        {
+          "tag": "div",
+          "attrs": { "data-testid": "settings-sidebar", "class": "h-full w-full flex flex-col bg-sidebar" },
+          "children": [
+            { "tag": "button", "attrs": { "data-testid": "settings-nav-item-Account" } },
+            { "tag": "h2", "attrs": {} }
+          ]
+        },
+        {
+          "tag": "div",
+          "attrs": { "data-testid": "settings-main-scroller", "class": "flex w-full h-full overflow-auto min-h-0" }
+        }
+      ]
+    }
+  ]
+}

@@ -710,6 +710,23 @@
       ? incomingHostSettings.targetAppPathEffective.trim()
       : resolvedTargetAppPath;
 
+    const explicitInitialLocale = String(mergedOpts.locale || incomingHostSettings.locale || '').trim();
+    const resolvedLocaleInfo = _i18n?.resolveHostLocale
+      ? _i18n.resolveHostLocale({
+          explicitLocale: explicitInitialLocale,
+          defaultLocale: 'zh-CN',
+          env: {
+            window: win,
+            document: doc,
+            performance: win?.performance
+          }
+        })
+      : {
+          locale: explicitInitialLocale || 'zh-CN',
+          source: explicitInitialLocale ? 'explicit' : 'default',
+          nativeI18n: null
+        };
+
     const state = {
       disposed: false,
       themeMode: resolvedThemeMode,
@@ -739,7 +756,9 @@
           ? incomingHostSettings.githubTokenSource
           : (incomingHostSettings.githubTokenConfigured ? 'settings' : 'none')
       },
-      locale: mergedOpts.locale || 'zh-CN',
+      locale: resolvedLocaleInfo.locale,
+      localeSource: resolvedLocaleInfo.source,
+      nativeI18n: resolvedLocaleInfo.nativeI18n || null,
       antigravityVersion: mergedOpts.antigravityVersion || '2.33.0',
       anchorsRegistry: mergedOpts.anchorsRegistry || { anchors: {} },
       healthTargetId: typeof mergedOpts.healthTargetId === 'string' ? mergedOpts.healthTargetId : '',
@@ -5215,13 +5234,13 @@
         return { ok: true, closed: true, method: 'already-closed' };
       }
 
-      const closeTextRe = /^(?:close settings|close|back to home|back to app|关闭设置|关闭|返回首页|返回)$/i;
+      const closeTextRe = /^(?:close settings|close|back to home|back to app|关闭设置|关闭|關閉設定|關閉|返回首页|返回|閉じる|닫기|cerrar|fechar|fermer|закрыть|chiudi|schließen)$/i;
       const scopes = [resolved.dialogEl, resolved.navEl].filter(Boolean);
       let clickedCloseBtn = false;
       for (const scope of scopes) {
         if (typeof scope.querySelectorAll !== 'function') continue;
         const explicit = scope.querySelector?.(
-          '[data-testid="close-settings-button"], [data-testid="settings-close-button"], [data-testid="close-settings"], button[aria-label="Close Settings"], button[aria-label="关闭设置"], button[aria-label="Back to home"], button[aria-label="返回首页"]'
+          '[data-testid="close-settings-button"], [data-testid="settings-close-button"], [data-testid="close-settings"], button[aria-label="Close Settings"], button[aria-label="关闭设置"], button[aria-label="Back to home"], button[aria-label="返回首页"], button[aria-label="Close"], button[aria-label="关闭"]'
         );
         if (explicit && !isHostOwnedElement(explicit) && typeof explicit.click === 'function') {
           try { explicit.click(); clickedCloseBtn = true; break; } catch {}
@@ -5235,6 +5254,17 @@
           }
         }
         if (clickedCloseBtn) break;
+      }
+      if (!clickedCloseBtn && resolved.dialogEl && typeof resolved.dialogEl.querySelectorAll === 'function') {
+        const autofocusBtns = Array.from(resolved.dialogEl.querySelectorAll('button[data-autofocus="true"]') || []);
+        for (const btn of autofocusBtns) {
+          if (!btn || isHostOwnedElement(btn)) continue;
+          if (typeof resolved.navEl?.contains === 'function' && resolved.navEl.contains(btn)) continue;
+          if (typeof resolved.contentEl?.contains === 'function' && resolved.contentEl.contains(btn)) continue;
+          if (typeof btn.click === 'function') {
+            try { btn.click(); clickedCloseBtn = true; break; } catch {}
+          }
+        }
       }
 
       if (clickedCloseBtn) {
@@ -6298,18 +6328,15 @@
 
     function hasNativeSettingsMarkerInDom() {
       if (!doc) return false;
+      const markerSelector = '[data-testid="settings-dialog"],[data-testid="settings-sidebar"],[data-testid="settings-content"],[data-testid="settings-main-scroller"],[data-testid="settings-nav-item-Account"],[role="dialog"].settings-modal-container,[role="dialog"][aria-label*="Settings"],[role="dialog"][aria-label*="设置"]';
       if (typeof doc.querySelectorAll === 'function') {
         try {
-          const list = Array.from(doc.querySelectorAll(
-            '[data-testid="settings-dialog"],[data-testid="settings-sidebar"],[data-testid="settings-content"],[role="dialog"][aria-label*="Settings"],[role="dialog"][aria-label*="设置"]'
-          ));
+          const list = Array.from(doc.querySelectorAll(markerSelector));
           if (list.some((el) => el && !isHostOwnedElement(el))) return true;
         } catch {}
       } else if (typeof doc.querySelector === 'function') {
         try {
-          const marker = doc.querySelector(
-            '[data-testid="settings-dialog"],[data-testid="settings-sidebar"],[data-testid="settings-content"],[role="dialog"][aria-label*="Settings"],[role="dialog"][aria-label*="设置"]'
-          );
+          const marker = doc.querySelector(markerSelector);
           if (marker && !isHostOwnedElement(marker)) return true;
         } catch {}
       }
@@ -6781,7 +6808,7 @@
             const cls = String(ch?.className || '');
             const txt = String(ch?.textContent || '').trim();
             if (/\bmt-2\b/.test(cls)) return true;
-            if (/^(Workspaces|Projects|Not in Project)$/i.test(txt)) return true;
+            if (/^(Workspaces|Projects|Not in Project|工作区|项目|未在项目中)$/i.test(txt)) return true;
             return false;
           });
           const spacerRef = listKids.find(
@@ -19407,6 +19434,7 @@
       if (key === 'state:host.locale@1' && val && typeof val === 'object') {
         const rawLocale = String(val.bcp47 || val.locale || val.lang || '').trim();
         const nextLocale = _i18n?.normalizeLocale ? _i18n.normalizeLocale(rawLocale) : rawLocale;
+        state.localeSource = 'explicit';
         if (nextLocale && nextLocale !== state.locale) {
           state.locale = nextLocale;
           _i18n?.setLocale?.(state.locale);

@@ -576,7 +576,30 @@ test('detectNativeClientI18n and resolveHostLocale cover all 5 official i18n sce
     htmlLang: 'zh-CN',
     messageMap: { '3413783541743956796': 'Settings' }
   });
-  assert.equal(hostI18n.detectNativeClientI18n(fakeZhEnv).active, false);
+  const fakeZhState = hostI18n.detectNativeClientI18n(fakeZhEnv);
+  assert.equal(fakeZhState.active, false);
+  assert.equal(fakeZhState.reason, 'sample-not-localized');
+
+  // Negative guard: getUILanguage claims zh-CN, but documentElement.lang is missing,
+  // no /i18n/zh-CN.json bundle was loaded, and getMessage returns nothing. A single
+  // getUILanguage() signal must not be enough to treat official i18n as active.
+  const unconfirmedZhEnv = makeEnv({ uiLanguage: 'zh-CN', htmlLang: '' });
+  const unconfirmedZhState = hostI18n.detectNativeClientI18n(unconfirmedZhEnv);
+  assert.equal(unconfirmedZhState.active, false);
+  assert.equal(unconfirmedZhState.locale, null);
+  assert.equal(unconfirmedZhState.reason, 'insufficient-signals');
+  assert.equal(hostI18n.resolveHostLocale({ env: unconfirmedZhEnv }).source, 'default');
+
+  // Positive guard: a localized getMessage sample alone corroborates the target locale
+  // even when documentElement.lang is absent and no /i18n/ resource entry was recorded.
+  const sampleOnlyZhEnv = makeEnv({
+    uiLanguage: 'zh-CN',
+    htmlLang: '',
+    messageMap: { '3413783541743956796': '设置' }
+  });
+  const sampleOnlyZhState = hostI18n.detectNativeClientI18n(sampleOnlyZhEnv);
+  assert.equal(sampleOnlyZhState.active, true);
+  assert.equal(sampleOnlyZhState.locale, 'zh-CN');
 
   // 4. Unknown locale fallback
   const unknownEnv = makeEnv({ uiLanguage: 'xx-UNKNOWN', htmlLang: 'xx-UNKNOWN' });

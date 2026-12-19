@@ -86,6 +86,19 @@
     return locales;
   }
 
+  const NATIVE_SAMPLE_MESSAGE_IDS = Object.freeze(['3413783541743956796', '3802460563478851898']);
+  const ENGLISH_SAMPLE_MESSAGES = new Set(['settings', 'setting', 'close', 'back to home', 'back to app']);
+
+  function sampleMessageMatchesLocale(locale, message) {
+    const s = String(message || '').trim();
+    if (!s) return false;
+    if (locale === 'zh-CN' || locale === 'zh-TW') return /[\u4e00-\u9fff]/.test(s);
+    if (locale === 'ja') return /[\u3040-\u30ff\u4e00-\u9fff]/.test(s);
+    if (locale === 'ko') return /[\uac00-\ud7af]/.test(s);
+    if (locale === 'ru') return /[\u0400-\u04ff]/.test(s);
+    return !ENGLISH_SAMPLE_MESSAGES.has(s.toLowerCase());
+  }
+
   function detectNativeClientI18n(env = {}) {
     const win = env.window !== undefined ? env.window : (typeof globalThis !== 'undefined' ? globalThis.window : null);
     const doc = env.document !== undefined ? env.document : (typeof globalThis !== 'undefined' ? globalThis.document : null);
@@ -109,18 +122,29 @@
     try {
       if (typeof win?.chrome?.i18n?.getMessage === 'function') {
         hasGetMessage = true;
-        sampleMessage = String(
-          win.chrome.i18n.getMessage('3413783541743956796')
-          || win.chrome.i18n.getMessage('3802460563478851898')
-          || ''
-        ).trim();
+        for (const id of NATIVE_SAMPLE_MESSAGE_IDS) {
+          const candidateMessage = String(win.chrome.i18n.getMessage(id) || '').trim();
+          if (candidateMessage) {
+            sampleMessage = candidateMessage;
+            break;
+          }
+        }
       }
     } catch {}
 
     // Pick candidate only from runtime language signals (never from page text or /i18n/ file presence alone).
+    // A single getUILanguage() signal is not trustworthy: it can reflect the OS locale while
+    // official i18n is still disabled. Require corroboration from documentElement.lang, a loaded
+    // /i18n/<locale>.json bundle, or a getMessage sample localized for that exact locale.
+    const sampleConfirmsUiLocale = Boolean(
+      uiLocale && SUPPORTED_LOCALE_SET.has(uiLocale) && sampleMessageMatchesLocale(uiLocale, sampleMessage)
+    );
     let candidate = '';
     if (uiLocale && SUPPORTED_LOCALE_SET.has(uiLocale)) {
-      if (!htmlLocale || htmlLocale === uiLocale || loadedI18nLocales.includes(uiLocale)) {
+      const corroborated = Boolean(htmlLocale && htmlLocale === uiLocale)
+        || loadedI18nLocales.includes(uiLocale)
+        || sampleConfirmsUiLocale;
+      if (corroborated) {
         candidate = uiLocale;
       }
     } else if (!rawUiLanguage && htmlLocale && SUPPORTED_LOCALE_SET.has(htmlLocale)) {
@@ -131,9 +155,9 @@
     let active = false;
     let reason = 'inactive';
     if (candidate && candidate !== 'en') {
-      if ((candidate === 'zh-CN' || candidate === 'zh-TW') && hasGetMessage && sampleMessage && /^[A-Za-z\s-]+$/.test(sampleMessage)) {
+      if (hasGetMessage && sampleMessage && !sampleMessageMatchesLocale(candidate, sampleMessage)) {
         active = false;
-        reason = 'zh-sample-still-english';
+        reason = 'sample-not-localized';
       } else {
         active = true;
         reason = 'native-locale-active';
@@ -143,7 +167,7 @@
       reason = 'default-english';
     } else if (rawUiLanguage || rawHtmlLang) {
       active = false;
-      reason = 'unsupported-locale';
+      reason = SUPPORTED_LOCALE_SET.has(uiLocale || htmlLocale) ? 'insufficient-signals' : 'unsupported-locale';
     }
 
     const locale = active ? candidate : null;

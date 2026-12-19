@@ -193,13 +193,13 @@
           "selectors": [
             "div[role=\"navigation\"]:has([data-testid=\"conversation-list-sidebar\"])",
             "div[role=\"navigation\"]:has([data-testid=\"sidebar-navigation-items\"])",
-            "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"])",
-            "div.bg-sidebar:has([data-testid=\"sidebar-navigation-items\"])",
+            "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"]):not([data-testid=\"settings-sidebar\"])",
+            "div.bg-sidebar:has([data-testid=\"sidebar-navigation-items\"]):not([data-testid=\"settings-sidebar\"])",
             "aside:has([data-testid=\"conversation-list-sidebar\"])",
             "aside:has([data-testid=\"sidebar-navigation-items\"])",
             "nav:has([data-testid=\"conversation-list-sidebar\"])",
-            "div.bg-sidebar",
-            "aside.bg-sidebar",
+            "div.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
+            "aside.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
             "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
             "aside[data-testid=\"sidebar-panel\"]"
           ]
@@ -213,8 +213,8 @@
             "aside:has([data-testid=\"conversation-list-sidebar\"])",
             "aside:has([data-testid=\"sidebar-navigation-items\"])",
             "nav:has([data-testid=\"conversation-list-sidebar\"])",
-            "div.bg-sidebar",
-            "aside.bg-sidebar",
+            "div.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
+            "aside.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
             "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
             "aside[data-testid=\"sidebar-panel\"]"
           ]
@@ -228,8 +228,8 @@
             "aside[data-testid=\"sidebar-panel\"]",
             "aside:has([data-testid=\"conversation-list-sidebar\"])",
             "aside:has([data-testid=\"sidebar-navigation-items\"])",
-            "div.bg-sidebar",
-            "aside.bg-sidebar"
+            "div.bg-sidebar:not([data-testid=\"settings-sidebar\"])",
+            "aside.bg-sidebar:not([data-testid=\"settings-sidebar\"])"
           ]
         },
         {

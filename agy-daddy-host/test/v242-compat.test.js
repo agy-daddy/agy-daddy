@@ -9,6 +9,28 @@ const { loadAnchorsRegistry, resolveAnchorSelectors, checkAnchorHealth } = requi
 const { createHostRuntime } = require('../src/renderer/host-runtime');
 const { createMockDocument } = require('../sdk/mock-harness');
 
+const V242_XWORLD_NONCE = 'v242-compat-test';
+
+function invokeHostDomAction(doc, payload) {
+  const channelName = `__agy_xworld_${V242_XWORLD_NONCE}`;
+  const reqId = `req-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise((resolve, reject) => {
+    const listener = (ev) => {
+      const detail = ev?.detail;
+      if (!detail || detail.direction !== 'to-isolated') return;
+      if (detail.reqId !== reqId) return;
+      doc.removeEventListener(channelName, listener);
+      if (detail.reply?.ok) resolve(detail.reply.value);
+      else reject(new Error(detail.reply?.error || 'XWORLD_ACTION_FAILED'));
+    };
+    doc.addEventListener(channelName, listener);
+    doc.dispatchEvent({
+      type: channelName,
+      detail: { direction: 'to-main', reqId, pluginId: 'agy-daddy.host-test', ...payload }
+    });
+  });
+}
+
 function buildV242Document({ lang = 'en', includeSettings = true, includeDecoyDialogs = true } = {}) {
   const doc = createMockDocument();
   doc.documentElement.lang = lang;
@@ -115,7 +137,11 @@ function buildV242Document({ lang = 'en', includeSettings = true, includeDecoyDi
     closeBtn.className = 'absolute z-30 no-focus-ring top-4 right-4';
     closeBtn.addEventListener('click', () => {
       closeClicked = true;
-      settingsDialog.parentElement?.removeChild(settingsDialog);
+      if (typeof settingsDialog.parentElement?.removeChild === 'function') {
+        settingsDialog.parentElement.removeChild(settingsDialog);
+      } else if (typeof settingsDialog.remove === 'function') {
+        settingsDialog.remove();
+      }
     });
     settingsDialog.appendChild(closeBtn);
 
@@ -183,7 +209,9 @@ test('anchors.json >=2.42.0 matches localized v2.42.0 DOM and rejects decoy dial
   for (const lang of ['en', 'zh-CN']) {
     const { doc } = buildV242Document({ lang, includeSettings: true, includeDecoyDialogs: true });
     const health = checkAnchorHealth(registry, '2.42.0', (sel) => doc.querySelector(sel));
-    assert.equal(health.healthyCount, health.total, `All anchors must match in ${lang}: ${JSON.stringify(health.missing)}`);
+    assert.equal(health.healthy, true, `All anchors must match in ${lang}: ${JSON.stringify(health.missing)}`);
+    assert.equal(health.missing.length, 0, `No anchor may be missing in ${lang}: ${JSON.stringify(health.missing)}`);
+    assert.equal(Object.keys(health.matched).length, Object.keys(registry.anchors).length);
   }
 
   // Negative checks: when settings dialog is closed, decoy dialog must NOT match settings.dialog or settings.content
@@ -196,6 +224,30 @@ test('anchors.json >=2.42.0 matches localized v2.42.0 DOM and rejects decoy dial
   for (const sel of contentSelectors) {
     assert.equal(closedDoc.querySelector(sel), null, `Decoy dialog must not match settings.content selector: ${sel}`);
   }
+});
+
+test('anchors.json >=2.42.0 sidebar.root never resolves to the settings sidebar', () => {
+  const registry = loadAnchorsRegistry();
+  const { doc } = buildV242Document({ lang: 'zh-CN', includeSettings: true, includeDecoyDialogs: true });
+  const settingsSidebar = doc.querySelector('[data-testid="settings-sidebar"]');
+  assert.ok(settingsSidebar, 'fixture must contain the settings sidebar');
+  const resolved = resolveAnchorSelectors('sidebar.root', '2.42.0', registry);
+  for (const sel of resolved.selectors) {
+    const hits = doc.querySelectorAll(sel);
+    assert.equal(hits.includes(settingsSidebar), false, `sidebar.root selector must not match settings sidebar: ${sel}`);
+  }
+  const host = createHostRuntime({
+    document: doc,
+    window: { location: { href: 'http://127.0.0.1/' } },
+    antigravityVersion: '2.42.0',
+    anchorsRegistry: registry
+  });
+  const sidebarRoot = host.queryAnchor('sidebar.root');
+  assert.ok(sidebarRoot, 'sidebar.root must resolve on the v2.42.0 document');
+  assert.equal(sidebarRoot.getAttribute('data-testid'), null);
+  assert.equal(sidebarRoot.getAttribute('role'), 'navigation');
+  assert.equal(sidebarRoot, doc.querySelector('div[role="navigation"]'));
+  host.dispose?.();
 });
 
 test('host-runtime native settings injection and close work on v2.42.0 partitioned settings in en and zh-CN', async () => {
@@ -211,6 +263,7 @@ test('host-runtime native settings injection and close work on v2.42.0 partition
       },
       antigravityVersion: '2.42.0',
       anchorsRegistry: registry,
+      xworldNonce: V242_XWORLD_NONCE,
       hostSettings: { injectNativeSettings: true }
     });
 
@@ -226,11 +279,11 @@ test('host-runtime native settings injection and close work on v2.42.0 partition
     assert.equal(navBtn.getAttribute('data-active'), 'true');
 
     // Closing native settings dialog clicks v2.42.0 ModalCloseButton (xEb)
-    const closed = await host.closeNativeSettingsDialog?.() ?? await host.closeSettings?.();
-    if (closed && typeof closed === 'object' && 'closed' in closed) {
-      assert.equal(closed.closed, true);
-      assert.equal(getCloseClicked(), true);
-    }
+    const closed = await invokeHostDomAction(doc, { action: 'hostDom.closeNativeSettings' });
+    assert.equal(closed.ok, true, `close action must succeed in ${lang}`);
+    assert.equal(closed.closed, true, `native settings dialog must be reported closed in ${lang}`);
+    assert.equal(getCloseClicked(), true, `v2.42.0 ModalCloseButton must be clicked in ${lang}`);
+    assert.equal(doc.querySelector('.settings-modal-container'), null, `native dialog must be gone in ${lang}`);
 
     host.dispose?.();
   }

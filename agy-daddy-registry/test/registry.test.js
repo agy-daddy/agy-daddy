@@ -10,11 +10,12 @@ const { verifyAnchorsMatrix, verifyRegistryAndMatrix } = require('../scripts/ver
 
 const MONOREPO_ROOT = path.resolve(__dirname, '..', '..');
 
-test('registry: Antigravity 2.32/2.33 x 15 锚点兼容矩阵与 anchors.json 字节一致性', () => {
+test('registry: Antigravity 2.32/2.33/2.42 x 15 锚点兼容矩阵与 anchors.json 字节一致性', () => {
   const res = verifyAnchorsMatrix();
   assert.equal(res.ok, true);
   assert.equal(res.anchorsCount, 15);
-  assert.equal(res.matrix.length, 2);
+  assert.equal(res.matrix.length, 3);
+  assert.ok(res.matrix.some((row) => row.version === '2.42.0'), 'fixture matrix must cover Antigravity 2.42.0');
   for (const row of res.matrix) {
     assert.equal(row.anchorsMatched, 15);
   }
@@ -23,7 +24,7 @@ test('registry: Antigravity 2.32/2.33 x 15 锚点兼容矩阵与 anchors.json �
   assert.equal(fileViewerSelectors.includes('.group\\/file-row'), false, 'fileViewer.header must not match .group/file-row list items');
 });
 
-test('registry: 23 插件完整性 SHA-512（含 T0 agy-daddy.approvals / agy-daddy.github / agy-daddy.lifecycle 与 T1 社区示例 community.telegram-notifier / community.pi-agent / community.codex-agent / community.claude-code-agent）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
+test('registry: 23 插件完整性 SHA-512（含 T0 agy-daddy.approvals / agy-daddy.github / agy-daddy.lifecycle 与 T1 社区示例 community.telegram-notifier / community.pi-agent / community.codex-agent / community.claude-code-agent）与 Antigravity 2.32/2.33/2.42 x 15 锚点兼容矩阵', () => {
   const res = verifyRegistryAndMatrix();
   assert.equal(res.ok, true);
   assert.equal(res.pluginsVerified, 23);
@@ -77,7 +78,7 @@ test('registry: 23 插件完整性 SHA-512（含 T0 agy-daddy.approvals / agy-da
   const customizationsEntry = res.plugins.find((p) => p.id === 'agy-daddy.customizations');
   assert.ok(customizationsEntry, 'agy-daddy.customizations must be present in registry');
   assert.equal(res.anchorsCount, 15);
-  assert.equal(res.matrix.length, 2);
+  assert.equal(res.matrix.length, 3);
   for (const row of res.matrix) {
     assert.equal(row.anchorsMatched, 15);
   }

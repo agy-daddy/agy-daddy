@@ -501,3 +501,114 @@ test('registerStandaloneDiagnostics resolves active host locale from daemon.bus 
     dispose();
   }
 });
+
+test('detectNativeClientI18n and resolveHostLocale cover all 5 official i18n scenarios and negative guards', () => {
+  const makeEnv = ({ uiLanguage, htmlLang, resourceNames = [], messageMap = {}, bodyText = '' }) => ({
+    window: {
+      chrome: uiLanguage !== undefined || Object.keys(messageMap).length > 0
+        ? {
+            i18n: {
+              ...(uiLanguage !== undefined ? { getUILanguage: () => uiLanguage } : {}),
+              ...(Object.keys(messageMap).length > 0 ? { getMessage: (id) => messageMap[id] || '' } : {})
+            }
+          }
+        : undefined
+    },
+    document: {
+      documentElement: { lang: htmlLang || '' },
+      body: { textContent: bodyText }
+    },
+    performance: {
+      getEntriesByType: (type) => type === 'resource' ? resourceNames.map((name) => ({ name })) : []
+    }
+  });
+
+  // 1. Official Chinese enabled
+  const zhEnv = makeEnv({
+    uiLanguage: 'zh-CN',
+    htmlLang: 'zh-CN',
+    resourceNames: ['http://127.0.0.1:4400/i18n/zh-CN.json?v=1'],
+    messageMap: { '3413783541743956796': '设置' }
+  });
+  const zhState = hostI18n.getNativeClientI18nState(zhEnv);
+  assert.equal(zhState.active, true);
+  assert.equal(zhState.locale, 'zh-CN');
+  assert.equal(zhState.isZh, true);
+  assert.deepEqual(
+    hostI18n.resolveHostLocale({ env: zhEnv }).locale,
+    'zh-CN'
+  );
+  assert.equal(hostI18n.resolveHostLocale({ env: zhEnv }).source, 'native');
+
+  // 2. Official other supported locale (ja)
+  const jaEnv = makeEnv({
+    uiLanguage: 'ja',
+    htmlLang: 'ja',
+    resourceNames: ['http://127.0.0.1:4400/i18n/ja.json'],
+    messageMap: { '3413783541743956796': '設定' }
+  });
+  const jaState = hostI18n.detectNativeClientI18n(jaEnv);
+  assert.equal(jaState.active, true);
+  assert.equal(jaState.locale, 'ja');
+  assert.equal(jaState.isZh, false);
+  const jaResolved = hostI18n.resolveHostLocale({ env: jaEnv });
+  assert.equal(jaResolved.locale, 'ja');
+  assert.equal(jaResolved.source, 'native');
+
+  // 3. Official i18n NOT enabled (default English, even if /i18n/zh-CN.json exists or page has Chinese text)
+  const defaultEnEnv = makeEnv({
+    uiLanguage: 'en',
+    htmlLang: 'en',
+    resourceNames: ['http://127.0.0.1:4400/i18n/zh-CN.json'],
+    bodyText: '用户聊天内容里的中文文本'
+  });
+  const enState = hostI18n.detectNativeClientI18n(defaultEnEnv);
+  assert.equal(enState.active, false);
+  assert.equal(enState.locale, null);
+  assert.equal(enState.reason, 'default-english');
+  const enFallback = hostI18n.resolveHostLocale({ env: defaultEnEnv });
+  assert.equal(enFallback.locale, 'zh-CN');
+  assert.equal(enFallback.source, 'default');
+
+  // Negative guard: uiLanguage claims zh-CN, but chrome.i18n.getMessage still returns English 'Settings'
+  const fakeZhEnv = makeEnv({
+    uiLanguage: 'zh-CN',
+    htmlLang: 'zh-CN',
+    messageMap: { '3413783541743956796': 'Settings' }
+  });
+  assert.equal(hostI18n.detectNativeClientI18n(fakeZhEnv).active, false);
+
+  // 4. Unknown locale fallback
+  const unknownEnv = makeEnv({ uiLanguage: 'xx-UNKNOWN', htmlLang: 'xx-UNKNOWN' });
+  const unknownState = hostI18n.detectNativeClientI18n(unknownEnv);
+  assert.equal(unknownState.active, false);
+  assert.equal(unknownState.reason, 'unsupported-locale');
+  const unknownResolved = hostI18n.resolveHostLocale({ env: unknownEnv });
+  assert.equal(unknownResolved.locale, 'zh-CN');
+  assert.equal(unknownResolved.source, 'default');
+
+  // 5. User explicit override > native official locale
+  const overrideResolved = hostI18n.resolveHostLocale({
+    explicitLocale: 'en',
+    env: zhEnv
+  });
+  assert.equal(overrideResolved.locale, 'en');
+  assert.equal(overrideResolved.source, 'explicit');
+
+  // host-runtime follows native official locale when explicit locale is not provided
+  const { doc } = buildHostDomEnv();
+  doc.documentElement = { lang: 'ja' };
+  const jaWin = {
+    location: { href: 'http://127.0.0.1/' },
+    chrome: { i18n: { getUILanguage: () => 'ja', getMessage: () => '設定' } },
+    performance: { getEntriesByType: () => [{ name: 'http://127.0.0.1/i18n/ja.json' }] }
+  };
+  const runtimeJa = createHostRuntime({
+    document: doc,
+    window: jaWin
+  });
+  assert.equal(jaWin.__AGYHostLocale, 'ja');
+  assert.equal(hostI18n.getLocale(), 'ja');
+  runtimeJa.dispose?.();
+  hostI18n.setLocale('zh-CN');
+});

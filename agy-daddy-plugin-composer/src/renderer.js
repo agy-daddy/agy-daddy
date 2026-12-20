@@ -216,6 +216,24 @@ async function mount(ctx, options = {}) {
   const sentMessageHistory = [];
   let pendingSentSubmission = null;
   const pendingSendTimers = new Set();
+  const SEND_BUTTON_SELECTOR = [
+    '[data-testid="input-send-button"]',
+    '[data-testid="send-button"]',
+    '.agy-send-button',
+    'button[aria-label*="Send"]',
+    'button[aria-label*="send"]',
+    'button[aria-label*="发送"]',
+    'button[aria-label*="傳送"]',
+    'button[aria-label*="送信"]',
+    'button[aria-label*="전송"]',
+    'button[aria-label*="보내기"]',
+    'button[aria-label*="Envoyer"]',
+    'button[aria-label*="Enviar"]',
+    'button[aria-label*="Senden"]',
+    'button[aria-label*="Invia"]',
+    'button[aria-label*="Отправить"]'
+  ].join(', ');
+  const SEND_OR_CANCEL_BUTTON_SELECTOR = `${SEND_BUTTON_SELECTOR}, [data-testid="input-cancel-button"]`;
   let isImeComposing = false;
   let recallInFlight = false;
 
@@ -369,14 +387,14 @@ async function mount(ctx, options = {}) {
     if (directSendBtn && isNodeInsideEditor(target, directSendBtn)) {
       btn = directSendBtn;
     } else if (typeof target.closest === 'function') {
-      btn = target.closest('[data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button, button[aria-label*="Send"], button[aria-label*="发送"]');
+      btn = target.closest(SEND_BUTTON_SELECTOR);
     }
     if (!btn) return false;
     if (btn.disabled || btn.getAttribute?.('aria-disabled') === 'true') return false;
     const testId = String(btn.getAttribute?.('data-testid') || '').toLowerCase();
     if (testId === 'input-cancel-button') return false;
     const aria = String(btn.getAttribute?.('aria-label') || '');
-    if (/(?:cancel|stop|取消|停止)/i.test(aria)) return false;
+    if (/(?:cancel|stop|取消|停止|中止|취소|중지|annuler|abbrechen|stopp|annulla|arresto|cancelar|detenci|отмен|останов)/i.test(aria)) return false;
     return true;
   }
 
@@ -491,7 +509,10 @@ async function mount(ctx, options = {}) {
       return (
         doc.querySelector('[data-lexical-editor="true"]')
         || doc.querySelector('[aria-label="Message input"][contenteditable="true"]')
-        || doc.querySelector('[aria-label="消息输入"][contenteditable="true"]')
+        || doc.querySelector('[aria-label="message input"][contenteditable="true"]')
+        || doc.querySelector('[aria-label="消息输入框"][contenteditable="true"]')
+        || doc.querySelector('[aria-label="訊息輸入框"][contenteditable="true"]')
+        || doc.querySelector('[aria-label="メッセージ入力欄"][contenteditable="true"]')
         || doc.querySelector('[role="textbox"][contenteditable="true"]')
         || doc.querySelector('[contenteditable="true"]')
       );
@@ -1351,7 +1372,7 @@ async function mount(ctx, options = {}) {
   function submitComposerIfPending(editor) {
     if (!editor || !hasPendingComposerContent(editor)) return false;
     const sendBtn = ctx.anchors.query('composer.sendButton')
-      || doc?.querySelector?.('[data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button, button[aria-label*="Send"], button[aria-label*="发送"]');
+      || doc?.querySelector?.(SEND_BUTTON_SELECTOR);
     if (sendBtn && !sendBtn.disabled && typeof sendBtn.click === 'function') {
       sendBtn.click();
       return true;
@@ -1835,7 +1856,7 @@ async function mount(ctx, options = {}) {
       : null;
     const sendBtn = ctx.anchors.query('composer.sendButton')
       || (typeof rootEl.querySelector === 'function'
-        ? rootEl.querySelector('[data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button, button[aria-label*="Send"], button[aria-label*="发送"], [data-testid="input-cancel-button"]')
+        ? rootEl.querySelector(SEND_OR_CANCEL_BUTTON_SELECTOR)
         : null);
 
     let mountParent = rootEl;
@@ -3890,7 +3911,7 @@ async function mount(ctx, options = {}) {
       : null;
     const sendBtn = ctx.anchors.query('composer.sendButton')
       || (typeof rootEl?.querySelector === 'function'
-        ? rootEl.querySelector('[data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button, button[aria-label*="Send"], button[aria-label*="发送"], [data-testid="input-cancel-button"]')
+        ? rootEl.querySelector(SEND_OR_CANCEL_BUTTON_SELECTOR)
         : null);
     let mountParent = rootEl;
     let mountRef = null;

@@ -23,14 +23,69 @@ const CODE_CONTAINER_SELECTORS = [
   '[data-testid="user-message"] pre',
   '[data-testid="agent-response"] pre',
   '[data-testid*="artifact"] pre',
+  '[data-testid*="file-viewer"] pre',
+  '[data-side-panel-focus-scope="true"] pre',
   '[aria-label*="Artifact"] pre',
   '[aria-label*="artifact"] pre',
+  '[aria-label*="Artefact"] pre',
+  '[aria-label*="Artefacto"] pre',
+  '[aria-label*="Artefatto"] pre',
+  '[aria-label*="Artefakt"] pre',
   '[aria-label*="产物"] pre',
+  '[aria-label*="成果"] pre',
+  '[aria-label*="アーティファクト"] pre',
+  '[aria-label*="아티팩트"] pre',
+  '[aria-label*="Объект"] pre',
   '[aria-label*="File Viewer"] pre',
+  '[aria-label*="file viewer"] pre',
+  '[aria-label*="Visionneuse de fichiers"] pre',
+  '[aria-label*="Visor de archivos"] pre',
+  '[aria-label*="Datei-Viewer"] pre',
+  '[aria-label*="Visualizzatore file"] pre',
+  '[aria-label*="Просмотр файлов"] pre',
   '[aria-label*="文件查看器"] pre',
+  '[aria-label*="檔案檢視器"] pre',
+  '[aria-label*="ファイル ビューア"] pre',
+  '[aria-label*="파일 뷰어"] pre',
   '.artifact-content pre',
   '.markdown-body pre',
   '.prose pre'
+].join(', ');
+
+const NATIVE_COPY_BUTTON_SELECTOR = [
+  '[data-testid*="copy"]',
+  'button[aria-label*="Copy"]',
+  'button[aria-label*="copy"]',
+  'button[title*="Copy"]',
+  'button[title*="copy"]',
+  'button[aria-label*="复制"]',
+  'button[title*="复制"]',
+  'button[aria-label*="複製"]',
+  'button[title*="複製"]',
+  'button[aria-label*="コピー"]',
+  'button[title*="コピー"]',
+  'button[aria-label*="복사"]',
+  'button[title*="복사"]',
+  'button[aria-label*="Copiar"]',
+  'button[aria-label*="copiar"]',
+  'button[title*="Copiar"]',
+  'button[title*="copiar"]',
+  'button[aria-label*="Copier"]',
+  'button[aria-label*="copier"]',
+  'button[title*="Copier"]',
+  'button[title*="copier"]',
+  'button[aria-label*="Kopieren"]',
+  'button[aria-label*="kopieren"]',
+  'button[title*="Kopieren"]',
+  'button[title*="kopieren"]',
+  'button[aria-label*="Copia"]',
+  'button[aria-label*="copia"]',
+  'button[title*="Copia"]',
+  'button[title*="copia"]',
+  'button[aria-label*="Копировать"]',
+  'button[aria-label*="копировать"]',
+  'button[title*="Копировать"]',
+  'button[title*="копировать"]'
 ].join(', ');
 
 function getPrevElementSibling(el) {
@@ -160,7 +215,7 @@ function findNativeCodeHeader(preEl) {
     return null;
   }
   const hasCopyBtn = Boolean(
-    prev.querySelector?.('button[aria-label*="copy" i], button[title*="copy" i], button[aria-label*="复制"], button[title*="复制"], [data-testid*="copy"]')
+    prev.querySelector?.(NATIVE_COPY_BUTTON_SELECTOR)
   );
   const nonInjectedSiblings = Array.from(parent.children || []).filter(
     (ch) => ch && ch.getAttribute?.('data-agy-code-injected') !== '1' && ch.getAttribute?.('data-agy-code-collapsed-bar') !== '1'
@@ -496,7 +551,7 @@ function createCodeBlockEnhancer(deps = {}) {
       foldBtn.type = 'button';
       foldBtn.className = 'agy-code-fold-btn';
       foldBtn.setAttribute?.('data-agy-code-fold', '1');
-      const existingCopy = nativeHeader.querySelector?.('button[aria-label*="copy" i], button[title*="copy" i], button[aria-label*="复制"], button[title*="复制"], button');
+      const existingCopy = nativeHeader.querySelector?.(`${NATIVE_COPY_BUTTON_SELECTOR}, button`);
       const actionHost = existingCopy?.parentElement && existingCopy.parentElement !== nativeHeader
         ? existingCopy.parentElement
         : nativeHeader;

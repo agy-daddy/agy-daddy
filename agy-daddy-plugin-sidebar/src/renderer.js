@@ -1096,52 +1096,14 @@ async function mount(ctx) {
   }
 
   function findNativeSettingsButtonEl() {
-    const isInsideOurHosts = (el) => Boolean(
-      !el
-      || el === hostContainerEl
-      || el === nativeToggleHostEl
-      || hostContainerEl?.contains?.(el)
-      || nativeToggleHostEl?.contains?.(el)
-    );
-
-    const directInRoot = sidebarRootEl?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]');
-    if (directInRoot && !isInsideOurHosts(directInRoot)) return directInRoot;
-
     const anchorEl = ctx?.anchors?.query?.('settings.openTrigger');
-    if (anchorEl && !isInsideOurHosts(anchorEl) && (!sidebarRootEl?.contains || sidebarRootEl.contains(anchorEl))) {
-      return anchorEl;
-    }
-
-    const byAria = sidebarRootEl?.querySelector?.(
-      'button[aria-label="Settings"], button[aria-label="Open Settings"], button[aria-label="设置"], button[aria-label="打开设置"]'
-    );
-    if (byAria && !isInsideOurHosts(byAria)) return byAria;
-
-    if (sidebarRootEl?.querySelectorAll) {
-      const rootRect = sidebarRootEl.getBoundingClientRect?.();
-      const labelRe = /^(设置|Settings|設定|설정|Configuración|Paramètres|Einstellungen)$/i;
-      let best = null;
-      let bestBottom = -Infinity;
-      for (const cand of Array.from(sidebarRootEl.querySelectorAll('button, [role="button"], a'))) {
-        if (isInsideOurHosts(cand)) continue;
-        const txt = String(cand.textContent || '').trim();
-        if (!labelRe.test(txt)) continue;
-        const r = cand.getBoundingClientRect?.();
-        if (r && r.height > 0 && rootRect && rootRect.height > 0) {
-          if (r.top >= rootRect.bottom - 120 && r.bottom <= rootRect.bottom + 8 && r.bottom >= bestBottom) {
-            best = cand;
-            bestBottom = r.bottom;
-          }
-        } else if (!best) {
-          best = cand;
-        }
-      }
-      if (best) return best;
-    }
-
-    const fallbackDoc = doc?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]');
-    if (fallbackDoc && !isInsideOurHosts(fallbackDoc)) return fallbackDoc;
-    return anchorEl && !isInsideOurHosts(anchorEl) ? anchorEl : null;
+    return findNativeSettingsButtonElement({
+      doc,
+      sidebarRootEl,
+      hostContainerEl,
+      nativeToggleHostEl,
+      anchorEl
+    });
   }
 
   function applyMeasuredFooterHeight() {
@@ -2999,7 +2961,9 @@ async function mount(ctx) {
     if (mode === 'right') {
       const matchedRow = findNativeSessionRow(session);
       if (matchedRow && typeof matchedRow.querySelector === 'function') {
-        const splitBtn = matchedRow.querySelector('[data-action*="split"], button[aria-label*="Split"], button[aria-label*="分屏"]');
+        const splitBtn = matchedRow.querySelector(
+          '[data-testid*="split"], [data-action*="split"], button[aria-label*="Split"], button[aria-label*="split"], button[aria-label*="分屏"], button[aria-label*="拆分"], button[aria-label*="分割"], button[aria-label*="분할"], button[aria-label*="Dividir"], button[aria-label*="Dividi"], button[aria-label*="Teilen"], button[aria-label*="Scinder"], button[aria-label*="Разделить"]'
+        );
         if (splitBtn && typeof splitBtn.click === 'function') {
           try {
             splitBtn.click();
@@ -3379,15 +3343,33 @@ async function mount(ctx) {
       'button[aria-label*="Model"]',
       'button[aria-label*="model"]',
       'button[aria-label*="模型"]',
+      'button[aria-label*="モデル"]',
+      'button[aria-label*="모델"]',
+      'button[aria-label*="Modèle"]',
+      'button[aria-label*="modèle"]',
+      'button[aria-label*="Модель"]',
+      'button[aria-label*="модель"]',
       '[role="button"][aria-label*="Model"]',
       '[role="button"][aria-label*="model"]',
       '[role="button"][aria-label*="模型"]',
       '[aria-haspopup="menu"][aria-label*="Model"]',
       '[aria-haspopup="menu"][aria-label*="model"]',
+      '[aria-haspopup="menu"][aria-label*="模型"]',
       '[aria-haspopup="listbox"][aria-label*="Model"]',
-      '[aria-haspopup="listbox"][aria-label*="model"]'
+      '[aria-haspopup="listbox"][aria-label*="model"]',
+      '[aria-haspopup="listbox"][aria-label*="模型"]'
     ];
-    const genericLabels = new Set(['model', 'select model', '模型', '选择模型']);
+    const genericLabels = new Set([
+      'model', 'select model', 'switch model', 'change model',
+      '模型', '选择模型', '切换模型', '更改模型', '選取模型', '變更模型',
+      'モデル', 'モデルを選択', 'モデルを変更',
+      '모델', '모델 선택', '모델 변경',
+      'modelo', 'seleccionar modelo', 'cambiar modelo',
+      'modèle', 'sélectionner un modèle', 'modifier le modèle',
+      'modell', 'modell auswählen', 'modell ändern',
+      'modello', 'seleziona modello', 'cambia modello',
+      'модель', 'выбрать модель', 'изменить модель'
+    ]);
     for (const sel of selectors) {
       let candidates = [];
       try {
@@ -3403,7 +3385,7 @@ async function mount(ctx) {
         if (!candidate) {
           const aria = String(el?.getAttribute?.('aria-label') || '').trim();
           candidate = aria
-            .replace(/^(?:select\s+model|model|选择模型|模型)\s*[:：\-]?\s*/i, '')
+            .replace(/^(?:select\s+model|switch\s+model|change\s+model|model|选择模型|切换模型|更改模型|選取模型|變更模型|模型|モデルを選択|モデルを変更|モデル|모델 선택|모델 변경|모델|seleccionar modelo|cambiar modelo|modelo|sélectionner un modèle|modifier le modèle|modèle|modell auswählen|modell ändern|modell|seleziona modello|cambia modello|modello|выбрать модель|изменить модель|модель)\s*[:：\-]?\s*/i, '')
             .replace(/\s+/g, ' ')
             .trim();
         }
@@ -11402,9 +11384,95 @@ function dispose() {
   }
 }
 
+function findNativeSettingsButtonElement({
+  doc = null,
+  sidebarRootEl = null,
+  hostContainerEl = null,
+  nativeToggleHostEl = null,
+  anchorEl = null
+} = {}) {
+  const isInsideOurHosts = (el) => Boolean(
+    !el
+    || el === hostContainerEl
+    || el === nativeToggleHostEl
+    || hostContainerEl?.contains?.(el)
+    || nativeToggleHostEl?.contains?.(el)
+  );
+
+  const pickFirstOutsideHosts = (root, selector) => {
+    if (!root?.querySelectorAll) return null;
+    for (const el of Array.from(root.querySelectorAll(selector))) {
+      if (!isInsideOurHosts(el)) return el;
+    }
+    return null;
+  };
+
+  const directInRoot = pickFirstOutsideHosts(sidebarRootEl, '[data-testid="settings-button"], [data-testid="open-settings-button"]');
+  if (directInRoot) return directInRoot;
+
+  if (anchorEl && !isInsideOurHosts(anchorEl) && (!sidebarRootEl?.contains || sidebarRootEl.contains(anchorEl))) {
+    return anchorEl;
+  }
+
+  const byAria = pickFirstOutsideHosts(
+    sidebarRootEl,
+    [
+      'button[aria-label="Settings"]',
+      'button[aria-label="settings"]',
+      'button[aria-label="Open Settings"]',
+      'button[aria-label="open settings"]',
+      'button[aria-label="设置"]',
+      'button[aria-label="打开设置"]',
+      'button[aria-label="設定"]',
+      'button[aria-label="開啟設定"]',
+      'button[aria-label="設定を開く"]',
+      'button[aria-label="설정"]',
+      'button[aria-label="설정 열기"]',
+      'button[aria-label="Ajustes"]',
+      'button[aria-label="Abrir ajustes"]',
+      'button[aria-label="Paramètres"]',
+      'button[aria-label="Ouvrir les paramètres"]',
+      'button[aria-label="Einstellungen"]',
+      'button[aria-label="Einstellungen öffnen"]',
+      'button[aria-label="Impostazioni"]',
+      'button[aria-label="Apri impostazioni"]',
+      'button[aria-label="Настройки"]',
+      'button[aria-label="Открыть настройки"]'
+    ].join(', ')
+  );
+  if (byAria) return byAria;
+
+  if (sidebarRootEl?.querySelectorAll) {
+    const rootRect = sidebarRootEl.getBoundingClientRect?.();
+    const labelRe = /^(设置|打开设置|Settings|Open Settings|開啟設定|設定|設定を開く|설정 열기|설정|Ajustes|Abrir ajustes|Paramètres|Ouvrir les paramètres|Einstellungen|Einstellungen öffnen|Impostazioni|Apri impostazioni|Настройки|Открыть настройки)$/i;
+    let best = null;
+    let bestBottom = -Infinity;
+    for (const cand of Array.from(sidebarRootEl.querySelectorAll('button, [role="button"], a'))) {
+      if (isInsideOurHosts(cand)) continue;
+      const txt = String(cand.textContent || '').trim();
+      if (!labelRe.test(txt)) continue;
+      const r = cand.getBoundingClientRect?.();
+      if (r && r.height > 0 && rootRect && rootRect.height > 0) {
+        if (r.top >= rootRect.bottom - 120 && r.bottom <= rootRect.bottom + 8 && r.bottom >= bestBottom) {
+          best = cand;
+          bestBottom = r.bottom;
+        }
+      } else if (!best) {
+        best = cand;
+      }
+    }
+    if (best) return best;
+  }
+
+  const fallbackDoc = pickFirstOutsideHosts(doc, '[data-testid="settings-button"], [data-testid="open-settings-button"]');
+  if (fallbackDoc) return fallbackDoc;
+  return anchorEl && !isInsideOurHosts(anchorEl) ? anchorEl : null;
+}
+
 module.exports = {
   mount,
   dispose,
+  findNativeSettingsButtonElement,
   sortWorktreesForView,
   reorderArray,
   normalizePathForCompare,

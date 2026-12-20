@@ -288,3 +288,61 @@ test('host-runtime native settings injection and close work on v2.42.0 partition
     host.dispose?.();
   }
 });
+
+test('anchors.json composer.editor matches official v2.42.0 Chinese aria-label without fallbacks and rejects unrelated contenteditable', () => {
+  const registry = loadAnchorsRegistry();
+  const selectors = resolveAnchorSelectors('composer.editor', '2.42.0', registry).selectors;
+  const newSel = '[aria-label="消息输入框"][contenteditable="true"]';
+  const oldSel = '[aria-label="消息输入"][contenteditable="true"]';
+  assert.ok(selectors.includes(newSel), 'composer.editor must include official v2.42.0 Chinese selector');
+  assert.ok(selectors.includes(oldSel), 'composer.editor must keep legacy Chinese selector for backward compatibility');
+  assert.ok(selectors.indexOf(newSel) < selectors.indexOf(oldSel), '消息输入框 must appear before legacy 消息输入');
+
+  // Standalone document without .surface-composer, [data-testid="agent-input-box"], [data-lexical-editor="true"], or [role="textbox"]
+  const doc = createMockDocument([]);
+  doc.body.children.length = 0;
+  doc.body.childNodes.length = 0;
+  const unrelated = doc.createElement('div');
+  unrelated.setAttribute('contenteditable', 'true');
+  unrelated.setAttribute('aria-label', '备注');
+  const targetEditor = doc.createElement('div');
+  targetEditor.setAttribute('contenteditable', 'true');
+  targetEditor.setAttribute('aria-label', '消息输入框');
+  doc.body.appendChild(unrelated);
+  doc.body.appendChild(targetEditor);
+  assert.equal(doc.querySelector('.surface-composer'), null);
+
+  const host = createHostRuntime({
+    document: doc,
+    window: { location: { href: 'http://127.0.0.1/' } },
+    antigravityVersion: '2.42.0',
+    anchorsRegistry: registry
+  });
+  try {
+    const resolved = host.queryAnchor('composer.editor');
+    assert.equal(resolved === targetEditor, true, 'composer.editor must resolve standalone [aria-label="消息输入框"][contenteditable="true"]');
+    assert.equal(resolved !== unrelated, true, 'composer.editor must not match unrelated contenteditable nodes');
+  } finally {
+    host.dispose?.();
+  }
+
+  // Negative check: when only unrelated contenteditable exists, composer.editor must not match it
+  const unrelatedOnlyDoc = createMockDocument([]);
+  unrelatedOnlyDoc.body.children.length = 0;
+  unrelatedOnlyDoc.body.childNodes.length = 0;
+  const onlyUnrelated = unrelatedOnlyDoc.createElement('div');
+  onlyUnrelated.setAttribute('contenteditable', 'true');
+  onlyUnrelated.setAttribute('aria-label', '备注');
+  unrelatedOnlyDoc.body.appendChild(onlyUnrelated);
+  const unrelatedHost = createHostRuntime({
+    document: unrelatedOnlyDoc,
+    window: { location: { href: 'http://127.0.0.1/' } },
+    antigravityVersion: '2.42.0',
+    anchorsRegistry: registry
+  });
+  try {
+    assert.equal(unrelatedHost.queryAnchor('composer.editor') === null, true, 'composer.editor must return null when only unrelated contenteditable exists');
+  } finally {
+    unrelatedHost.dispose?.();
+  }
+});

@@ -24,6 +24,9 @@ test('v2.42.0 bilingual DOM: conversation-actions CSS selectors cover English & 
   assert.match(CONVERSATION_ACTIONS_HOST_CSS, /aria-label\*="釘選"/);
   assert.ok(NATIVE_ARCHIVE_PREDICATES.some((s) => s.includes('取消归档')));
   assert.ok(NATIVE_PIN_PREDICATES.some((s) => s.includes('取消置顶')));
+  assert.equal(NATIVE_ARCHIVE_PREDICATES.some((s) => s.includes('désarchiver" i')), false);
+  assert.equal(CONVERSATION_ACTIONS_HOST_CSS.includes('désarchiver" i'), false);
+  assert.ok(NATIVE_ARCHIVE_PREDICATES.some((s) => s.includes('Désarchiver') && s.includes('désarchiver') && s.includes('DÉSARCHIVER') && s.includes('desarchiver" i')));
   assert.match(CONVERSATION_ACTIONS_HOST_CSS, /:not\(\[role="menuitem"\]\)/);
   assert.equal(/delete|删除/i.test(CONVERSATION_ACTIONS_HOST_CSS), false);
 
@@ -240,4 +243,77 @@ test('v2.42.0 bilingual DOM: sidebar Settings resolution only excludes plugin-ow
     findNativeSettingsButtonElement({ doc: onlyOwnDoc, sidebarRootEl: onlyOwnRoot, hostContainerEl: onlyOwnHost }) === null,
     true
   );
+});
+
+test('v2.42.0 bilingual DOM: real Chromium preserves French Désarchiver / désarchiver / DÉSARCHIVER and hides Archiver / archiver', { timeout: 60000 }, async (t) => {
+  try {
+    findChromeBinary();
+  } catch {
+    t.skip('Chrome/Chromium binary not available in this environment');
+    return;
+  }
+
+  const cases = [
+    { kind: 'archive-cap', label: 'Archiver', shouldHide: true },
+    { kind: 'archive-low', label: 'archiver', shouldHide: true },
+    { kind: 'unarchive-cap', label: 'Désarchiver', shouldHide: false },
+    { kind: 'unarchive-low', label: 'désarchiver', shouldHide: false },
+    { kind: 'unarchive-allcaps', label: 'DÉSARCHIVER', shouldHide: false }
+  ];
+  const buttons = [];
+  for (const item of cases) {
+    for (const attr of ['aria-label', 'title']) {
+      buttons.push(`<button type="button" data-kind="${item.kind}-${attr}" data-should-hide="${item.shouldHide ? '1' : '0'}" ${attr}="${escapeHtmlAttr(item.label)}"></button>`);
+    }
+  }
+  const html = `<!doctype html>
+<html ${HIDE_ARCHIVE_ATTR}="1" ${HIDE_PIN_ATTR}="1">
+<head><meta charset="utf-8"><style>${CONVERSATION_ACTIONS_HOST_CSS}</style></head>
+<body><div data-testid="conversation-row-sidebar" data-locale="fr">${buttons.join('')}</div></body>
+</html>`;
+  const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+
+  const chrome = await launchHeadlessChrome({ timeoutMs: 30000 });
+  try {
+    const { targetId } = await chrome.browserWs.send('Target.createTarget', { url: dataUrl });
+    const pageTarget = await waitFor(async () => {
+      const pages = await fetchHttpJsonLoopback(chrome.port, '/json/list', 1500).catch(() => []);
+      return (pages || []).find((entry) => entry.id === targetId && entry.type === 'page' && entry.webSocketDebuggerUrl);
+    }, 8000, 50);
+    assert.ok(pageTarget?.webSocketDebuggerUrl, 'headless Chromium page target must be discoverable');
+
+    const client = new CdpClient(pageTarget.webSocketDebuggerUrl, { timeoutMs: 8000 });
+    await client.connect();
+    try {
+      const ready = await waitFor(async () => {
+        return await client.evaluate(`document.readyState === 'complete' && Boolean(document.querySelector('[data-testid="conversation-row-sidebar"]'))`).catch(() => false);
+      }, 8000, 30);
+      assert.equal(ready, true, 'Chromium French fixture page must finish loading');
+
+      const result = await client.evaluate(`(() => {
+        const failures = [];
+        let total = 0;
+        for (const button of document.querySelectorAll('[data-testid="conversation-row-sidebar"] button')) {
+          total += 1;
+          const shouldHide = button.getAttribute('data-should-hide') === '1';
+          const hidden = getComputedStyle(button).display === 'none';
+          if (hidden !== shouldHide) {
+            failures.push({
+              kind: button.getAttribute('data-kind'),
+              label: button.getAttribute('aria-label') || button.getAttribute('title'),
+              hidden,
+              shouldHide
+            });
+          }
+        }
+        return { total, failures };
+      })()`);
+      assert.equal(result.total, cases.length * 2);
+      assert.deepEqual(result.failures, [], `Chromium French case-variant mismatches: ${JSON.stringify(result.failures)}`);
+    } finally {
+      client.close();
+    }
+  } finally {
+    await chrome.close();
+  }
 });

@@ -16,8 +16,8 @@ function buildNativeRowActionSelectors(rowSelector, attrPattern) {
 
 const NATIVE_ARCHIVE_PREDICATES = [
   '[data-testid*="archive" i]:not([data-testid*="unarchive" i])',
-  '[aria-label*="archive" i]:not([aria-label*="unarchive" i]):not([aria-label*="désarchiver" i]):not([aria-label*="desarchiver" i])',
-  '[title*="archive" i]:not([title*="unarchive" i]):not([title*="désarchiver" i]):not([title*="desarchiver" i])',
+  '[aria-label*="archive" i]:not([aria-label*="unarchive" i]):not([aria-label*="Désarchiver"]):not([aria-label*="désarchiver"]):not([aria-label*="DÉSARCHIVER"]):not([aria-label*="desarchiver" i])',
+  '[title*="archive" i]:not([title*="unarchive" i]):not([title*="Désarchiver"]):not([title*="désarchiver"]):not([title*="DÉSARCHIVER"]):not([title*="desarchiver" i])',
   '[aria-label*="归档"]:not([aria-label*="取消归档"])',
   '[title*="归档"]:not([title*="取消归档"])',
   '[aria-label*="封存"]:not([aria-label*="取消封存"])',
@@ -28,8 +28,8 @@ const NATIVE_ARCHIVE_PREDICATES = [
   '[title*="보관"]:not([title*="해제"])',
   '[aria-label*="archivar" i]:not([aria-label*="desarchivar" i])',
   '[title*="archivar" i]:not([title*="desarchivar" i])',
-  '[aria-label*="archiver" i]:not([aria-label*="désarchiver" i]):not([aria-label*="desarchiver" i])',
-  '[title*="archiver" i]:not([title*="désarchiver" i]):not([title*="desarchiver" i])',
+  '[aria-label*="archiver" i]:not([aria-label*="Désarchiver"]):not([aria-label*="désarchiver"]):not([aria-label*="DÉSARCHIVER"]):not([aria-label*="desarchiver" i])',
+  '[title*="archiver" i]:not([title*="Désarchiver"]):not([title*="désarchiver"]):not([title*="DÉSARCHIVER"]):not([title*="desarchiver" i])',
   '[aria-label*="archivieren" i]:not([aria-label*="entarchivieren" i])',
   '[title*="archivieren" i]:not([title*="entarchivieren" i])',
   '[aria-label*="Arquivar"]:not([aria-label*="Desarquivar"]):not([aria-label*="desarquivar"])',

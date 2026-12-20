@@ -48,6 +48,7 @@
             "[data-testid=\"agent-input-box\"] [data-lexical-editor=\"true\"]",
             "[data-testid=\"agent-input-box\"] [contenteditable=\"true\"]",
             "[aria-label=\"Message input\"][contenteditable=\"true\"]",
+            "[aria-label=\"消息输入框\"][contenteditable=\"true\"]",
             "[aria-label=\"消息输入\"][contenteditable=\"true\"]",
             "[data-lexical-editor=\"true\"]",
             "[role=\"textbox\"][contenteditable=\"true\"]"

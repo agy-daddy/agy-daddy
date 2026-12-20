@@ -300,20 +300,26 @@ function findEffortTriggerElement(docRef) {
   if (!docRef?.querySelectorAll) return null;
   const selectors = [
     '[data-testid*="effort"]',
+    '[data-testid*="Effort"]',
     '[data-testid*="thinking-effort"]',
-    'button[aria-label*="effort" i]',
-    'button[aria-label*="thinking effort" i]',
-    'button[aria-label*="推理强度" i]'
+    'button[aria-label*="Effort"]',
+    'button[aria-label*="effort"]',
+    'button[aria-label*="Thinking Effort"]',
+    'button[aria-label*="thinking effort"]',
+    'button[aria-label*="推理强度"]',
+    'button[aria-label*="思考强度"]',
+    'button[aria-label*="思维强度"]',
+    'button[aria-label*="思考力度"]'
   ];
   for (const sel of selectors) {
     const el = docRef.querySelector?.(sel);
-    if (el) return el;
+    if (el && !el.closest?.('#agy-quota-panel')) return el;
   }
   const buttons = Array.from(docRef.querySelectorAll('button'));
   for (const btn of buttons) {
     const txt = String(btn.textContent || '').trim().toLowerCase();
     const aria = String(btn.getAttribute?.('aria-label') || '').toLowerCase();
-    if (/effort|推理强度/.test(aria) || /^(?:minimal|low|medium|high|max)$/.test(txt)) {
+    if (/effort|推理强度|思考强度|思维强度|思考力度/.test(aria) || /^(?:minimal|low|medium|high|max|极简|低|中|高|极限)$/.test(txt)) {
       if (!btn.closest?.('#agy-quota-panel')) return btn;
     }
   }
@@ -325,7 +331,21 @@ function findModelTriggerElement(docRef) {
   const selectors = [
     '[data-testid*="model-selector"]',
     '[data-testid*="select-model"]',
-    'button[aria-label*="model" i]'
+    '[data-testid*="model-picker"]',
+    '[data-testid*="model-dropdown"]',
+    'button[aria-label*="Model"]',
+    'button[aria-label*="model"]',
+    'button[aria-label*="模型"]',
+    'button[aria-label*="モデル"]',
+    'button[aria-label*="모델"]',
+    'button[aria-label*="Modelo"]',
+    'button[aria-label*="modelo"]',
+    'button[aria-label*="Modèle"]',
+    'button[aria-label*="modèle"]',
+    'button[aria-label*="Modell"]',
+    'button[aria-label*="modell"]',
+    'button[aria-label*="Модель"]',
+    'button[aria-label*="модель"]'
   ];
   for (const sel of selectors) {
     const el = docRef.querySelector?.(sel);

@@ -203,7 +203,7 @@ function isModelDropdownElement(el) {
   }
   const items = extractDropdownModelItems(el);
   if (items.length < 2) return false;
-  if (/model/.test(`${testId} ${ariaLabel} ${cls}`)) return true;
+  if (/model|模型|モデル|모델|modelo|modèle|modell|модель/.test(`${testId} ${ariaLabel} ${cls}`)) return true;
   const modelLikeCount = items.filter((it) => MODEL_NAME_HINT_RE.test(`${it.id} ${it.label}`)).length;
   return modelLikeCount >= 2;
 }

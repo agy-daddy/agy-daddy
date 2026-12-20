@@ -1113,13 +1113,29 @@ async function mount(ctx) {
     }
 
     const byAria = sidebarRootEl?.querySelector?.(
-      'button[aria-label="Settings"], button[aria-label="Open Settings"], button[aria-label="设置"], button[aria-label="打开设置"]'
+      [
+        'button[aria-label="Settings"]',
+        'button[aria-label="settings"]',
+        'button[aria-label="Open Settings"]',
+        'button[aria-label="open settings"]',
+        'button[aria-label="设置"]',
+        'button[aria-label="打开设置"]',
+        'button[aria-label="設定"]',
+        'button[aria-label="設定を開く"]',
+        'button[aria-label="설정"]',
+        'button[aria-label="Configuración"]',
+        'button[aria-label="Configurações"]',
+        'button[aria-label="Paramètres"]',
+        'button[aria-label="Einstellungen"]',
+        'button[aria-label="Impostazioni"]',
+        'button[aria-label="Настройки"]'
+      ].join(', ')
     );
     if (byAria && !isInsideOurHosts(byAria)) return byAria;
 
     if (sidebarRootEl?.querySelectorAll) {
       const rootRect = sidebarRootEl.getBoundingClientRect?.();
-      const labelRe = /^(设置|Settings|設定|설정|Configuración|Paramètres|Einstellungen)$/i;
+      const labelRe = /^(设置|打开设置|Settings|Open Settings|設定|設定を開く|설정|Configuración|Configurações|Paramètres|Einstellungen|Impostazioni|Настройки)$/i;
       let best = null;
       let bestBottom = -Infinity;
       for (const cand of Array.from(sidebarRootEl.querySelectorAll('button, [role="button"], a'))) {
@@ -2999,7 +3015,9 @@ async function mount(ctx) {
     if (mode === 'right') {
       const matchedRow = findNativeSessionRow(session);
       if (matchedRow && typeof matchedRow.querySelector === 'function') {
-        const splitBtn = matchedRow.querySelector('[data-action*="split"], button[aria-label*="Split"], button[aria-label*="分屏"]');
+        const splitBtn = matchedRow.querySelector(
+          '[data-testid*="split"], [data-action*="split"], button[aria-label*="Split"], button[aria-label*="split"], button[aria-label*="分屏"], button[aria-label*="分割"], button[aria-label*="분할"], button[aria-label*="Dividir"], button[aria-label*="Teilen"], button[aria-label*="Fractionner"], button[aria-label*="Разделить"]'
+        );
         if (splitBtn && typeof splitBtn.click === 'function') {
           try {
             splitBtn.click();
@@ -3379,15 +3397,19 @@ async function mount(ctx) {
       'button[aria-label*="Model"]',
       'button[aria-label*="model"]',
       'button[aria-label*="模型"]',
+      'button[aria-label*="モデル"]',
+      'button[aria-label*="모델"]',
       '[role="button"][aria-label*="Model"]',
       '[role="button"][aria-label*="model"]',
       '[role="button"][aria-label*="模型"]',
       '[aria-haspopup="menu"][aria-label*="Model"]',
       '[aria-haspopup="menu"][aria-label*="model"]',
+      '[aria-haspopup="menu"][aria-label*="模型"]',
       '[aria-haspopup="listbox"][aria-label*="Model"]',
-      '[aria-haspopup="listbox"][aria-label*="model"]'
+      '[aria-haspopup="listbox"][aria-label*="model"]',
+      '[aria-haspopup="listbox"][aria-label*="模型"]'
     ];
-    const genericLabels = new Set(['model', 'select model', '模型', '选择模型']);
+    const genericLabels = new Set(['model', 'select model', 'switch model', 'change model', '模型', '选择模型', '切换模型']);
     for (const sel of selectors) {
       let candidates = [];
       try {
@@ -3403,7 +3425,7 @@ async function mount(ctx) {
         if (!candidate) {
           const aria = String(el?.getAttribute?.('aria-label') || '').trim();
           candidate = aria
-            .replace(/^(?:select\s+model|model|选择模型|模型)\s*[:：\-]?\s*/i, '')
+            .replace(/^(?:select\s+model|switch\s+model|change\s+model|model|选择模型|切换模型|模型)\s*[:：\-]?\s*/i, '')
             .replace(/\s+/g, ' ')
             .trim();
         }

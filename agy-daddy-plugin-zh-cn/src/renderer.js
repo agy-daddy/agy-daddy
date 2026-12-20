@@ -32,7 +32,239 @@ const CHAT_PROSE_SKIP_TAGS = new Set([
   'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'A', 'STRONG', 'EM', 'IMG', 'SVG', 'PATH', 'HR', 'BR'
 ]);
 
+const NATIVE_ZH_SENTINELS = Object.freeze([
+  '文件路径面包屑导航',
+  '按轮次',
+  '此计算机'
+]);
+const NATIVE_SAMPLE_MESSAGE_IDS = Object.freeze(['3413783541743956796', '3802460563478851898']);
+const ENGLISH_SAMPLE_MESSAGES = new Set(['settings', 'setting', 'close', 'back to home', 'back to app']);
+const SUPPORTED_NATIVE_LOCALES = new Set(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']);
+
 let disposers = [];
+
+function containsCjk(text) {
+  return /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/.test(String(text || ''));
+}
+
+function isNativeChineseProtectedText(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  if (containsCjk(s)) return true;
+  for (const sentinel of NATIVE_ZH_SENTINELS) {
+    if (s.includes(sentinel)) return true;
+  }
+  return false;
+}
+
+function normalizeNativeLocaleTag(raw, fallback = '') {
+  const s = String(raw || '').trim().replace(/_/g, '-');
+  if (!s) return fallback;
+  const lower = s.toLowerCase();
+  if (
+    lower === 'zh-tw' ||
+    lower === 'zh-hk' ||
+    lower === 'zh-mo' ||
+    lower === 'zh-hant' ||
+    lower.startsWith('zh-hant-')
+  ) {
+    return 'zh-TW';
+  }
+  if (
+    lower === 'zh' ||
+    lower === 'zh-cn' ||
+    lower === 'zh-sg' ||
+    lower === 'zh-hans' ||
+    lower.startsWith('zh-hans-') ||
+    lower.startsWith('zh-')
+  ) {
+    return 'zh-CN';
+  }
+  for (const code of ['en', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']) {
+    if (lower === code || lower.startsWith(`${code}-`)) return code;
+  }
+  return fallback;
+}
+
+function extractLoadedNativeI18nLocales(perf) {
+  const locales = [];
+  try {
+    const entries = typeof perf?.getEntriesByType === 'function' ? perf.getEntriesByType('resource') : [];
+    if (!Array.isArray(entries)) return locales;
+    for (const entry of entries) {
+      const m = String(entry?.name || '').match(/\/i18n\/([a-zA-Z0-9_-]+)\.json(?:$|\?)/i);
+      if (m && m[1]) {
+        const norm = normalizeNativeLocaleTag(m[1], '');
+        if (norm && !locales.includes(norm)) locales.push(norm);
+      }
+    }
+  } catch {}
+  return locales;
+}
+
+function nativeSampleMatchesLocale(locale, message) {
+  const s = String(message || '').trim();
+  if (!s) return false;
+  if (locale === 'zh-CN' || locale === 'zh-TW') return containsCjk(s);
+  if (locale === 'ja') return /[\u3040-\u30ff\u4e00-\u9fff]/.test(s);
+  if (locale === 'ko') return /[\uac00-\ud7af]/.test(s);
+  if (locale === 'ru') return /[\u0400-\u04ff]/.test(s);
+  return !ENGLISH_SAMPLE_MESSAGES.has(s.toLowerCase());
+}
+
+/**
+ * Zero-patch runtime detection of official Antigravity native i18n state.
+ * Prefers host-exposed `window.__AGY_HOST_I18N__.detectNativeClientI18n` and
+ * falls back to plugin-side multi-signal corroboration.
+ */
+function detectNativeClientI18nState(env = {}) {
+  const win = env.window !== undefined ? env.window : (typeof globalThis !== 'undefined' ? globalThis.window : null);
+  const doc = env.document !== undefined ? env.document : (typeof globalThis !== 'undefined' ? globalThis.document : null);
+  const perf = env.performance !== undefined ? env.performance : (win?.performance || (typeof globalThis !== 'undefined' ? globalThis.performance : null));
+  const hostI18n = env.hostI18n !== undefined ? env.hostI18n : (win?.__AGY_HOST_I18N__ || globalThis.__AGY_HOST_I18N__);
+
+  if (hostI18n && typeof hostI18n.detectNativeClientI18n === 'function') {
+    try {
+      const hostRes = hostI18n.detectNativeClientI18n({ window: win, document: doc, performance: perf });
+      if (hostRes && typeof hostRes === 'object') {
+        const locale = hostRes.locale || null;
+        const active = Boolean(hostRes.active && locale && locale !== 'en');
+        const isZh = Boolean(active && (hostRes.isZh || locale === 'zh-CN' || locale === 'zh-TW'));
+        return {
+          active,
+          locale: active ? locale : null,
+          isZh,
+          reason: String(hostRes.reason || (active ? 'native-locale-active' : 'inactive')),
+          source: 'host',
+          signals: hostRes.signals || {}
+        };
+      }
+    } catch {}
+  }
+
+  let rawUiLanguage = '';
+  try { rawUiLanguage = String(win?.chrome?.i18n?.getUILanguage?.() || '').trim(); } catch {}
+  let rawHtmlLang = '';
+  try { rawHtmlLang = String(doc?.documentElement?.lang || '').trim(); } catch {}
+
+  const uiLocale = normalizeNativeLocaleTag(rawUiLanguage, '');
+  const htmlLocale = normalizeNativeLocaleTag(rawHtmlLang, '');
+  const loadedI18nLocales = extractLoadedNativeI18nLocales(perf);
+
+  let sampleMessage = '';
+  let hasGetMessage = false;
+  try {
+    if (typeof win?.chrome?.i18n?.getMessage === 'function') {
+      hasGetMessage = true;
+      for (const id of NATIVE_SAMPLE_MESSAGE_IDS) {
+        const candidateMsg = String(win.chrome.i18n.getMessage(id) || '').trim();
+        if (candidateMsg) {
+          sampleMessage = candidateMsg;
+          break;
+        }
+      }
+    }
+  } catch {}
+
+  const sampleConfirmsUiLocale = Boolean(
+    uiLocale && SUPPORTED_NATIVE_LOCALES.has(uiLocale) && nativeSampleMatchesLocale(uiLocale, sampleMessage)
+  );
+  let candidate = '';
+  if (uiLocale && SUPPORTED_NATIVE_LOCALES.has(uiLocale)) {
+    const corroborated = Boolean(htmlLocale && htmlLocale === uiLocale)
+      || loadedI18nLocales.includes(uiLocale)
+      || sampleConfirmsUiLocale;
+    if (corroborated) candidate = uiLocale;
+  } else if (!rawUiLanguage && htmlLocale && SUPPORTED_NATIVE_LOCALES.has(htmlLocale)) {
+    candidate = htmlLocale;
+  }
+
+  let active = false;
+  let reason = 'inactive';
+  if (candidate && candidate !== 'en') {
+    if (hasGetMessage && sampleMessage && !nativeSampleMatchesLocale(candidate, sampleMessage)) {
+      active = false;
+      reason = 'sample-not-localized';
+    } else {
+      active = true;
+      reason = 'native-locale-active';
+    }
+  } else if (candidate === 'en') {
+    active = false;
+    reason = 'default-english';
+  } else if (rawUiLanguage || rawHtmlLang) {
+    active = false;
+    reason = SUPPORTED_NATIVE_LOCALES.has(uiLocale || htmlLocale) ? 'insufficient-signals' : 'unsupported-locale';
+  }
+
+  const locale = active ? candidate : null;
+  const isZh = Boolean(locale && (locale === 'zh-CN' || locale === 'zh-TW'));
+  return {
+    active,
+    locale,
+    isZh,
+    reason,
+    source: 'plugin-fallback',
+    signals: {
+      rawUiLanguage,
+      uiLocale: uiLocale || null,
+      rawHtmlLang,
+      htmlLocale: htmlLocale || null,
+      loadedI18nLocales,
+      hasGetMessage,
+      sampleMessage
+    }
+  };
+}
+
+/**
+ * Resolves Plan B coexistence mode from plugin config + detected official native i18n state.
+ */
+function resolveCoexistencePlan(cfg = {}, nativeState = null) {
+  const configuredLang = normalizeLang(cfg.lang, DEFAULT_LANG);
+  const overrideNativeI18n = Boolean(cfg.overrideNativeI18n);
+  const active = Boolean(nativeState && nativeState.active && nativeState.locale && nativeState.locale !== 'en');
+
+  if (overrideNativeI18n) {
+    return {
+      mode: 'override',
+      effectiveLang: configuredLang,
+      supplementOnly: false,
+      skipUiTranslation: configuredLang === 'en',
+      keepCot: true,
+      nativeLocale: active ? nativeState.locale : null
+    };
+  }
+  if (active && nativeState.isZh) {
+    const nativePluginLang = nativeState.locale === 'zh-TW' ? 'zh-TW' : (configuredLang === 'zh-TW' ? 'zh-TW' : 'zh');
+    return {
+      mode: 'native-zh-supplement',
+      effectiveLang: nativePluginLang,
+      supplementOnly: true,
+      skipUiTranslation: false,
+      keepCot: true,
+      nativeLocale: nativeState.locale
+    };
+  }
+  if (active) {
+    return {
+      mode: 'native-other-yield',
+      effectiveLang: configuredLang,
+      supplementOnly: false,
+      skipUiTranslation: true,
+      keepCot: true,
+      nativeLocale: nativeState.locale
+    };
+  }
+  return {
+    mode: 'fallback-full',
+    effectiveLang: configuredLang,
+    supplementOnly: false,
+    skipUiTranslation: configuredLang === 'en',
+    keepCot: true,
+    nativeLocale: null
+  };
+}
 
 function isChatMessageContainer(el) {
   if (!el || typeof el.getAttribute !== 'function') return false;
@@ -49,6 +281,40 @@ function hasEditableAncestor(node) {
   return false;
 }
 
+function isProtectedV242Element(el) {
+  if (!el || typeof el.getAttribute !== 'function') return false;
+  const testId = String(el.getAttribute('data-testid') || '').toLowerCase();
+  if (
+    testId.startsWith('rc-pairing-code') ||
+    testId.startsWith('rc-qr-code') ||
+    testId === 'webview-picked-element-preview' ||
+    testId === 'webview-picked-element-selector' ||
+    testId === 'webview-picked-element-url'
+  ) {
+    return true;
+  }
+  const cls = String(el.className || '');
+  if (/\b(?:rc-pairing-code|rc-qr-code|webview-picked-element-(?:preview|selector|url))\b/i.test(cls)) {
+    return true;
+  }
+  return false;
+}
+
+function isInteractiveChatWidgetNode(el) {
+  if (!el || (el.nodeType !== undefined && el.nodeType !== 1) || typeof el.getAttribute !== 'function') {
+    return false;
+  }
+  const testId = String(el.getAttribute('data-testid') || '').toLowerCase();
+  if (testId.startsWith('chat-automation-card') || testId.startsWith('webview-picked-element')) {
+    return true;
+  }
+  const cls = String(el.className || '');
+  if (/\b(?:chat-automation-card|webview-picked-element)(?:-[a-z0-9_-]+)?\b/i.test(cls)) {
+    return true;
+  }
+  return false;
+}
+
 function isProtectedContainer(el) {
   let cur = el;
   while (cur) {
@@ -57,7 +323,7 @@ function isProtectedContainer(el) {
     if (tag === 'CODE' || tag === 'PRE' || tag === 'SCRIPT' || tag === 'STYLE') {
       return true;
     }
-    if (typeof cur.getAttribute === 'function' && (cur.getAttribute('data-uri') || cur.getAttribute('data-agy-no-translate') === '1')) {
+    if (typeof cur.getAttribute === 'function' && (cur.getAttribute('data-uri') || cur.getAttribute('data-agy-no-translate') === '1' || isProtectedV242Element(cur))) {
       return true;
     }
     cur = cur.parentElement || cur.parentNode || null;
@@ -84,7 +350,7 @@ function isProtectedDomNode(el) {
     if (tag === 'CODE' || tag === 'PRE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SCRIPT' || tag === 'STYLE' || isEditableElement(cur)) {
       return true;
     }
-    if (typeof cur.getAttribute === 'function' && (cur.getAttribute('data-uri') || cur.getAttribute('data-agy-no-translate') === '1')) {
+    if (typeof cur.getAttribute === 'function' && (cur.getAttribute('data-uri') || cur.getAttribute('data-agy-no-translate') === '1' || isProtectedV242Element(cur))) {
       return true;
     }
     cur = cur.parentElement || cur.parentNode || null;
@@ -531,7 +797,7 @@ function createDomTranslator(options = {}) {
         try { onThinkingTrigger(node); } catch {}
       }
       if (top.chatOnly) {
-        if (!isThinkingNode(node)) {
+        if (!isThinkingNode(node) && !isInteractiveChatWidgetNode(node)) {
           if (node.nodeType === 3) continue;
           const chatTag = String(node.tagName || node.nodeName || '').toUpperCase();
           if (CHAT_PROSE_SKIP_TAGS.has(chatTag) || chatTag === 'INPUT' || chatTag === 'TEXTAREA' || isEditableElement(node)) {
@@ -541,7 +807,7 @@ function createDomTranslator(options = {}) {
           continue;
         }
       }
-      if (isChatMessageContainer(node) && !isThinkingNode(node)) {
+      if (isChatMessageContainer(node) && !isThinkingNode(node) && !isInteractiveChatWidgetNode(node)) {
         frames.push(createChildCursorFrame(node, true));
         continue;
       }
@@ -586,6 +852,7 @@ function createDomTranslator(options = {}) {
     const root = rootOverride || (doc ? (doc.body || doc.documentElement) : null);
     if (!root || isProtectedContainer(root)) return 0;
     const lang = normalizeLang(opts.lang, DEFAULT_LANG);
+    const supplementOnly = Boolean(opts.coexistenceSupplementOnly);
     const allowThinking = opts.translateThinking !== false;
     const allowTitles = opts.translateConversationTitles !== false;
     const customRules = resolveCustomRules(opts.customRules);
@@ -631,6 +898,15 @@ function createDomTranslator(options = {}) {
       }
 
       if ((!allowThinking && isThinkingNode(ownerEl, sourceText)) || (!allowTitles && isConversationTitleNode(ownerEl))) {
+        if (rec && cur !== rec.orig) {
+          tn.nodeValue = rec.orig;
+          origTextNodes.delete(tn);
+          rewrittenTextNodes.delete(tn);
+          clearOrigText(ownerEl);
+        }
+        continue;
+      }
+      if (supplementOnly && isNativeChineseProtectedText(sourceText)) {
         if (rec && cur !== rec.orig) {
           tn.nodeValue = rec.orig;
           origTextNodes.delete(tn);
@@ -740,6 +1016,14 @@ function createDomTranslator(options = {}) {
         }
         continue;
       }
+      if (supplementOnly && isNativeChineseProtectedText(sourceText)) {
+        if (rec && cur !== rec.orig) {
+          el.textContent = rec.orig;
+          origLeafEls.delete(el);
+          clearOrigText(el);
+        }
+        continue;
+      }
 
       const inOptionContext = isModelOrPermissionContext(el, origAttrs);
       const trimmedLower = sourceText.trim().toLowerCase();
@@ -807,6 +1091,13 @@ function createDomTranslator(options = {}) {
           const rec = attrMap?.get(attr);
           const origVal = rec && rec.translated === curAttr ? rec.orig : curAttr;
           if ((!allowThinking && isThinkingNode(el, origVal)) || (!allowTitles && isConversationTitleNode(el))) {
+            if (rec && curAttr !== rec.orig) {
+              el.setAttribute(attr, rec.orig);
+              attrMap.delete(attr);
+            }
+            continue;
+          }
+          if (supplementOnly && isNativeChineseProtectedText(origVal)) {
             if (rec && curAttr !== rec.orig) {
               el.setAttribute(attr, rec.orig);
               attrMap.delete(attr);
@@ -894,6 +1185,9 @@ function mergeManagedSettings(raw = {}, base = {}) {
   return {
     ...base,
     lang: normalizeLang(raw.lang, base.lang || DEFAULT_LANG),
+    overrideNativeI18n: raw.overrideNativeI18n !== undefined
+      ? Boolean(raw.overrideNativeI18n)
+      : Boolean(base.overrideNativeI18n),
     brandTitle: normalizeBrandTitleMode(raw.brandTitle || base.brandTitle || BRAND_TITLE_MODES.ENGLISH),
     englishLabels: raw.englishLabels !== undefined ? Boolean(raw.englishLabels) : Boolean(base.englishLabels),
     translateThinking: raw.translateThinking !== undefined
@@ -930,6 +1224,7 @@ async function mount(ctx, options = {}) {
   /** @type {Record<string, any>} */
   let cfg = mergeManagedSettings(ctx.settings.get(), {
     lang: DEFAULT_LANG,
+    overrideNativeI18n: false,
     brandTitle: BRAND_TITLE_MODES.ENGLISH,
     englishLabels: false,
     translateThinking: true,
@@ -1048,8 +1343,9 @@ async function mount(ctx, options = {}) {
   }
 
   async function resolveUntranslatedTitles(targets) {
-    if (disposed || cfg.lang === 'en' || cfg.translateConversationTitles === false) return;
-    const reqLang = cfg.lang;
+    const { plan } = getCoexistenceState();
+    if (disposed || plan.skipUiTranslation || cfg.translateConversationTitles === false) return;
+    const reqLang = plan.effectiveLang;
     const unique = new Map();
     const validTargets = [];
     for (const item of targets) {
@@ -1079,7 +1375,7 @@ async function mount(ctx, options = {}) {
           blocked: Boolean(r.blocked)
         });
       }
-      if (cfg.lang === reqLang && cfg.translateConversationTitles !== false) {
+      if (getCoexistenceState().plan.effectiveLang === reqLang && cfg.translateConversationTitles !== false) {
         runWithMutationGuard(() => {
           translator.applyResolvedTitleEntries(cfg, validTargets);
         });
@@ -1091,9 +1387,35 @@ async function mount(ctx, options = {}) {
     }
   }
 
-  function buildApplyOptions() {
+  function getNativeI18nEnv() {
+    if (options.nativeI18nEnv && typeof options.nativeI18nEnv === 'object') {
+      return options.nativeI18nEnv;
+    }
+    const win = docRef?.defaultView || (typeof globalThis !== 'undefined' ? globalThis.window : null);
+    return {
+      window: win,
+      document: docRef,
+      performance: win?.performance || (typeof globalThis !== 'undefined' ? globalThis.performance : null)
+    };
+  }
+
+  function getCoexistenceState() {
+    const nativeState = detectNativeClientI18nState(getNativeI18nEnv());
+    const plan = resolveCoexistencePlan(cfg, nativeState);
+    return { nativeState, plan };
+  }
+
+  function isUiTranslationActive(plan) {
+    if (!plan.skipUiTranslation) return true;
+    return plan.mode === 'fallback-full' && cfg.brandTitle === BRAND_TITLE_MODES.HIDDEN;
+  }
+
+  function buildApplyOptions(planOverride = null) {
+    const plan = planOverride || getCoexistenceState().plan;
     return {
       ...cfg,
+      lang: plan.effectiveLang,
+      coexistenceSupplementOnly: plan.supplementOnly,
       onThinkingTrigger: attachThinkingTriggerObserver,
       onUntranslatedTitles: (targets) => {
         void resolveUntranslatedTitles(targets);
@@ -1158,7 +1480,7 @@ async function mount(ctx, options = {}) {
     if (hasEditableAncestor(node)) return;
     const inChat = isInsideChatMessage(node);
     if (inChat) {
-      if (isThinkingNode(node)) {
+      if (isThinkingNode(node) || isInteractiveChatWidgetNode(node)) {
         pendingNodes.add(node);
         return;
       }
@@ -1191,7 +1513,9 @@ async function mount(ctx, options = {}) {
     flushTimer = null;
     flushKind = null;
     const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
-    if (disposed || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled) || pendingNodes.size === 0) {
+    const { plan } = getCoexistenceState();
+    const uiActive = isUiTranslationActive(plan);
+    if (disposed || (!uiActive && !cotEnabled) || pendingNodes.size === 0) {
       pendingNodes.clear();
       return;
     }
@@ -1208,9 +1532,9 @@ async function mount(ctx, options = {}) {
 
     let budgetRemaining = frameNodeBudget;
     let touchedThinking = false;
-    if (cfg.lang !== 'en' || cfg.brandTitle === BRAND_TITLE_MODES.HIDDEN) {
+    if (uiActive) {
       runWithMutationGuard(() => {
-        const baseOpts = buildApplyOptions();
+        const baseOpts = buildApplyOptions(plan);
         for (let i = 0; i < batch.length; i++) {
           const node = batch[i];
           if (!node || node.isConnected === false) continue;
@@ -1252,14 +1576,15 @@ async function mount(ctx, options = {}) {
   }
 
   function syncDom() {
+    const { nativeState, plan } = getCoexistenceState();
     runWithMutationGuard(() => {
-      if (cfg.lang === 'en') {
+      if (plan.skipUiTranslation) {
         translator.restoreAll();
-        if (cfg.brandTitle === BRAND_TITLE_MODES.HIDDEN) {
-          translator.applyTranslations(buildApplyOptions());
+        if (plan.mode === 'fallback-full' && cfg.brandTitle === BRAND_TITLE_MODES.HIDDEN) {
+          translator.applyTranslations(buildApplyOptions(plan));
         }
       } else {
-        translator.applyTranslations(buildApplyOptions());
+        translator.applyTranslations(buildApplyOptions(plan));
       }
     });
     if (cfg.thinkingTranslationMode === THINKING_TRANSLATION_MODES.OFF) {
@@ -1267,9 +1592,17 @@ async function mount(ctx, options = {}) {
     } else {
       cotOverlay.scanNow();
     }
-    const meta = getLanguageMeta(cfg.lang);
+    const meta = getLanguageMeta(plan.effectiveLang);
     try {
-      const langPayload = { lang: cfg.lang, bcp47: meta.bcp47, shortLabel: meta.shortLabel };
+      const langPayload = {
+        lang: plan.effectiveLang,
+        configuredLang: cfg.lang,
+        overrideNativeI18n: cfg.overrideNativeI18n,
+        coexistenceMode: plan.mode,
+        nativeLocale: nativeState.locale,
+        bcp47: meta.bcp47,
+        shortLabel: meta.shortLabel
+      };
       void Promise.resolve(ctx.state.set('state:zh-cn.lang@1', langPayload)).catch(() => {});
       void Promise.resolve(ctx.state.set('state:host.locale@1', { ...langPayload, locale: meta.bcp47 })).catch(() => {});
     } catch {}
@@ -1282,8 +1615,9 @@ async function mount(ctx, options = {}) {
       translator.clearRemoteTitleCache(true);
     }
     const myEpoch = ++langEpoch;
-    const targetLang = normalizeLang(cfg.lang, DEFAULT_LANG);
-    if (targetLang === 'en' || hasLanguageDictionary(targetLang)) {
+    const { plan } = getCoexistenceState();
+    const targetLang = normalizeLang(plan.effectiveLang, DEFAULT_LANG);
+    if (plan.skipUiTranslation || targetLang === 'en' || hasLanguageDictionary(targetLang)) {
       syncDom();
       return;
     }
@@ -1296,8 +1630,9 @@ async function mount(ctx, options = {}) {
   // 订阅 chat-nav 广播的思考展开事件，消除模块间循环依赖
   const stopThinkingSub = ctx.events.on('chat:thinking-expanded@1', () => {
     thinkingEventsHandled++;
-    if (cfg.lang !== 'en' && cfg.translateThinking !== false) {
-      runWithMutationGuard(() => translator.applyTranslations(buildApplyOptions()));
+    const { plan } = getCoexistenceState();
+    if (!plan.skipUiTranslation && cfg.translateThinking !== false) {
+      runWithMutationGuard(() => translator.applyTranslations(buildApplyOptions(plan)));
     }
     if (cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF) {
       cotOverlay.scheduleScan(20);
@@ -1331,7 +1666,7 @@ async function mount(ctx, options = {}) {
     try {
       const obs = new MutationObserverCtor(() => {
         const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
-        if (disposed || isApplying || (cfg.lang === 'en' && !cotEnabled)) return;
+        if (disposed || isApplying || (!isUiTranslationActive(getCoexistenceState().plan) && !cotEnabled)) return;
         enqueueMutationNode(triggerEl);
         if (pendingNodes.size > 0 && flushTimer === null) {
           scheduleMutationFlush(false);
@@ -1385,8 +1720,9 @@ async function mount(ctx, options = {}) {
   });
 
   const stopAnchor = ctx.anchors.observe('sidebar.conversationRows', () => {
-    if (cfg.lang !== 'en') {
-      runWithMutationGuard(() => translator.applyTranslations(buildApplyOptions()));
+    const { plan } = getCoexistenceState();
+    if (!plan.skipUiTranslation) {
+      runWithMutationGuard(() => translator.applyTranslations(buildApplyOptions(plan)));
     }
   });
 
@@ -1426,7 +1762,7 @@ async function mount(ctx, options = {}) {
   if (useHostSharedDom) {
     stopHostDomSub = ctx.events.on('host:dom-mutated@1', (/** @type {any} */ info) => {
       const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
-      if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled)) return;
+      if (disposed || isApplying || (!isUiTranslationActive(getCoexistenceState().plan) && !cotEnabled)) return;
       if (info?.structural !== false && thinkingTriggerObservers.size > 0) {
         pruneDisconnectedThinkingObservers();
       }
@@ -1501,7 +1837,7 @@ async function mount(ctx, options = {}) {
     if (MutationObserverCtor && observeRoot) {
       domObserver = new MutationObserverCtor((records) => {
         const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
-        if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled) || !Array.isArray(records)) return;
+        if (disposed || isApplying || (!isUiTranslationActive(getCoexistenceState().plan) && !cotEnabled) || !Array.isArray(records)) return;
         let queued = false;
         for (const rec of records) {
           if (rec && rec.type === 'attributes' && rec.target) {
@@ -1527,7 +1863,7 @@ async function mount(ctx, options = {}) {
   } else if (MutationObserverCtor && observeRoot) {
     domObserver = new MutationObserverCtor((records) => {
       const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
-      if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled) || !Array.isArray(records)) return;
+      if (disposed || isApplying || (!isUiTranslationActive(getCoexistenceState().plan) && !cotEnabled) || !Array.isArray(records)) return;
       let queued = false;
       let sawRemoved = false;
       for (const rec of records) {
@@ -1570,7 +1906,10 @@ async function mount(ctx, options = {}) {
   }
 
   const initEpoch = langEpoch;
-  await ensureLanguageDictionary(cfg.lang);
+  const initPlan = getCoexistenceState().plan;
+  if (!initPlan.skipUiTranslation) {
+    await ensureLanguageDictionary(initPlan.effectiveLang);
+  }
   if (disposed) {
     dispose();
     return {
@@ -1596,7 +1935,7 @@ async function mount(ctx, options = {}) {
       cfg.titles = nodeState.titles;
       dirty = true;
     }
-    if (dirty && cfg.lang !== 'en') {
+    if (dirty && !getCoexistenceState().plan.skipUiTranslation) {
       syncDom();
     }
   }).catch(() => {});
@@ -1653,6 +1992,12 @@ function dispose() {
 }
 
 module.exports = {
+  NATIVE_ZH_SENTINELS,
+  isNativeChineseProtectedText,
+  detectNativeClientI18nState,
+  resolveCoexistencePlan,
+  isProtectedV242Element,
+  isInteractiveChatWidgetNode,
   isProtectedDomNode,
   createDomTranslator,
   mount,

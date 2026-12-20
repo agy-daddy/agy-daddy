@@ -37,6 +37,7 @@ function normalizeManagedSettings(raw = {}) {
   const enableRemote = Boolean(raw.enableRemoteThinkingTranslation);
   return {
     lang: normalizeLang(raw.lang, DEFAULT_LANG),
+    overrideNativeI18n: Boolean(raw.overrideNativeI18n),
     brandTitle: normalizeBrandTitleMode(raw.brandTitle || BRAND_TITLE_MODES.ENGLISH),
     englishLabels: Boolean(raw.englishLabels),
     translateThinking: raw.translateThinking !== false,
@@ -85,6 +86,7 @@ async function activate(host, options = {}) {
     const meta = getLanguageMeta(config.lang);
     host.state.set('state:zh-cn.lang@1', {
       lang: config.lang,
+      overrideNativeI18n: config.overrideNativeI18n,
       bcp47: meta.bcp47,
       shortLabel: meta.shortLabel,
       lastNonEnLang,
@@ -110,6 +112,7 @@ async function activate(host, options = {}) {
     }
     const managedPatch = {};
     if (patch.lang !== undefined) managedPatch.lang = normalizeLang(patch.lang, DEFAULT_LANG);
+    if (patch.overrideNativeI18n !== undefined) managedPatch.overrideNativeI18n = Boolean(patch.overrideNativeI18n);
     if (patch.brandTitle !== undefined) managedPatch.brandTitle = normalizeBrandTitleMode(patch.brandTitle);
     if (patch.englishLabels !== undefined) managedPatch.englishLabels = Boolean(patch.englishLabels);
     if (patch.translateThinking !== undefined) managedPatch.translateThinking = Boolean(patch.translateThinking);

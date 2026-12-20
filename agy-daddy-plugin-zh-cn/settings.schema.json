@@ -68,6 +68,36 @@
       "description": { "zh-CN": "在任意界面语言下保留模型名称与权限档位原始英文术语", "en": "Localize UI chrome while preserving original English model and policy names" }
     },
     {
+      "key": "overrideNativeI18n",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "界面与品牌", "en": "Language & Branding" },
+      "label": {
+        "zh-CN": "强制覆盖官方原生语言",
+        "zh-TW": "強制覆蓋官方原生語言",
+        "ja": "公式ネイティブ言語を強制上書き",
+        "ko": "공식 기본 언어 강제 덮어쓰기",
+        "es": "Anular idioma nativo oficial",
+        "pt": "Substituir idioma nativo oficial",
+        "fr": "Remplacer la langue native officielle",
+        "ru": "Принудительно переопределить язык",
+        "it": "Sostituisci lingua nativa ufficiale",
+        "en": "Force Override Native App Language"
+      },
+      "description": {
+        "zh-CN": "默认关闭：官方中文生效时自动切换为无损补漏模式、官方其他语言生效时自动退避；开启后强制使用插件所选语言覆盖界面",
+        "zh-TW": "預設關閉：官方中文生效時自動切換為無損補漏模式、官方其他語言生效時自動退避；開啟後強制使用外掛所選語言覆蓋介面",
+        "ja": "デフォルトはオフ：公式日本語/他言語有効時は自動共存・回避し、オンにするとプラグイン選択言語で強制上書きします",
+        "ko": "기본값 꺼짐: 공식 언어 활성화 시 자동 공존/양보하며, 켜면 플러그인 선택 언어로 강제 덮어씁니다",
+        "es": "Desactivado por defecto: coexiste con el idioma nativo oficial; al activarse, fuerza el idioma del complemento",
+        "pt": "Desativado por padrão: coexiste com o idioma nativo oficial; ao ativar, força o idioma do plugin",
+        "fr": "Désactivé par défaut : coexiste avec la langue native officielle ; activé, force la langue du plugin",
+        "ru": "По умолчанию выкл.: сосуществует с официальным языком; при включении принудительно применяет язык плагина",
+        "it": "Disattivato per impostazione predefinita: coesiste con la lingua nativa ufficiale; se attivo, forza la lingua del plugin",
+        "en": "Default OFF: coexists with native Chinese (supplement-only) and yields to other active native languages; turn ON to force plugin UI language"
+      }
+    },
+    {
       "key": "translateThinking",
       "type": "boolean",
       "default": true,

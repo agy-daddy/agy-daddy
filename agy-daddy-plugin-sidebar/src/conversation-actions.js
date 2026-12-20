@@ -40,8 +40,10 @@ const NATIVE_ARCHIVE_PREDICATES = [
   '[aria-label*="archivia"]:not([aria-label*="archivio"])',
   '[title*="Archivia"]:not([title*="archivio"])',
   '[title*="archivia"]:not([title*="archivio"])',
-  '[aria-label*="архивировать" i]:not([aria-label*="разархивировать" i])',
-  '[title*="архивировать" i]:not([title*="разархивировать" i])'
+  '[aria-label*="Архивировать"]:not([aria-label*="Разархивировать"])',
+  '[aria-label*="архивировать"]:not([aria-label*="Разархивировать"]):not([aria-label*="разархивировать"])',
+  '[title*="Архивировать"]:not([title*="Разархивировать"])',
+  '[title*="архивировать"]:not([title*="Разархивировать"]):not([title*="разархивировать"])'
 ];
 
 const NATIVE_PIN_PREDICATES = [
@@ -64,8 +66,10 @@ const NATIVE_PIN_PREDICATES = [
   '[title*="anclar" i]:not([title*="desanclar" i])',
   '[aria-label*="fijar" i]:not([aria-label*="desfijar" i])',
   '[title*="fijar" i]:not([title*="desfijar" i])',
-  '[aria-label*="épingler" i]',
-  '[title*="épingler" i]',
+  '[aria-label*="Épingler"]',
+  '[aria-label*="épingler"]',
+  '[title*="Épingler"]',
+  '[title*="épingler"]',
   '[aria-label*="anheften" i]:not([aria-label*="aufheben" i])',
   '[title*="anheften" i]:not([title*="aufheben" i])',
   '[aria-label*="fissa" i]:not([aria-label*="rimuovi" i])',
@@ -74,8 +78,10 @@ const NATIVE_PIN_PREDICATES = [
   '[aria-label*="fixar"]:not([aria-label*="Desafixar"]):not([aria-label*="desafixar"])',
   '[title*="Fixar"]:not([title*="Desafixar"]):not([title*="desafixar"])',
   '[title*="fixar"]:not([title*="Desafixar"]):not([title*="desafixar"])',
-  '[aria-label*="закрепить" i]',
-  '[title*="закрепить" i]'
+  '[aria-label*="Закрепить"]',
+  '[aria-label*="закрепить"]',
+  '[title*="Закрепить"]',
+  '[title*="закрепить"]'
 ];
 
 const NATIVE_ROW_CONTAINERS = [

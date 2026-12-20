@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createMockHostHarness, createMockDocument } = require('../../agy-daddy-host/sdk/mock-harness');
+const { launchHeadlessChrome, findChromeBinary, waitFor } = require('../../agy-daddy-host/test/e2e/helpers/chrome-cdp-harness');
+const { CdpClient, fetchHttpJsonLoopback } = require('../../agy-daddy-host/src/core/cdp');
 const {
   HIDE_ARCHIVE_ATTR,
   HIDE_PIN_ATTR,
@@ -34,30 +36,47 @@ test('v2.42.0 bilingual DOM: conversation-actions CSS selectors cover English & 
   assert.equal(harness.mockDoc.documentElement.getAttribute(HIDE_ARCHIVE_ATTR), null);
 });
 
-function predicateMatchesAttributes(predicate, attrs) {
-  const attrRe = /\[([a-zA-Z0-9_-]+)\*="([^"]*)"(?:\s+i)?\]/g;
-  const evaluatePart = (part) => {
-    const conditions = Array.from(part.matchAll(attrRe));
-    if (conditions.length === 0) return false;
-    return conditions.every((match) => {
-      const actual = attrs[match[1]];
-      if (actual == null) return false;
-      const caseInsensitive = /\s+i\]$/.test(match[0]);
-      return caseInsensitive
-        ? actual.toLowerCase().includes(match[2].toLowerCase())
-        : actual.includes(match[2]);
-    });
-  };
-  const negatedParts = [];
-  const positivePart = predicate.replace(/:not\(([^()]*)\)/g, (_full, inner) => {
-    negatedParts.push(inner);
-    return '';
-  });
-  if (!evaluatePart(positivePart)) return false;
-  return negatedParts.every((part) => !evaluatePart(part));
+function escapeHtmlAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
-test('v2.42.0 bilingual DOM: official Archive/Unarchive/Pin/Unpin labels match exactly without unarchive/unpin false positives', () => {
+function buildChromiumActionPredicateFixtureHtml(official) {
+  const rows = [];
+  for (const [locale, archive, unarchive, pin, unpin] of official) {
+    const entries = [
+      ['archive-aria', archive, 'aria-label'],
+      ['archive-title', archive, 'title'],
+      ['unarchive-aria', unarchive, 'aria-label'],
+      ['unarchive-title', unarchive, 'title'],
+      ['pin-aria', pin, 'aria-label'],
+      ['pin-title', pin, 'title'],
+      ['unpin-aria', unpin, 'aria-label'],
+      ['unpin-title', unpin, 'title']
+    ];
+    const buttons = entries.map(([kind, label, attr]) => (
+      `<button type="button" data-kind="${kind}" ${attr}="${escapeHtmlAttr(label)}"></button>`
+    )).join('');
+    rows.push(`<div data-testid="conversation-row-sidebar" data-locale="${locale}">${buttons}</div>`);
+  }
+  return `<!doctype html>
+<html ${HIDE_ARCHIVE_ATTR}="1" ${HIDE_PIN_ATTR}="1">
+<head><meta charset="utf-8"><style>${CONVERSATION_ACTIONS_HOST_CSS}</style></head>
+<body>${rows.join('')}</body>
+</html>`;
+}
+
+test('v2.42.0 bilingual DOM: real Chromium hides localized Archive/Pin buttons without hiding Unarchive/Unpin in 11 locales', { timeout: 60000 }, async (t) => {
+  try {
+    findChromeBinary();
+  } catch {
+    t.skip('Chrome/Chromium binary not available in this environment');
+    return;
+  }
+
   const official = [
     ['en', 'Archive', 'Unarchive', 'Pin', 'Unpin'],
     ['zh-CN', '归档', '取消归档', '固定', '取消固定'],
@@ -71,13 +90,56 @@ test('v2.42.0 bilingual DOM: official Archive/Unarchive/Pin/Unpin labels match e
     ['pt', 'Arquivar', 'Desarquivar', 'Fixar', 'Desafixar'],
     ['ru', 'Архивировать', 'Разархивировать', 'Закрепить', 'Открепить']
   ];
-  const attrsFor = (label) => ({ 'aria-label': label, title: label });
-  const matchesAny = (predicates, label) => predicates.some((predicate) => predicateMatchesAttributes(predicate, attrsFor(label)));
-  for (const [locale, archive, unarchive, pin, unpin] of official) {
-    assert.equal(matchesAny(NATIVE_ARCHIVE_PREDICATES, archive), true, `${locale}: archive label must match`);
-    assert.equal(matchesAny(NATIVE_ARCHIVE_PREDICATES, unarchive), false, `${locale}: unarchive label must not match archive predicates`);
-    assert.equal(matchesAny(NATIVE_PIN_PREDICATES, pin), true, `${locale}: pin label must match`);
-    assert.equal(matchesAny(NATIVE_PIN_PREDICATES, unpin), false, `${locale}: unpin label must not match pin predicates`);
+  const html = buildChromiumActionPredicateFixtureHtml(official);
+  const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+
+  const chrome = await launchHeadlessChrome({ timeoutMs: 30000 });
+  try {
+    const { targetId } = await chrome.browserWs.send('Target.createTarget', { url: dataUrl });
+    const pageTarget = await waitFor(async () => {
+      const pages = await fetchHttpJsonLoopback(chrome.port, '/json/list', 1500).catch(() => []);
+      return (pages || []).find((entry) => entry.id === targetId && entry.type === 'page' && entry.webSocketDebuggerUrl);
+    }, 8000, 50);
+    assert.ok(pageTarget?.webSocketDebuggerUrl, 'headless Chromium page target must be discoverable');
+
+    const client = new CdpClient(pageTarget.webSocketDebuggerUrl, { timeoutMs: 8000 });
+    await client.connect();
+    try {
+      const ready = await waitFor(async () => {
+        return await client.evaluate(`document.readyState === 'complete' && Boolean(document.querySelector('[data-testid="conversation-row-sidebar"]'))`).catch(() => false);
+      }, 8000, 30);
+      assert.equal(ready, true, 'Chromium fixture page must finish loading');
+
+      const result = await client.evaluate(`(() => {
+        const failures = [];
+        let total = 0;
+        for (const row of document.querySelectorAll('[data-testid="conversation-row-sidebar"]')) {
+          const locale = row.getAttribute('data-locale');
+          for (const button of row.querySelectorAll('button')) {
+            total += 1;
+            const kind = button.getAttribute('data-kind');
+            const shouldHide = kind.startsWith('archive-') || kind.startsWith('pin-');
+            const hidden = getComputedStyle(button).display === 'none';
+            if (hidden !== shouldHide) {
+              failures.push({
+                locale,
+                kind,
+                label: button.getAttribute('aria-label') || button.getAttribute('title'),
+                hidden,
+                shouldHide
+              });
+            }
+          }
+        }
+        return { total, failures };
+      })()`);
+      assert.equal(result.total, official.length * 8);
+      assert.deepEqual(result.failures, [], `Chromium CSS predicate mismatches: ${JSON.stringify(result.failures)}`);
+    } finally {
+      client.close();
+    }
+  } finally {
+    await chrome.close();
   }
 });
 

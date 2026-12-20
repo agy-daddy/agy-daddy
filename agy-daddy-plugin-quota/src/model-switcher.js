@@ -281,11 +281,11 @@ function shouldHandleKeydownInEditingState(e) {
 function normalizeEffortLevel(raw) {
   const s = String(raw || '').trim().toLowerCase();
   if (!s) return '';
-  if (s === 'minimal' || s.includes('minimal') || s.includes('极简')) return 'minimal';
-  if (s === 'low' || s.includes('low') || s === '低') return 'low';
-  if (s === 'medium' || s.includes('medium') || s === 'med' || s === '中') return 'medium';
-  if (s === 'high' || s.includes('high') || s === '高') return 'high';
-  if (s === 'max' || s.includes('max') || s.includes('极限')) return 'max';
+  if (s === 'minimal' || s.includes('minimal')) return 'minimal';
+  if (s === 'low' || s.includes('low') || s === '低' || s === '낮음' || s === 'bajo' || s === 'faible' || s === 'niedrig' || s === 'basso' || s === 'низкий') return 'low';
+  if (s === 'medium' || s.includes('medium') || s === 'med' || s === '中' || s === '보통' || s === 'medio' || s === 'moyen' || s === 'mittel' || s === 'средний') return 'medium';
+  if (s === 'high' || s.includes('high') || s === '高' || s === '높음' || s === 'alto' || s === 'élevé' || s === 'hoch' || s === 'высокий') return 'high';
+  if (s === 'max' || s.includes('max') || s === '最大' || s === '最高' || s === '최대' || s === 'máximo' || s === 'maximal' || s === 'макс.' || s === 'макс') return 'max';
   return '';
 }
 
@@ -304,22 +304,25 @@ function findEffortTriggerElement(docRef) {
     '[data-testid*="thinking-effort"]',
     'button[aria-label*="Effort"]',
     'button[aria-label*="effort"]',
-    'button[aria-label*="Thinking Effort"]',
-    'button[aria-label*="thinking effort"]',
+    'button[aria-label*="思考力度"]',
     'button[aria-label*="推理强度"]',
-    'button[aria-label*="思考强度"]',
-    'button[aria-label*="思维强度"]',
-    'button[aria-label*="思考力度"]'
+    'button[aria-label*="思考程度"]',
+    'button[aria-label*="思考レベル"]',
+    'button[aria-label*="사고 수준"]',
+    'button[aria-label*="Esfuerzo de razonamiento"]',
+    'button[aria-label*="Effort de réflexion"]',
+    'button[aria-label*="Denkaufwand"]',
+    'button[aria-label*="Sforzo di ragionamento"]',
+    'button[aria-label*="Уровень рассуждений"]'
   ];
   for (const sel of selectors) {
     const el = docRef.querySelector?.(sel);
     if (el && !el.closest?.('#agy-quota-panel')) return el;
   }
-  const buttons = Array.from(docRef.querySelectorAll('button'));
+  const buttons = Array.from(docRef.querySelectorAll('button, [role="button"]'));
   for (const btn of buttons) {
-    const txt = String(btn.textContent || '').trim().toLowerCase();
-    const aria = String(btn.getAttribute?.('aria-label') || '').toLowerCase();
-    if (/effort|推理强度|思考强度|思维强度|思考力度/.test(aria) || /^(?:minimal|low|medium|high|max|极简|低|中|高|极限)$/.test(txt)) {
+    const hasEffortData = btn.getAttribute?.('data-effort') != null;
+    if (hasEffortData) {
       if (!btn.closest?.('#agy-quota-panel')) return btn;
     }
   }
@@ -344,6 +347,8 @@ function findModelTriggerElement(docRef) {
     'button[aria-label*="modèle"]',
     'button[aria-label*="Modell"]',
     'button[aria-label*="modell"]',
+    'button[aria-label*="Modello"]',
+    'button[aria-label*="modello"]',
     'button[aria-label*="Модель"]',
     'button[aria-label*="модель"]'
   ];

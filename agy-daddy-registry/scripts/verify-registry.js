@@ -21,12 +21,23 @@ function buildFixtureDocument(fixtureJson) {
   const box = createMockElement('div', doc);
   box.className = 'surface-composer';
   doc.body.appendChild(box);
+  const attachChildren = (parent, specs) => {
+    for (const childSpec of specs || []) {
+      const childEl = createMockElement(childSpec.tag || 'div', doc);
+      for (const [k, v] of Object.entries(childSpec.attrs || {})) {
+        childEl.setAttribute(k, v);
+      }
+      parent.appendChild(childEl);
+      attachChildren(childEl, childSpec.children);
+    }
+  };
   let settingsDialog = null;
   for (const spec of fixtureJson.nodes || []) {
     const el = createMockElement(spec.tag || 'div', doc);
     for (const [k, v] of Object.entries(spec.attrs || {})) {
       el.setAttribute(k, v);
     }
+    attachChildren(el, spec.children);
     if (spec.attrs && (spec.attrs['data-testid'] === 'settings-dialog' || spec.attrs.role === 'dialog')) {
       settingsDialog = el;
       doc.body.appendChild(el);

@@ -26,6 +26,23 @@ const {
 } = require('../src/presets');
 const { hasActiveVisualOverrides, buildThemeCss } = require('../src/css-builder');
 
+/**
+ * 找出所有「选择器命中宿主 composer / 输入框容器」且声明了 box-shadow 的规则。
+ * 宿主容器包括 `.surface-composer`、`[data-testid="agent-input-box"]`、
+ * `#antigravity.agentSidePanelInputBox`；这些是 Antigravity 自己的元素，
+ * 注入的 !important box-shadow 会在聚焦时画出非预期的蓝色描边。
+ */
+function findHostComposerRingRules(css) {
+  const rules = String(css || '').match(/[^{}]+\{[^{}]*\}/g) || [];
+  return rules.filter((rule) => {
+    const selector = rule.split('{')[0] || '';
+    const body = rule.slice(rule.indexOf('{'));
+    // 只看真正的 box-shadow 声明，不把 transition 里的 box-shadow 过渡时长算进去
+    const declaresBoxShadow = /(?:^|[;{]|\s)box-shadow\s*:/i.test(body);
+    return /surface-composer|agent-input-box|agentSidePanelInputBox/i.test(selector) && declaresBoxShadow;
+  });
+}
+
 test('契约校验：isolated 世界、零禁区颜色、settings.schema.json 与默认值合法', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'agy-plugin.json'), 'utf8'));
   const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
@@ -136,7 +153,9 @@ test('光学预设、组件级自定义、代码高亮与动效/省电开关生�
   assert.match(custom.documentCss, /--agy-button-radius: 10px;/);
   assert.match(custom.documentCss, /cubic-bezier\(0\.22, 1\.18, 0\.36, 1\)/);
   assert.match(custom.documentCss, /scale\(1\.08\)/);
-  assert.match(custom.documentCss, /:focus-within/);
+  // 回归（AGYD-285）：语义余晖不再给宿主输入框 / composer 外层画焦点环
+  assert.equal(/:focus-within/.test(custom.documentCss), false);
+  assert.equal(findHostComposerRingRules(custom.documentCss).length, 0);
 
   // Quiet power-save mode suppresses spring motion, micro-icons, and semantic afterglow
   const powerSave = buildThemeCss({
@@ -152,6 +171,62 @@ test('光学预设、组件级自定义、代码高亮与动效/省电开关生�
   assert.equal(/scale\(1\.08\)/.test(powerSave.documentCss), false);
   assert.equal(/:focus-within/.test(powerSave.documentCss), false);
   assert.equal(hasActiveVisualOverrides(normalizeThemeSettings({ enabled: false, preset: 'obsidian-void' })), false);
+});
+
+test('回归（AGYD-285）：语义余晖不得给宿主输入框 / composer 外层画蓝色焦点环', () => {
+  const cases = [
+    { label: 'native + afterglow', settings: { enabled: true, preset: 'native', semanticAfterglow: true } },
+    { label: 'obsidian-void + afterglow', settings: { enabled: true, preset: 'obsidian-void', semanticAfterglow: true } },
+    {
+      label: 'obsidian-void + afterglow + buttonAccent',
+      settings: { enabled: true, preset: 'obsidian-void', semanticAfterglow: true, buttonAccent: '#2563eb' }
+    },
+    {
+      label: 'warm-album + afterglow + artifact highlight',
+      settings: { enabled: true, preset: 'warm-album', semanticAfterglow: true, artifactBorderHighlight: 'rgba(234, 179, 8, 0.28)' }
+    },
+    {
+      label: 'full custom',
+      settings: {
+        enabled: true,
+        preset: 'obsidian-void',
+        semanticAfterglow: true,
+        dampedSpringMotion: true,
+        microAnimatedIcons: true,
+        composerBg: '#131823',
+        composerRadius: 20,
+        buttonAccent: '#2563eb',
+        artifactBorderHighlight: 'rgba(234, 179, 8, 0.28)'
+      }
+    }
+  ];
+
+  for (const { label, settings } of cases) {
+    const css = buildThemeCss(settings).documentCss || '';
+    assert.equal(/:focus-within/.test(css), false, `${label}: 不应再输出 :focus-within 焦点环`);
+    assert.deepEqual(findHostComposerRingRules(css), [], `${label}: 不应给宿主 composer / 输入框容器加 box-shadow`);
+    assert.equal(
+      /\[data-testid="agent-input-box"\][^{]*\{[^}]*box-shadow/i.test(css),
+      false,
+      `${label}: agent-input-box 外层容器不应带 box-shadow`
+    );
+  }
+
+  // 语义余晖仍保留交互卡片（artifact）悬停效果，功能未被整体删除
+  const withArtifact = buildThemeCss({
+    enabled: true,
+    preset: 'obsidian-void',
+    semanticAfterglow: true,
+    artifactBorderHighlight: 'rgba(234, 179, 8, 0.28)'
+  });
+  assert.equal(withArtifact.active, true);
+  assert.match(withArtifact.documentCss, /\[data-testid\*="artifact"\]:hover/);
+  assert.match(withArtifact.documentCss, /box-shadow: 0 0 0 1px var\(--agy-artifact-border\)/);
+
+  // 仅开启语义余晖、没有任何其它覆盖项时，不再有可注入的 document CSS
+  const onlyAfterglow = buildThemeCss({ enabled: true, preset: 'native', semanticAfterglow: true });
+  assert.equal(onlyAfterglow.active, false);
+  assert.equal(onlyAfterglow.documentCss, '');
 });
 
 test('微内核生命周期集成：默认零注入、<10ms 实时热更新、命令回退与零残留 dispose', async () => {

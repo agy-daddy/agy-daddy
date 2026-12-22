@@ -381,8 +381,8 @@
       "group": { "zh-CN": "动效、余晖与省电模式", "en": "Motion, Afterglow & Power Save" },
       "label": { "zh-CN": "语义余晖", "en": "Semantic afterglow" },
       "description": {
-        "zh-CN": "在输入框聚焦与对话交互边缘呈现柔和的光学环境光晕（静默省电模式下自动关闭）",
-        "en": "Soft ambient edge glow on focused composer and active cards (suppressed in power-save mode)"
+        "zh-CN": "在对话交互卡片（artifact）悬停边缘呈现柔和的光学环境光晕（静默省电模式下自动关闭）；不再给输入框 / composer 外层加焦点光环",
+        "en": "Soft ambient edge glow on hovered artifact cards (suppressed in power-save mode); no focus ring is added to the composer / input box"
       }
     }
   ],

@@ -335,16 +335,26 @@ test('端到端：低预算告警联动顶栏胶囊变色、toast 去重与关�
     const barChildren = shadowRoot.querySelector('#agy-topbar-slots').children;
     const usageBtn = barChildren.find((c) => c.id === 'agy-unit-agy-daddy.usage-tokens');
     assert.ok(usageBtn, 'Expected topbar usage capsule');
+    const waitForUsageState = async (predicate) => {
+      const deadline = Date.now() + 3000;
+      while (!predicate()) {
+        if (Date.now() >= deadline) break;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
 
     // 打开面板验证告警 toast、预算卡片、数据不足提示（只有 1 天）、CSV 导出按钮
     usageBtn.click();
-    await new Promise((r) => setTimeout(r, 80));
+    const usagePanel = shadowRoot.querySelector('#agy-usage-panel');
+    assert.ok(usagePanel);
+    await waitForUsageState(() => (
+      usageBtn.getAttribute('data-tone') === 'danger'
+      && usagePanel.querySelector('[data-usage-budget-toast="true"]')?.getAttribute('data-tone') === 'danger'
+      && usagePanel.querySelector('[data-usage-budget-forecast]')?.getAttribute('data-usage-budget-forecast') === 'exhausted'
+    ));
 
     // 顶栏胶囊已变色为 danger
     assert.equal(usageBtn.getAttribute('data-tone'), 'danger');
-
-    const usagePanel = shadowRoot.querySelector('#agy-usage-panel');
-    assert.ok(usagePanel);
 
     const toast = usagePanel.querySelector('[data-usage-budget-toast="true"]');
     assert.ok(toast, 'Expected budget alert toast');
@@ -367,7 +377,10 @@ test('端到端：低预算告警联动顶栏胶囊变色、toast 去重与关�
 
     // 调高上限至 $100：不再超限，activeAlert 清空（重挂载也不再弹窗）、耗尽预测显示「数据不足」且胶囊恢复无告警色
     await harness.updatePluginSettings('agy-daddy.usage', { budgetLimit: 100 });
-    await new Promise((r) => setTimeout(r, 80));
+    await waitForUsageState(() => (
+      usageBtn.getAttribute('data-tone') === null
+      && usagePanel.querySelector('[data-usage-budget-forecast]')?.getAttribute('data-usage-budget-forecast') === 'insufficient_data'
+    ));
     assert.equal(usageBtn.getAttribute('data-tone'), null);
     const updatedSummary = await usageSvc.getSummary();
     assert.equal(updatedSummary.budget.activeAlert, null);
@@ -395,7 +408,9 @@ test('端到端：低预算告警联动顶栏胶囊变色、toast 去重与关�
     const csvBtn = usagePanel.querySelector('[data-usage-export-csv="true"]');
     assert.ok(csvBtn, 'Expected Export CSV button in footer');
     csvBtn.click();
-    await new Promise((r) => setTimeout(r, 80));
+    await waitForUsageState(() => /已导出 1 条明细/.test(
+      usagePanel.querySelector('[data-usage-csv-status="true"]')?.textContent || ''
+    ));
     const csvStatus = usagePanel.querySelector('[data-usage-csv-status="true"]');
     assert.ok(csvStatus);
     assert.match(csvStatus.textContent, /已导出 1 条明细/);

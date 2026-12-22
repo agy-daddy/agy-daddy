@@ -444,9 +444,16 @@ test('插件契约：主题门禁、isolated 世界、IDE/CLI 历史回填与开
     assert.ok(usagePanel);
     const refreshBtn = usagePanel.querySelector('button.ag-btn-primary');
     assert.ok(refreshBtn);
+    const expectUnitText = async (expected) => {
+      const deadline = Date.now() + 3000;
+      while (usageBtn.textContent !== expected) {
+        if (Date.now() >= deadline) break;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(usageBtn.textContent, expected);
+    };
     refreshBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(usageBtn.textContent, '累计 G:2M · 其他:550k');
+    await expectUnitText('累计 G:2M · 其他:550k');
     // 顶栏胶囊绝不显示金额符号
     assert.doesNotMatch(usageBtn.textContent, /[$¥]/);
 
@@ -454,29 +461,30 @@ test('插件契约：主题门禁、isolated 世界、IDE/CLI 历史回填与开
     const todayTab = usagePanel.querySelector('[data-usage-period="today"]');
     assert.ok(todayTab);
     todayTab.click();
-    await new Promise((r) => setTimeout(r, 40));
+    await expectUnitText('今日 G:0 · 其他:550k');
+    const periodDeadline = Date.now() + 3000;
+    while (harness.getPluginSettings('agy-daddy.usage').activePeriod !== 'today') {
+      if (Date.now() >= periodDeadline) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
     assert.equal(usageBtn.textContent, '今日 G:0 · 其他:550k');
     assert.equal(harness.getPluginSettings('agy-daddy.usage').activePeriod, 'today');
 
     // 切回「累计」
     usagePanel.querySelector('[data-usage-period="allTime"]').click();
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(usageBtn.textContent, '累计 G:2M · 其他:550k');
+    await expectUnitText('累计 G:2M · 其他:550k');
 
     // 测试关闭 CLI 统计开关：仅保留 IDE 用量 (2M Gemini, 0 其他)
     await harness.updatePluginSettings('agy-daddy.usage', { includeCliUsage: false });
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(usageBtn.textContent, '累计 G:2M · 其他:0');
+    await expectUnitText('累计 G:2M · 其他:0');
 
     // 测试关闭 IDE、开启 CLI：仅保留 CLI 用量 (0 Gemini, 550k 其他)
     await harness.updatePluginSettings('agy-daddy.usage', { includeIdeUsage: false, includeCliUsage: true });
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(usageBtn.textContent, '累计 G:0 · 其他:550k');
+    await expectUnitText('累计 G:0 · 其他:550k');
 
     // 恢复全部开启
     await harness.updatePluginSettings('agy-daddy.usage', { includeIdeUsage: true, includeCliUsage: true });
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(usageBtn.textContent, '累计 G:2M · 其他:550k');
+    await expectUnitText('累计 G:2M · 其他:550k');
 
     // 通过托管设置配置土耳其区域 + TRY 币种 + 自定义实付 2949.99 + 人民币展示
     await harness.updatePluginSettings('agy-daddy.usage', {
@@ -911,7 +919,11 @@ test('面板分模型分布展示未定价标签与 >6 模型折叠汇总', asyn
     const shadowRoot = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
     const usagePanel = shadowRoot.querySelector('#agy-usage-panel');
     usagePanel.querySelector('button.ag-btn-primary').click();
-    await new Promise((r) => setTimeout(r, 40));
+    const panelDeadline = Date.now() + 3000;
+    while (!/gemini-4-neon/.test(usagePanel.textContent)) {
+      if (Date.now() >= panelDeadline) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
 
     assert.match(usagePanel.textContent, /gemini-4-neon/);
     assert.match(usagePanel.textContent, /gemini-flash-worker-agy/);
@@ -2029,27 +2041,67 @@ test('端到端：Node /history 路由、MCP history 输出、面板四维度切
 
     const usagePanel = shadowRoot.querySelector('#agy-usage-panel');
     usagePanel.querySelector('button.ag-btn-primary').click();
-    await new Promise((r) => setTimeout(r, 40));
 
-    const expectHistoryDim = (dim, count) => {
-      const card = usagePanel.querySelector('[data-usage-history-card="true"]');
-      assert.ok(card, `Expected history card for ${dim}`);
-      assert.equal(card.getAttribute('data-history-dim'), dim);
-      const stage = card.querySelector('.ag-usage-chart-stage');
-      assert.ok(stage);
-      assert.equal(stage.getAttribute('data-history-dim'), dim);
-      assert.equal(stage.getAttribute('data-history-count'), String(count));
+    const expectHistoryDim = async (dim, count) => {
+      const deadline = Date.now() + 3000;
+      let card = usagePanel.querySelector('[data-usage-history-card="true"]');
+      let stage = card?.querySelector('.ag-usage-chart-stage') || null;
+      let rows = card?.querySelectorAll('[data-usage-history-row="true"]') || [];
+      while (true) {
+        if (
+          card?.getAttribute('data-history-dim') === dim
+          && stage?.getAttribute('data-history-dim') === dim
+          && stage.getAttribute('data-history-count') === String(count)
+          && new RegExp(`data-dimension="${dim}"`).test(stage.getAttribute('data-chart-svg') || '')
+          && new RegExp(`data-count="${count}"`).test(stage.getAttribute('data-chart-svg') || '')
+          && rows.length === count
+        ) break;
+        if (Date.now() >= deadline) break;
+        await new Promise((r) => setTimeout(r, 15));
+        card = usagePanel.querySelector('[data-usage-history-card="true"]');
+        stage = card?.querySelector('.ag-usage-chart-stage') || null;
+        rows = card?.querySelectorAll('[data-usage-history-row="true"]') || [];
+      }
+      const diagnostic = () => JSON.stringify({
+        cardDim: card?.getAttribute('data-history-dim') || null,
+        stageDim: stage?.getAttribute('data-history-dim') || null,
+        historyCount: stage?.getAttribute('data-history-count') || null,
+        rowCount: rows.length,
+        chartSvg: stage?.getAttribute('data-chart-svg') || null
+      });
+      assert.ok(card, `Expected history card for ${dim}; actual DOM: ${diagnostic()}`);
+      assert.equal(card.getAttribute('data-history-dim'), dim, diagnostic());
+      assert.ok(stage, `Expected chart stage for ${dim}; actual DOM: ${diagnostic()}`);
+      assert.equal(stage.getAttribute('data-history-dim'), dim, diagnostic());
+      assert.equal(stage.getAttribute('data-history-count'), String(count), diagnostic());
       const svg = stage.getAttribute('data-chart-svg') || '';
-      assert.match(svg, new RegExp(`data-dimension="${dim}"`));
-      assert.match(svg, new RegExp(`data-count="${count}"`));
-      const rows = card.querySelectorAll('[data-usage-history-row="true"]');
-      assert.equal(rows.length, count, `Expected ${count} rows for ${dim}, got ${rows.length}`);
+      assert.match(svg, new RegExp(`data-dimension="${dim}"`), diagnostic());
+      assert.match(svg, new RegExp(`data-count="${count}"`), diagnostic());
+      assert.equal(rows.length, count, `Expected ${count} rows for ${dim}, got ${rows.length}; actual DOM: ${diagnostic()}`);
       return { card, stage, rows };
     };
 
     // 依次点击历史卡片内 4 个维度按钮：按日(10) -> 按周期(8) -> 按周(8) -> 按月(6)
     usagePanel.querySelector('[data-usage-history-dim="daily"]').click();
-    const dailyView = expectHistoryDim('daily', 10);
+    let dailyView = await expectHistoryDim('daily', 10);
+    const tooltipDeadline = Date.now() + 3000;
+    while (true) {
+      const tooltip = dailyView.card.querySelector('[data-usage-history-tooltip="true"]');
+      const todayRow = dailyView.rows[0];
+      const todayCells = Array.from(todayRow?.querySelectorAll('.ag-usage-history-num') || []);
+      if (
+        tooltip?.hidden === true
+        && todayRow?.getAttribute('data-is-current') === 'true'
+        && todayRow.getAttribute('data-history-idx') === '9'
+        && /1M/.test(todayCells[0]?.textContent || '')
+        && /1/.test(todayCells[1]?.textContent || '')
+      ) break;
+      if (Date.now() >= tooltipDeadline) break;
+      await new Promise((r) => setTimeout(r, 15));
+      dailyView = await expectHistoryDim('daily', 10);
+    }
+    const todayTooltip = dailyView.card.querySelector('[data-usage-history-tooltip="true"]');
+    assert.equal(todayTooltip.hidden, true, 'Expected tooltip hidden before row click');
     // 验证最新一行（今日）与图表联动点击 Tooltip
     const todayRow = dailyView.rows[0];
     assert.equal(todayRow.getAttribute('data-is-current'), 'true');
@@ -2065,48 +2117,65 @@ test('端到端：Node /history 路由、MCP history 输出、面板四维度切
     assert.equal(tooltip.hidden, true);
 
     usagePanel.querySelector('[data-usage-history-dim="cycle"]').click();
-    expectHistoryDim('cycle', 8);
+    await expectHistoryDim('cycle', 8);
 
     usagePanel.querySelector('[data-usage-history-dim="weekly"]').click();
-    expectHistoryDim('weekly', 8);
+    await expectHistoryDim('weekly', 8);
 
     usagePanel.querySelector('[data-usage-history-dim="monthly"]').click();
-    expectHistoryDim('monthly', 6);
+    await expectHistoryDim('monthly', 6);
 
     // 4. 顶部分期 Tab 切换联动历史维度（今日->按日，本周期->按周期，本周->按周，本月->按月）
     usagePanel.querySelector('[data-usage-period="today"]').click();
-    expectHistoryDim('daily', 10);
+    await expectHistoryDim('daily', 10);
 
     usagePanel.querySelector('[data-usage-period="currentCycle"]').click();
-    expectHistoryDim('cycle', 8);
+    await expectHistoryDim('cycle', 8);
 
     usagePanel.querySelector('[data-usage-period="week"]').click();
-    await new Promise((r) => setTimeout(r, 30));
-    expectHistoryDim('weekly', 8);
+    await expectHistoryDim('weekly', 8);
+    const weekDeadline = Date.now() + 3000;
+    while (
+      harness.getPluginSettings('agy-daddy.usage').activePeriod !== 'week'
+      || !usagePanel.querySelector('[data-usage-week-meta="range"]')
+      || !/回本\(本周\)/.test(usagePanel.textContent)
+    ) {
+      if (Date.now() >= weekDeadline) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
     assert.equal(harness.getPluginSettings('agy-daddy.usage').activePeriod, 'week');
     const weekMetaChip = usagePanel.querySelector('[data-usage-week-meta="range"]');
     assert.ok(weekMetaChip, 'Expected [data-usage-week-meta="range"] chip when week tab active');
     assert.match(weekMetaChip.textContent, /自然周/);
     assert.match(usagePanel.textContent, /回本\(本周\)/);
     const usageBtn = shadowRoot.querySelector('#agy-topbar-slots').children.find((c) => c.id === 'agy-unit-agy-daddy.usage-tokens');
+    const unitDeadline = Date.now() + 3000;
+    while (!/^本周 G:/.test(usageBtn?.textContent || '')) {
+      if (Date.now() >= unitDeadline) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
     assert.match(usageBtn.textContent, /^本周 G:/);
 
     usagePanel.querySelector('[data-usage-period="month"]').click();
-    expectHistoryDim('monthly', 6);
+    await expectHistoryDim('monthly', 6);
 
     // 5. 切换展示币种为 CNY 与来源过滤（关闭 CLI）同步刷新图表和历史数据
     await harness.updatePluginSettings('agy-daddy.usage', { currency: 'CNY', includeCliUsage: false });
-    {
-      const deadline = Date.now() + 3000;
-      while (Date.now() < deadline) {
-        usagePanel.querySelector('[data-usage-history-dim="daily"]').click();
-        const rows = usagePanel.querySelectorAll('[data-usage-history-row="true"]');
-        const r7 = rows.find((r) => r.getAttribute('data-history-idx') === '7');
-        if (r7 && /¥0\.00/.test(r7.textContent)) break;
-        await new Promise((r) => setTimeout(r, 15));
-      }
+    const filteredDeadline = Date.now() + 3000;
+    let filteredDaily;
+    while (true) {
+      usagePanel.querySelector('[data-usage-history-dim="daily"]').click();
+      filteredDaily = await expectHistoryDim('daily', 10);
+      const r7 = filteredDaily.rows.find((r) => r.getAttribute('data-history-idx') === '7');
+      if (
+        r7 && /¥0\.00/.test(r7.textContent)
+        && /data-currency="CNY"/.test(filteredDaily.stage.getAttribute('data-chart-svg') || '')
+        && /¥10\.88/.test(filteredDaily.card.textContent)
+      ) break;
+      if (Date.now() >= filteredDeadline) break;
+      await new Promise((r) => setTimeout(r, 15));
     }
-    const filteredDaily = expectHistoryDim('daily', 10);
+    assert.ok(filteredDaily, 'Expected filtered daily history state');
     assert.match(filteredDaily.stage.getAttribute('data-chart-svg') || '', /data-currency="CNY"/);
     assert.match(filteredDaily.card.textContent, /¥10\.88/);
     const prev2Row = filteredDaily.rows.find((r) => r.getAttribute('data-history-idx') === '7');

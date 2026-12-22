@@ -248,10 +248,10 @@ function buildThemeCss(rawSettings = {}) {
       );
     }
     if (cfg.semanticAfterglow) {
-      const glow = btnAccent ? 'var(--agy-button-accent)' : (preset?.glowColor || 'rgba(96, 165, 250, 0.22)');
-      rules.push(
-        `.surface-composer:focus-within,\n[data-testid="agent-input-box"]:focus-within {\n  box-shadow: 0 0 0 1px ${glow}, 0 6px 24px -6px ${preset?.glowColor || 'rgba(96, 165, 250, 0.22)'} !important;\n}`
-      );
+      // 回归（AGYD-285）：不得再给宿主输入框 / composer 外层容器画焦点环。
+      // `.surface-composer:focus-within` 与 `[data-testid="agent-input-box"]:focus-within`
+      // 是宿主自有容器，注入的 `!important` box-shadow 会在聚焦时画出蓝色描边 + 辉光，
+      // 表现为「输入框周围多出一个蓝色框」。语义余晖只保留交互卡片（artifact）悬停效果。
       if (artHighlight) {
         rules.push(
           `[data-testid*="artifact"]:hover {\n  box-shadow: 0 0 0 1px var(--agy-artifact-border), 0 6px 20px -6px ${preset?.glowColor || 'rgba(96, 165, 250, 0.20)'} !important;\n}`

@@ -25,7 +25,7 @@ Agy-Daddy 官方独立视觉主题与光学定制插件（T0 官方插件）。
 5. **动效、余晖与静默省电开关**：
    - `dampedSpringMotion`：二阶阻尼弹簧过渡动效
    - `microAnimatedIcons`：交互图标微尺度反馈
-   - `semanticAfterglow`：输入框与交互卡片边缘语义余晖
+   - `semanticAfterglow`：交互卡片（artifact）悬停边缘语义余晖（不会给输入框 / composer 外层加焦点光环）
    - `powerSaveMode`：一键切换为静默省电模式，立即抑制所有过渡动效、模糊滤镜与边缘光晕
 6. **净室原创 MIT 合规**：全套样式代码与预设均从零独立实现，遵守 MIT 协议与紫调门禁规范。
 

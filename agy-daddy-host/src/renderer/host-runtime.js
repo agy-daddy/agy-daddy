@@ -28,6 +28,7 @@
     maxVisibleUnits: 6,
     showTopbarEntry: true,
     injectNativeSettings: true,
+    enableNativeI18n: true,
     autoSyncNativeOnInstall: true,
     hideTrayIcon: false,
     updateChannel: 'stable',
@@ -679,6 +680,9 @@
     const resolvedInjectNativeSettings = typeof incomingHostSettings.injectNativeSettings === 'boolean'
       ? incomingHostSettings.injectNativeSettings
       : DEFAULT_HOST_SETTINGS.injectNativeSettings;
+    const resolvedEnableNativeI18n = typeof incomingHostSettings.enableNativeI18n === 'boolean'
+      ? incomingHostSettings.enableNativeI18n
+      : DEFAULT_HOST_SETTINGS.enableNativeI18n;
     const resolvedAutoSyncNativeOnInstall = typeof incomingHostSettings.autoSyncNativeOnInstall === 'boolean'
       ? incomingHostSettings.autoSyncNativeOnInstall
       : DEFAULT_HOST_SETTINGS.autoSyncNativeOnInstall;
@@ -741,6 +745,7 @@
         maxVisibleUnits: resolvedMaxVisible,
         showTopbarEntry: resolvedShowTopbarEntry,
         injectNativeSettings: resolvedInjectNativeSettings,
+        enableNativeI18n: resolvedEnableNativeI18n,
         autoSyncNativeOnInstall: resolvedAutoSyncNativeOnInstall,
         hideTrayIcon: resolvedHideTrayIcon,
         updateChannel: resolvedUpdateChannel,
@@ -1566,6 +1571,7 @@
       applyThemeVars();
       syncViewportContract();
       startThemeWatchers();
+      startNativeLocaleObserver();
       ensureSharedObserver();
       startAuxSidebarWatcher();
       syncAuxSidebarState({ forceRender: false });
@@ -1690,6 +1696,9 @@
       if (patch.injectNativeSettings !== undefined) {
         state.hostSettings.injectNativeSettings = Boolean(patch.injectNativeSettings);
       }
+      if (patch.enableNativeI18n !== undefined) {
+        state.hostSettings.enableNativeI18n = Boolean(patch.enableNativeI18n);
+      }
       if (patch.autoSyncNativeOnInstall !== undefined) {
         state.hostSettings.autoSyncNativeOnInstall = Boolean(patch.autoSyncNativeOnInstall);
       }
@@ -1779,6 +1788,7 @@
         maxVisibleUnits: state.hostSettings.maxVisibleUnits,
         showTopbarEntry: state.hostSettings.showTopbarEntry !== false,
         injectNativeSettings: state.hostSettings.injectNativeSettings !== false,
+        enableNativeI18n: state.hostSettings.enableNativeI18n !== false,
         autoSyncNativeOnInstall: state.hostSettings.autoSyncNativeOnInstall !== false,
         hideTrayIcon: state.hostSettings.hideTrayIcon === true,
         updateChannel: state.hostSettings.updateChannel || DEFAULT_HOST_SETTINGS.updateChannel,
@@ -13811,9 +13821,18 @@
 
       const fields = Array.isArray(schema?.fields) ? schema.fields : [];
       const currentValues = getPluginSettings(p.id);
+      const hostContextValues = {
+        nativeI18nManaged: state.nativeI18n?.managed === true,
+        nativeI18nEnabled: state.hostSettings.enableNativeI18n !== false
+      };
       const evalVisibleCondition = (cond, values = {}) => {
-        if (!cond || !isPlainObject(cond) || typeof cond.key !== 'string') return true;
-        const actual = values[cond.key];
+        if (!cond || !isPlainObject(cond)) return true;
+        // `hostContext` lets a plugin hand a control over to a host-owned condition
+        // without the host renderer knowing that plugin's id or field keys.
+        const fromHost = typeof cond.hostContext === 'string' && cond.hostContext.trim();
+        const sourceKey = fromHost ? cond.hostContext : cond.key;
+        if (typeof sourceKey !== 'string' || !sourceKey.trim()) return true;
+        const actual = fromHost ? hostContextValues[sourceKey] : values[sourceKey];
         if (Array.isArray(cond.in)) return cond.in.includes(actual);
         if (Object.prototype.hasOwnProperty.call(cond, 'equals')) return actual === cond.equals;
         if (Object.prototype.hasOwnProperty.call(cond, 'notEquals')) return actual !== cond.notEquals;
@@ -17370,7 +17389,8 @@
       body.appendChild(formSection);
 
       // 4. 声明式 Action 按钮区
-      const schemaActions = Array.isArray(schema?.actions) ? schema.actions : [];
+      const schemaActions = (Array.isArray(schema?.actions) ? schema.actions : [])
+        .filter((act) => isFieldVisible(act, currentValues));
       if (schemaActions.length > 0) {
         const actSection = createSectionBlock(t('host.actions.sectionTitle'));
         const actCard = doc.createElement('div');
@@ -17720,6 +17740,34 @@
       nativeRow.appendChild(nativeInfo);
       nativeRow.appendChild(nativeToggleWrap);
       entryCard.appendChild(nativeRow);
+
+      const nativeI18nRow = doc.createElement('div');
+      nativeI18nRow.className = 'settings-pref-row';
+      const nativeI18nInfo = doc.createElement('div');
+      nativeI18nInfo.className = 'ag-sv-row-info';
+      const nativeI18nLbl = doc.createElement('span');
+      nativeI18nLbl.className = 'ag-sv-row-title';
+      nativeI18nLbl.textContent = t('host.appearance.nativeI18nTitle');
+      const nativeI18nDesc = doc.createElement('span');
+      nativeI18nDesc.className = 'ag-sv-row-desc';
+      nativeI18nDesc.textContent = t('host.appearance.nativeI18nDesc');
+      nativeI18nInfo.appendChild(nativeI18nLbl);
+      nativeI18nInfo.appendChild(nativeI18nDesc);
+      const nativeI18nToggleWrap = doc.createElement('label');
+      nativeI18nToggleWrap.className = 'ag-toggle-label';
+      const nativeI18nInput = doc.createElement('input');
+      nativeI18nInput.type = 'checkbox';
+      nativeI18nInput.id = 'agy-enable-native-i18n';
+      nativeI18nInput.checked = state.hostSettings.enableNativeI18n !== false;
+      nativeI18nInput.setAttribute('data-host-setting', 'enableNativeI18n');
+      nativeI18nInput.setAttribute('aria-label', t('host.appearance.nativeI18nTitle'));
+      nativeI18nInput.addEventListener('change', () => {
+        void api.updateHostSettings({ enableNativeI18n: Boolean(nativeI18nInput.checked) });
+      });
+      nativeI18nToggleWrap.appendChild(nativeI18nInput);
+      nativeI18nRow.appendChild(nativeI18nInfo);
+      nativeI18nRow.appendChild(nativeI18nToggleWrap);
+      entryCard.appendChild(nativeI18nRow);
 
       const autoNativeRow = doc.createElement('div');
       autoNativeRow.className = 'settings-pref-row';
@@ -19432,6 +19480,12 @@
       const next = { value: val, version: prev ? prev.version + 1 : 1 };
       state.stickyState.set(key, next);
       if (key === 'state:host.locale@1' && val && typeof val === 'object') {
+        if (state.nativeI18n?.managed === true && val.source !== 'native-i18n') {
+          state.stickyState.set(key, prev || { value: null, version: 0 });
+          const current = state.stickyState.get(key);
+          if (current?.value) notifyStateSubscribers(key, current.value, current.version, false);
+          return current || null;
+        }
         const rawLocale = String(val.bcp47 || val.locale || val.lang || '').trim();
         const nextLocale = _i18n?.normalizeLocale ? _i18n.normalizeLocale(rawLocale) : rawLocale;
         state.localeSource = 'explicit';
@@ -19460,6 +19514,85 @@
       }
       notifyStateSubscribers(key, next.value, next.version, false);
       return next;
+    }
+
+    let nativeLocaleObserver = null;
+    let nativeLocaleTimer = null;
+    let nativeLocaleSyncing = false;
+    function syncNativeLocale() {
+      if (state.disposed || nativeLocaleSyncing) return;
+      nativeLocaleSyncing = true;
+      try {
+      const previousNative = state.nativeI18n;
+      const previousNativeLocale = state.stickyState.get('state:host.locale@1')?.value;
+      const clearNativeOwnership = () => {
+        state.nativeI18n = null;
+        setStickyStateImpl('state:native-i18n.active@1', { active: false, locale: null });
+        if (previousNativeLocale?.source === 'native-i18n') {
+          setStickyStateImpl('state:host.locale@1', { locale: null, bcp47: null, source: 'native-i18n-inactive' });
+          if (hasBridgeAvailable()) {
+            void hostBridgePost('/host/native-i18n/state', { locale: null, previousLocale: previousNativeLocale }).catch(() => {});
+          }
+        }
+        state.nativeI18n = null;
+        win.__AGY_NATIVE_I18N_ACTIVE__ = false;
+      };
+      if (state.hostSettings.enableNativeI18n === false) {
+        if (previousNative?.managed === true || previousNativeLocale?.source === 'native-i18n') clearNativeOwnership();
+        return;
+      }
+      const detected = _i18n?.detectNativeClientI18n?.({
+        window: win,
+        document: doc,
+        performance: win?.performance
+      });
+      if (state.hostSettings.enableNativeI18n !== false && !detected?.active) {
+        state.nativeI18n = detected || null;
+        if (previousNative?.managed === true || previousNativeLocale?.source === 'native-i18n') clearNativeOwnership();
+      }
+      if (!detected?.active || !detected.locale) return;
+      state.nativeI18n = detected;
+      const nativeEntryState = state.stickyState.get('state:native-i18n.active@1')?.value;
+      if (nativeEntryState?.active !== true || nativeEntryState?.locale !== detected.locale) {
+        setStickyStateImpl('state:native-i18n.active@1', { active: true, locale: detected.locale });
+      }
+      if (
+        state.localeSource === 'native'
+        && state.locale === detected.locale
+        && previousNativeLocale?.source === 'native-i18n'
+        && previousNativeLocale.locale === detected.locale
+        && previousNativeLocale.catalogAvailable === detected.catalogAvailable
+        && previousNativeLocale.catalogState === detected.catalogState
+      ) return;
+      const nextNativeLocale = {
+        locale: detected.locale,
+        bcp47: detected.locale,
+        source: 'native-i18n',
+        catalogAvailable: detected.catalogAvailable,
+        catalogState: detected.catalogState || detected.reason
+      };
+      setStickyStateImpl('state:host.locale@1', nextNativeLocale);
+      if (hasBridgeAvailable()) {
+        void hostBridgePost('/host/native-i18n/state', {
+          locale: nextNativeLocale,
+          previousLocale: previousNativeLocale
+        }).catch(() => {});
+      }
+      state.localeSource = 'native';
+      if (win && typeof win === 'object') win.__AGY_NATIVE_I18N_ACTIVE__ = true;
+      } finally {
+        nativeLocaleSyncing = false;
+      }
+    }
+
+    function startNativeLocaleObserver() {
+      if (state.hostSettings.enableNativeI18n === false) return;
+      const Observer = win?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+      if (Observer && doc?.documentElement) {
+        nativeLocaleObserver = new Observer(syncNativeLocale);
+        nativeLocaleObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['lang'] });
+      }
+      nativeLocaleTimer = setInterval(syncNativeLocale, 500);
     }
 
     function invokeIsolatedServiceMethod(providerPluginId, serviceName, methodName, args) {
@@ -21029,6 +21162,7 @@
           if (Number(hs.maxVisibleUnits) >= 1) state.hostSettings.maxVisibleUnits = Math.floor(Number(hs.maxVisibleUnits));
           if (typeof hs.showTopbarEntry === 'boolean') state.hostSettings.showTopbarEntry = hs.showTopbarEntry;
           if (typeof hs.injectNativeSettings === 'boolean') state.hostSettings.injectNativeSettings = hs.injectNativeSettings;
+          if (typeof hs.enableNativeI18n === 'boolean') state.hostSettings.enableNativeI18n = hs.enableNativeI18n;
           if (typeof hs.autoSyncNativeOnInstall === 'boolean') state.hostSettings.autoSyncNativeOnInstall = hs.autoSyncNativeOnInstall;
           if (typeof hs.hideTrayIcon === 'boolean') state.hostSettings.hideTrayIcon = hs.hideTrayIcon;
           if (VALID_UPDATE_CHANNELS.has(hs.updateChannel)) state.hostSettings.updateChannel = hs.updateChannel;
@@ -21092,6 +21226,7 @@
         scheduleRuntimeHealthReport();
         return res;
       },
+      syncNativeI18n: syncNativeLocale,
       syncAuxSidebar: () => syncAuxSidebarState(),
       isAuxSidebarExpanded: () => Boolean(state.auxSidebarExpanded),
       getRightSidebarEntries: (pluginId = null) => listRightSidebarEntriesImpl(pluginId),
@@ -21100,6 +21235,7 @@
       getHostSettings: getHostSettingsSnapshot,
       updateHostSettings(patch = {}) {
         const res = persistHostSettings(patch);
+        if (Object.prototype.hasOwnProperty.call(patch, 'enableNativeI18n')) syncNativeLocale();
         syncTopbarEntryVisibility();
         syncNativeSettingsIntegration();
         applyThemeVars();
@@ -21153,6 +21289,9 @@
       },
       setStickyState(key, val) {
         return setStickyStateImpl(key, val);
+      },
+      getStickyState(key) {
+        return state.stickyState.get(key) || null;
       },
       reEnablePlugin(pluginId) {
         state.crashCounts.delete(pluginId);
@@ -21215,11 +21354,15 @@
           clearInterval(runtimeHealthTimer);
           runtimeHealthTimer = null;
         }
-        if (runtimeHealthDebounceTimer) {
-          clearTimeout(runtimeHealthDebounceTimer);
-          runtimeHealthDebounceTimer = null;
-        }
         state.pendingFlipReorder = null;
+        if (nativeLocaleTimer) {
+          clearInterval(nativeLocaleTimer);
+          nativeLocaleTimer = null;
+        }
+        if (nativeLocaleObserver) {
+          try { nativeLocaleObserver.disconnect(); } catch {}
+          nativeLocaleObserver = null;
+        }
         for (const tid of hostRetryTimers) clearTimeout(tid);
         hostRetryTimers.clear();
         state.rendererErrors.clear();
@@ -21511,6 +21654,7 @@
       }, 0);
       hostRetryTimers.add(restoreTid);
     }
+    syncNativeLocale();
 
     return api;
   }

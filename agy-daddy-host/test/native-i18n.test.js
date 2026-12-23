@@ -1,0 +1,195 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+
+const {
+  NATIVE_I18N_LOCALES,
+  normalizeNativeI18nOptions,
+  transformNativeI18nMain,
+  createNativeI18nEarlyScript,
+  resolveNativeLocale
+} = require('../src/core/native-i18n');
+const { NativeI18nInterceptor } = require('../src/core/native-i18n-interceptor');
+const { detectNativeClientI18n } = require('../src/renderer/host-i18n');
+const { createHostRuntime } = require('../src/renderer/host-runtime');
+const { createMockDocument } = require('../sdk/mock-harness');
+
+const V242_FIXTURE = `
+async function ppa(client) {
+  return (await client.getMendelFlags({})).experimentConfig?.experiments ?? [];
+}
+function Qj(a,b){return(a=a.experiments[b])?!a.disabled:!1}
+function setMendelFlagOverrides() {}
+async function b7e(provider) { if (window.__APP_CONFIG__?.devMode) return Qj(provider,"enable-i18n"); return Qj(provider,"enable-i18n"); }
+function x7e(a={}) { const enabled = a.enabled ?? false; var c = window; c=c.chrome??(c.chrome={});c.i18n={...(c.i18n??{}),getUILanguage:()=> 'fr',getMessage:()=> 'Paramètres'}; return { enabled }; }
+var U={experiments:{}},aa=()=>localStorage;
+var fa=x7e({enabled:b7e(U,aa),storageService:aa(),appConfigLocale:undefined});
+const setting = { id:"appearance-language", screen: "Appearance" };
+`;
+
+function createWindowContext(extra = {}) {
+  const win = { location: { href: 'http://127.0.0.1/' }, localStorage: {}, ...extra };
+  win.window = win;
+  return vm.createContext(win);
+}
+
+test('native i18n enables the official gate before initialization without dev mode or server writes', async () => {
+  const result = transformNativeI18nMain(V242_FIXTURE, {
+    enabled: true,
+    antigravityVersion: '2.42.0'
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.changed, true);
+  const win = createWindowContext();
+  vm.runInContext(createNativeI18nEarlyScript({ enabled: true, antigravityVersion: '2.42.0' }), win);
+  vm.runInContext(result.source, win);
+  assert.equal(await vm.runInContext('b7e(U,aa)', win), true);
+  assert.equal(win.__AGY_NATIVE_I18N_BOOT__.gateRead, true);
+  assert.equal(win.__AGY_NATIVE_I18N_BOOT__.devModeUsed, false);
+  assert.equal(result.source.includes('setMendelFlagOverrides()'), true);
+  assert.doesNotMatch(result.source, /devMode\s*=\s*true/);
+});
+
+test('native i18n is opt-in and safely rejects unsupported versions and unexpected structures', () => {
+  assert.equal(normalizeNativeI18nOptions({ antigravityVersion: '2.42.0' }).enabled, false);
+  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.42.1' }).supported, false);
+  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.41.1' }).supported, false);
+  for (const source of [
+    V242_FIXTURE.replace('function Qj(a,b){return(a=a.experiments[b])?!a.disabled:!1}', 'function Qj(a,b){return false}'),
+    V242_FIXTURE.replace('"enable-i18n"', '"different-flag"'),
+    V242_FIXTURE.replace('id:"appearance-language"', 'id:"other-setting"')
+  ]) {
+    const result = transformNativeI18nMain(source, { enabled: true, antigravityVersion: '2.42.0' });
+    assert.equal(result.ok, false);
+    assert.equal(result.changed, false);
+    assert.equal(result.source, source);
+  }
+  const disabled = transformNativeI18nMain(V242_FIXTURE, { enabled: false, antigravityVersion: '2.42.0' });
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.changed, false);
+  assert.equal(disabled.source, V242_FIXTURE);
+});
+
+test('native i18n maps the ten supported locales to official catalogs and plugin dictionaries', () => {
+  assert.deepEqual(NATIVE_I18N_LOCALES, [
+    { locale: 'en', catalog: 'en', pluginLang: 'en' },
+    { locale: 'zh-CN', catalog: 'zh-CN', pluginLang: 'zh' },
+    { locale: 'zh-TW', catalog: 'zh-TW', pluginLang: 'zh-TW' },
+    { locale: 'ja', catalog: 'ja', pluginLang: 'ja' },
+    { locale: 'ko', catalog: 'ko', pluginLang: 'ko' },
+    { locale: 'es', catalog: 'es', pluginLang: 'es' },
+    { locale: 'pt', catalog: 'pt', pluginLang: 'pt-BR' },
+    { locale: 'fr', catalog: 'fr', pluginLang: 'fr' },
+    { locale: 'ru', catalog: 'ru', pluginLang: 'ru' },
+    { locale: 'it', catalog: 'it', pluginLang: 'it' }
+  ]);
+  assert.deepEqual(resolveNativeLocale('pt-BR'), { locale: 'pt', catalog: 'pt', pluginLang: 'pt-BR' });
+  assert.deepEqual(resolveNativeLocale('zh-Hant-TW'), { locale: 'zh-TW', catalog: 'zh-TW', pluginLang: 'zh-TW' });
+  assert.equal(resolveNativeLocale('de'), null);
+});
+
+test('early bridge observes the official shim and catalog without replacing translations', async () => {
+  const win = createWindowContext({ URL, fetch: async () => ({ ok: false, status: 404 }) });
+  vm.runInContext(createNativeI18nEarlyScript({ enabled: true, antigravityVersion: '2.42.0' }), win);
+  win.chrome = {};
+  let c = win;
+  c = c.chrome ?? (c.chrome = {});
+  c.i18n = { ...(c.i18n ?? {}), getUILanguage: () => 'fr', getMessage: () => 'Paramètres' };
+  assert.equal(win.chrome.i18n.getUILanguage(), 'fr');
+  assert.equal(win.__AGY_NATIVE_I18N_BOOT__.shimInstalled, true);
+  await win.fetch('/i18n/fr.json');
+  assert.equal(win.__AGY_NATIVE_I18N_BOOT__.catalogState, 'missing');
+
+  const fallbackWin = createWindowContext();
+  vm.runInContext(createNativeI18nEarlyScript({ enabled: false, antigravityVersion: '2.42.0' }), fallbackWin);
+  const transformed = transformNativeI18nMain(V242_FIXTURE, { enabled: true, antigravityVersion: '2.42.0' });
+  vm.runInContext(transformed.source, fallbackWin);
+  assert.equal(await vm.runInContext('b7e(U,aa)', fallbackWin), false);
+});
+
+test('structural failure returns the original response and never schedules repeated reloads', async () => {
+  const calls = [];
+  const client = new EventEmitter();
+  client.ws = {};
+  client.send = async (method, params = {}) => {
+    calls.push({ method, params });
+    if (method === 'Fetch.getResponseBody') return { body: Buffer.from('unexpected bundle').toString('base64'), base64Encoded: true };
+    return {};
+  };
+  const interceptor = new NativeI18nInterceptor(client, { enabled: true, antigravityVersion: '2.42.0' });
+  await interceptor.install();
+  await interceptor.handleRequestPaused({ requestId: 'main', request: { url: 'http://127.0.0.1/main.js' } });
+  const state = await interceptor.ensureEarlyInitialization();
+  assert.equal(state.ready, false);
+  assert.equal(interceptor.snapshot().failed, true);
+  assert.equal(interceptor.snapshot().reloads, 0);
+  assert.equal(calls.some((call) => call.method === 'Page.reload'), false);
+  assert.equal(calls.some((call) => call.method === 'Fetch.fulfillRequest'), false);
+  assert.equal(calls.filter((call) => call.method === 'Fetch.continueRequest').length, 1);
+  await interceptor.dispose();
+  assert.equal(calls.some((call) => call.method === 'Fetch.disable'), true);
+});
+
+test('renderer recognizes all ten active official catalogs including explicit English', () => {
+  for (const locale of ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']) {
+    const catalog = locale === 'pt' ? 'pt-BR' : locale;
+    const detected = detectNativeClientI18n({
+      window: {
+        __AGY_NATIVE_I18N_BOOT__: { enabled: true, gateRead: true, shimInstalled: true, catalogState: 'loaded' },
+        chrome: { i18n: { getUILanguage: () => locale, getMessage: () => 'Settings' } }
+      },
+      document: { documentElement: { lang: locale } },
+      performance: { getEntriesByType: () => [{ name: `http://127.0.0.1/i18n/${catalog}.json` }] }
+    });
+    assert.equal(detected.active, true, locale);
+    assert.equal(detected.locale, locale, locale);
+    assert.equal(detected.catalogAvailable, true, locale);
+    assert.equal(detected.managed, true, locale);
+  }
+});
+
+test('renderer broadcasts native locale with stale-write protection and restores legacy ownership when disabled', async () => {
+  const routeCalls = [];
+  const win = {
+    location: { href: 'http://127.0.0.1/' },
+    __AGY_NATIVE_I18N_BOOT__: { enabled: true, gateRead: true, shimInstalled: true, catalogState: 'loaded' },
+    chrome: { i18n: { getUILanguage: () => 'en', getMessage: () => 'Settings' } }
+  };
+  const host = createHostRuntime({
+    document: createMockDocument([]),
+    window: win,
+    locale: 'zh-CN',
+    antigravityVersion: '2.42.0',
+    bridgePort: 55123,
+    hostToken: 'test-token',
+    fetch: async (url, init) => {
+      routeCalls.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, json: async () => ({ ok: true, values: {} }) };
+    }
+  });
+  try {
+    for (const locale of ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']) {
+      win.chrome.i18n.getUILanguage = () => locale;
+      win.__AGY_NATIVE_I18N_BOOT__.catalogState = 'loaded';
+      host.syncNativeI18n();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(host.getStickyState('state:host.locale@1').value.locale, locale);
+    }
+    const active = host.getStickyState('state:host.locale@1').value;
+    assert.equal(active.catalogAvailable, true);
+    assert.deepEqual(routeCalls.filter((call) => call.url.endsWith('/host/native-i18n/state')).at(-1).body.locale.catalogAvailable, true);
+    host.setStickyState('state:host.locale@1', { locale: 'zh-CN', source: 'agy-daddy.zh-cn' });
+    assert.equal(host.getStickyState('state:host.locale@1').value.locale, 'it');
+    await host.updateHostSettings({ enableNativeI18n: false });
+    assert.equal(host.getStickyState('state:host.locale@1').value.source, 'native-i18n-inactive');
+    host.setStickyState('state:host.locale@1', { locale: 'zh-CN', source: 'agy-daddy.zh-cn' });
+    assert.equal(host.getStickyState('state:host.locale@1').value.locale, 'zh-CN');
+    assert.deepEqual(routeCalls.filter((call) => call.url.endsWith('/host/native-i18n/state')).at(-1).body.previousLocale, active);
+  } finally {
+    await host.dispose();
+  }
+});
+

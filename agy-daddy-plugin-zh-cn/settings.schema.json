@@ -16,6 +16,7 @@
       "key": "lang",
       "type": "enum",
       "default": "zh",
+      "visibleWhen": { "hostContext": "nativeI18nManaged", "equals": false },
       "group": { "zh-CN": "界面与品牌", "en": "Language & Branding" },
       "options": [
         { "value": "zh", "label": "简体中文 (zh-CN)" },
@@ -71,6 +72,7 @@
       "key": "overrideNativeI18n",
       "type": "boolean",
       "default": false,
+      "visibleWhen": { "hostContext": "nativeI18nManaged", "equals": false },
       "group": { "zh-CN": "界面与品牌", "en": "Language & Branding" },
       "label": {
         "zh-CN": "强制覆盖官方原生语言",
@@ -478,6 +480,7 @@
     {
       "id": "toggle-lang",
       "command": "zh-cn.toggle-lang",
+      "visibleWhen": { "hostContext": "nativeI18nManaged", "equals": false },
       "label": {
         "zh-CN": "切换当前语言 / English 原文",
         "zh-TW": "切換目前語言 / English 原文",

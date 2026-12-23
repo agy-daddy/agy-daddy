@@ -1021,6 +1021,8 @@
   "host.appearance.showTrayDesc": "在系统通知栏（菜单栏/托盘）显示常驻图标；关闭后后台守护进程与插件功能继续正常运行",
   "host.appearance.nativeSettingsTitle": "注入原生设置面板",
   "host.appearance.nativeSettingsDesc": "在 Antigravity 原生设置弹窗左侧导航注入 Agy-Daddy 入口",
+  "host.appearance.nativeI18nTitle": "官方显示语言",
+  "host.appearance.nativeI18nDesc": "在 Antigravity 2.42.0 启用官方 Appearance 语言选择并同步所有插件。切换后重载一次生效；关闭恢复旧版翻译插件。",
   "host.appearance.autoNativeTitle": "安装插件时自动注入原生扩展",
   "host.appearance.autoNativeDesc": "关闭后，新安装含原生扩展的插件不会自动写入 ~/.gemini/config/plugins，可在插件详情页按需开启",
   "host.appearance.targetAppTitle": "自定义目标客户端路径",

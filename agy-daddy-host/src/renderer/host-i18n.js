@@ -69,6 +69,12 @@
     return Boolean(s) && !s.startsWith('zh');
   }
 
+  function nativeCatalogToLocale(raw) {
+    const value = String(raw || '').trim().replace(/_/g, '-').toLowerCase();
+    if (value === 'pt-br') return 'pt';
+    return normalizeLocale(value, '');
+  }
+
   function extractLoadedI18nLocales(perf) {
     const locales = [];
     try {
@@ -78,7 +84,7 @@
         const name = String(entry?.name || '');
         const m = name.match(/\/i18n\/([a-zA-Z0-9_-]+)\.json(?:$|\?)/i);
         if (m && m[1]) {
-          const norm = normalizeLocale(m[1], '');
+          const norm = nativeCatalogToLocale(m[1]);
           if (norm && !locales.includes(norm)) locales.push(norm);
         }
       }
@@ -116,6 +122,15 @@
     const uiLocale = normalizeLocale(rawUiLanguage, '');
     const htmlLocale = normalizeLocale(rawHtmlLang, '');
     const loadedI18nLocales = extractLoadedI18nLocales(perf);
+    const boot = (() => {
+      try { return win?.__AGY_NATIVE_I18N_BOOT__ || null; } catch { return null; }
+    })();
+    const managed = Boolean(
+      boot?.enabled === true
+      && boot?.gateRead === true
+      && boot?.shimInstalled === true
+      && (boot?.catalogState === 'loaded' || boot?.catalogState === 'missing')
+    );
 
     let sampleMessage = '';
     let hasGetMessage = false;
@@ -137,7 +152,10 @@
     // official i18n is still disabled. Require corroboration from documentElement.lang, a loaded
     // /i18n/<locale>.json bundle, or a getMessage sample localized for that exact locale.
     const sampleConfirmsUiLocale = Boolean(
-      uiLocale && SUPPORTED_LOCALE_SET.has(uiLocale) && sampleMessageMatchesLocale(uiLocale, sampleMessage)
+      uiLocale && SUPPORTED_LOCALE_SET.has(uiLocale) && (
+        sampleMessageMatchesLocale(uiLocale, sampleMessage)
+        || (managed && sampleMessage && ENGLISH_SAMPLE_MESSAGES.has(sampleMessage.toLowerCase()))
+      )
     );
     let candidate = '';
     if (uiLocale && SUPPORTED_LOCALE_SET.has(uiLocale)) {
@@ -154,8 +172,8 @@
     // Default English ('en') without explicit non-English /i18n/ activation means official i18n is not active.
     let active = false;
     let reason = 'inactive';
-    if (candidate && candidate !== 'en') {
-      if (hasGetMessage && sampleMessage && !sampleMessageMatchesLocale(candidate, sampleMessage)) {
+    if (candidate && (candidate !== 'en' || managed)) {
+      if (!managed && hasGetMessage && sampleMessage && !sampleMessageMatchesLocale(candidate, sampleMessage)) {
         active = false;
         reason = 'sample-not-localized';
       } else {
@@ -175,9 +193,12 @@
     return {
       active,
       enabled: active,
+      managed,
       locale,
       isZh,
       reason,
+      catalogAvailable: active && boot?.catalogState === 'loaded',
+      catalogState: boot?.catalogState || reason,
       signals: {
         rawUiLanguage,
         uiLocale: uiLocale || null,

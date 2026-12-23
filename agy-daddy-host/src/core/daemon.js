@@ -144,6 +144,7 @@ const HOST_CONTROL_ROUTE_ALLOWLIST = Object.freeze([
   '/host/settings',
   '/host/settings/open',
   '/host/host-settings',
+  '/host/native-i18n/state',
   '/host/commands/run',
   '/host/marketplace/stats',
   '/host/marketplace/sources',
@@ -182,6 +183,7 @@ const HOST_CONTROL_T0_ONLY_ROUTES = Object.freeze(new Set([
   '/host/reload-all',
   '/host/daemon/restart',
   '/host/bus/call',
+  '/host/native-i18n/state',
   '/host/commands/run',
   '/host/diagnostics/export',
   '/host/tray/invoke',
@@ -267,6 +269,7 @@ const DEFAULT_HOST_SETTINGS = Object.freeze({
   maxVisibleUnits: 6,
   showTopbarEntry: true,
   injectNativeSettings: true,
+  enableNativeI18n: true,
   autoSyncNativeOnInstall: true,
   hideTrayIcon: false,
   updateChannel: 'stable',
@@ -367,6 +370,10 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     ? Boolean(srcPatch.injectNativeSettings)
     : (srcBase.injectNativeSettings !== undefined ? Boolean(srcBase.injectNativeSettings) : DEFAULT_HOST_SETTINGS.injectNativeSettings);
 
+  const enableNativeI18n = srcPatch.enableNativeI18n !== undefined
+    ? Boolean(srcPatch.enableNativeI18n)
+    : (srcBase.enableNativeI18n !== undefined ? Boolean(srcBase.enableNativeI18n) : DEFAULT_HOST_SETTINGS.enableNativeI18n);
+
   const autoSyncNativeOnInstall = srcPatch.autoSyncNativeOnInstall !== undefined
     ? Boolean(srcPatch.autoSyncNativeOnInstall)
     : (srcBase.autoSyncNativeOnInstall !== undefined ? Boolean(srcBase.autoSyncNativeOnInstall) : DEFAULT_HOST_SETTINGS.autoSyncNativeOnInstall);
@@ -426,6 +433,7 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     maxVisibleUnits,
     showTopbarEntry,
     injectNativeSettings,
+    enableNativeI18n,
     autoSyncNativeOnInstall,
     hideTrayIcon,
     updateChannel,
@@ -763,6 +771,10 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.injector.on?.('reinjectionFailed', (error) => this.health.recordInjection(error));
     this.injector.on?.('reinjected', ({ targetId }) => this.health.recordInjection({ targetId }));
+    this.injector.on?.('nativeI18nDiagnostic', (detail) => {
+      const level = detail?.type === 'fallback' ? 'warn' : 'info';
+      this.hostLogger?.log?.(level, 'native-i18n', `Native i18n ${detail?.type || 'diagnostic'}`, detail);
+    });
     this._liveWorkers = new Set();  // tracks all forked plugin workers including in-flight init
     this._activatingInactivePromise = null;
     this.sessionProxyFallback = null; // { server, pluginId, port, reason, since }
@@ -1376,7 +1388,26 @@ class AgyDaddyDaemon extends EventEmitter {
     if (changedKeys.includes('worktreeExposure')) {
       this.worktreeSessionRegistry?.setExposureConfig?.(nextRaw.worktreeExposure, { refresh: true });
     }
+    if (changedKeys.includes('enableNativeI18n')) {
+      void this.applyNativeI18nToSessions(sanitizedNext);
+    }
     return { ok: true, values: sanitizedNext };
+  }
+
+  async applyNativeI18nToSessions(hostSettings) {
+    if (typeof this.injector?.applyNativeI18nSettingsChange !== 'function') return null;
+    try {
+      const res = await this.injector.applyNativeI18nSettingsChange(hostSettings);
+      this.hostLogger?.info?.('native-i18n', `Applied enableNativeI18n=${hostSettings?.enableNativeI18n === true} to live sessions`, {
+        sessions: res?.sessions || []
+      });
+      return res;
+    } catch (err) {
+      this.hostLogger?.warn?.('native-i18n', 'Failed to apply enableNativeI18n to live sessions', {
+        error: err?.message || String(err)
+      });
+      return null;
+    }
   }
 
   async setWorktreeExposureConfig(config = {}) {
@@ -3597,6 +3628,33 @@ class AgyDaddyDaemon extends EventEmitter {
     }
   }
 
+  claimNativeLocaleOwnership(locale) {
+    this.nativeLocaleOwner = String(locale || '');
+    if (!this.nativeLocaleGuardRelease) {
+      this.nativeLocaleGuardRelease = this.bus.setStateGuard('agy-daddy.host', 'state:host.locale@1', ({ pluginId, value, prev }) => {
+        if (!this.nativeLocaleOwner) return { allow: true };
+        if (pluginId === 'agy-daddy.host') return { allow: true };
+        if (value && value.source === 'native-i18n') return { allow: true };
+        this.hostLogger?.warn?.('native-i18n', 'Ignored legacy locale write while official Display language owns the locale', {
+          pluginId,
+          attempted: value?.locale ?? null,
+          owned: this.nativeLocaleOwner,
+          current: prev?.value?.locale ?? null
+        });
+        return { allow: false };
+      });
+    }
+  }
+
+  releaseNativeLocaleOwnership(reason) {
+    this.nativeLocaleOwner = null;
+    if (this.nativeLocaleGuardRelease) {
+      this.nativeLocaleGuardRelease();
+      this.nativeLocaleGuardRelease = null;
+    }
+    this.nativeLocaleReleaseReason = String(reason || '');
+  }
+
   registerDefaultHostRoutes() {
     this.bridge.registerHostRoute('/host/health', (_body, ctx) => {
       // Existing host.control consumers expect the doctor envelope.
@@ -4292,6 +4350,37 @@ class AgyDaddyDaemon extends EventEmitter {
         values: this.getHostSettings(),
         targetAppResolution: this.getTargetAppResolution()
       };
+    });
+    this.bridge.registerHostRoute('/host/native-i18n/state', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/native-i18n/state', body, meta);
+      const supportedLocales = new Set(['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']);
+      const locale = body?.locale;
+      const previousLocale = body?.previousLocale;
+      if (locale !== null && (!locale || typeof locale !== 'object' || !supportedLocales.has(locale.locale) || locale.source !== 'native-i18n')) {
+        return { ok: false, error: 'Invalid native locale state' };
+      }
+      if (previousLocale && previousLocale.source === 'native-i18n') {
+        const current = this.bus.getState('state:host.locale@1');
+        if (current?.value?.source !== 'native-i18n' || current.value.locale !== previousLocale.locale) {
+          this.releaseNativeLocaleOwnership('stale-native-report');
+          return { ok: true, skipped: 'locale-owned-by-plugin' };
+        }
+      }
+      const payload = locale ? {
+        locale: locale.locale,
+        bcp47: locale.locale,
+        source: 'native-i18n',
+        catalogAvailable: locale.catalogAvailable === true,
+        catalogState: String(locale.catalogState || '')
+      } : { locale: null, bcp47: null, source: 'native-i18n-inactive' };
+      if (!locale) {
+        this.releaseNativeLocaleOwnership('native-i18n-disabled');
+      }
+      const state = this.bus.setState('agy-daddy.host', 'state:host.locale@1', payload, { bypassGuard: true });
+      if (locale) {
+        this.claimNativeLocaleOwnership(locale.locale);
+      }
+      return { ok: true, state };
     });
     this.bridge.registerHostRoute('/host/settings', async (body, meta) => {
       this.assertHostControlPermissionBoundary('/host/settings', body, meta);

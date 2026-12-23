@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 
 const {
@@ -191,5 +193,39 @@ test('renderer broadcasts native locale with stale-write protection and restores
   } finally {
     await host.dispose();
   }
+});
+
+test('native locale polling does not keep an undisposed mock host process alive', () => {
+  const harnessPath = path.join(__dirname, '..', 'sdk', 'mock-harness.js');
+  const script = `
+    const assert = require('node:assert/strict');
+    const { createMockHostHarness } = require(${JSON.stringify(harnessPath)});
+    const harness = createMockHostHarness();
+    Object.assign(harness.mockMainWin, {
+      __AGY_NATIVE_I18N_BOOT__: { enabled: true, gateRead: true, shimInstalled: true, catalogState: 'loaded' },
+      chrome: { i18n: { getUILanguage: () => 'fr', getMessage: () => 'Paramètres' } }
+    });
+    void (async () => {
+      await harness.rendererHost.openSettings({ tab: 'plugins' });
+      const deadline = setTimeout(() => {
+        console.error('native locale was not synchronized');
+        process.exit(1);
+      }, 3000);
+      setTimeout(() => {
+        clearTimeout(deadline);
+        assert.equal(harness.rendererHost.getStickyState('state:host.locale@1').value.locale, 'fr');
+        console.log('native locale synchronized');
+      }, 650);
+    })().catch((error) => {
+      console.error(error);
+      process.exit(1);
+    });
+  `;
+  const result = spawnSync(process.execPath, ['-e', script], {
+    encoding: 'utf8',
+    timeout: 5000
+  });
+  assert.equal(result.status, 0, `child did not exit cleanly: ${result.error || ''}\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /native locale synchronized/);
 });
 

@@ -19593,6 +19593,7 @@
         nativeLocaleObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['lang'] });
       }
       nativeLocaleTimer = setInterval(syncNativeLocale, 500);
+      nativeLocaleTimer?.unref?.();
     }
 
     function invokeIsolatedServiceMethod(providerPluginId, serviceName, methodName, args) {

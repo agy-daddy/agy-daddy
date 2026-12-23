@@ -1021,6 +1021,8 @@
   "host.appearance.showTrayDesc": "システムトレイ（メニューバー）にアイコンを表示します。オフにしてもデーモンとプラグインは稼働し続けます",
   "host.appearance.nativeSettingsTitle": "ネイティブ設定に注入",
   "host.appearance.nativeSettingsDesc": "Antigravity ネイティブ設定サイドバーに Agy-Daddy エントリーを注入します",
+  "host.appearance.nativeI18nTitle": "公式の表示言語",
+  "host.appearance.nativeI18nDesc": "Antigravity 2.42.0 で公式 Appearance の言語選択を有効化し、すべてのプラグインと同期します。切り替え後は一度リロードして反映します。オフにすると従来の翻訳プラグインに戻ります。",
   "host.appearance.autoNativeTitle": "インストール時にネイティブ拡張を自動同期",
   "host.appearance.autoNativeDesc": "オフにすると、ネイティブ拡張を含む新規プラグインは ~/.gemini/config/plugins に自動書き込みされません（詳細から個別有効化可能）",
   "host.appearance.targetAppTitle": "カスタム対象クライアントパス",

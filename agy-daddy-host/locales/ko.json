@@ -1021,6 +1021,8 @@
   "host.appearance.showTrayDesc": "시스템 트레이(메뉴 막대) 아이콘을 표시합니다. 꺼도 데몬과 플러그인은 계속 실행됩니다",
   "host.appearance.nativeSettingsTitle": "기본 설정에 주입",
   "host.appearance.nativeSettingsDesc": "Antigravity 기본 설정 사이드바에 Agy-Daddy 항목을 주입합니다",
+  "host.appearance.nativeI18nTitle": "공식 표시 언어",
+  "host.appearance.nativeI18nDesc": "Antigravity 2.42.0에서 공식 Appearance 언어 선택을 활성화하고 모든 플러그인과 동기화합니다. 전환 후 한 번 새로고침하면 적용되며, 끄면 기존 번역 플러그인으로 돌아갑니다.",
   "host.appearance.autoNativeTitle": "설치 시 네이티브 확장 자동 동기화",
   "host.appearance.autoNativeDesc": "끄면 네이티브 확장이 포함된 새 플러그인이 ~/.gemini/config/plugins에 자동 기록되지 않습니다 (세부 정보에서 개별 활성화 가능)",
   "host.appearance.targetAppTitle": "사용자 지정 대상 클라이언트 경로",

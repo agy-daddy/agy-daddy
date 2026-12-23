@@ -84,7 +84,10 @@ class NativeI18nInterceptor extends EventEmitter {
         const source = Buffer.from(String(response?.body || ''), response?.base64Encoded ? 'base64' : 'utf8').toString('utf8');
         const transformed = transformNativeI18nMain(source, this.options);
         if (!transformed.ok || !transformed.changed) {
-          this.fail(transformed.reason || 'transform-failed');
+          this.fail(transformed.reason || 'transform-failed', {
+            url: params.request.url,
+            sourceBytes: Buffer.byteLength(source)
+          });
           await this.client.send('Fetch.continueRequest', { requestId });
           return;
         }

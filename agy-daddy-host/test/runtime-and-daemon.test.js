@@ -112,6 +112,7 @@ test('CdpClient 支持隔离世界创建、执行与页面上下文重建事件�
     if (msg.method === 'Runtime.enable') {
       reply({ id: msg.id, result: {} });
       reply({ method: 'Runtime.executionContextCreated', params: { context: { id: 10, origin: 'https://127.0.0.1:51410' } } });
+      reply({ method: 'Fetch.requestPaused', params: { requestId: 'request-1', request: { url: 'http://127.0.0.1/main.js' } } });
       return;
     }
     if (msg.method === 'Page.createIsolatedWorld') {
@@ -129,13 +130,16 @@ test('CdpClient 支持隔离世界创建、执行与页面上下文重建事件�
   try {
     await client.connect();
     const contexts = [];
+    const paused = [];
     client.on('executionContextCreated', (c) => contexts.push(c));
+    client.on('Fetch.requestPaused', (params) => paused.push(params));
     await client.enable();
     const isoId = await client.createIsolatedWorld('frame-1', 'agy-plugin-demo');
     assert.equal(isoId, 42);
     const val = await client.evaluate('1+1', { contextId: isoId });
     assert.deepEqual(val, { ctx: 42, ok: true });
     assert.equal(contexts.length, 1);
+    assert.deepEqual(paused, [{ requestId: 'request-1', request: { url: 'http://127.0.0.1/main.js' } }]);
   } finally {
     client.close();
     await wsSrv.close();

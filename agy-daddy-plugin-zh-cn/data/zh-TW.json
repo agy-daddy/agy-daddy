@@ -4456,7 +4456,27 @@
     "Sidecar": "側邊伴隨面板",
     "Extra High": "超高",
     "Code search is only available for local workspaces.": "程式碼搜尋僅適用於本機工作區。",
-    "Workforce Identity Federation URL": "員工身分聯合 URL"
+    "Workforce Identity Federation URL": "員工身分聯合 URL",
+    "Configure your interface layout, chat input, application behavior, and workspace defaults.": "設定介面版面、聊天輸入框、應用程式行為與工作區預設值。",
+    "Floating chat input": "浮動聊天輸入框",
+    "Show a floating input bar at the bottom when the side panel is maximized.": "當側邊面板最大化時，在底部顯示浮動輸入列。",
+    "Configure model selection, orchestrator routing, and API keys.": "設定模型選擇、編排器路由與 API 金鑰。",
+    "Configure voice mode and speech dictation preferences.": "設定語音模式與語音聽寫偏好。",
+    "Manage your plan, model quota, and credits.": "管理您的方案、模型配額與點數。",
+    "Available AI credits": "可用 AI 點數",
+    "Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.": "為本機與遠端環境設定遠端控制、網路密鑰、環境變數與執行階段設定。",
+    "Remote Agents Data": "遠端代理資料",
+    "Delete all Remote Agents data": "刪除所有遠端代理資料",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.": "您的遠端對話、專案、排程工作、已連線外掛與設定。桌面應用程式與 Google 帳戶中的資料不受影響。",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected": "您的遠端對話、專案、排程工作、已連線外掛與設定。桌面應用程式與 Google 帳戶中的資料不受影響",
+    "Run commands in sandbox; ask before sensitive operations.": "在沙箱中執行命令；敏感操作前詢問。",
+    "Instructions and tools": "指令與工具",
+    "Free": "可用",
+    "Compacted since the last response; counts update after the next one.": "自上次回復以來已壓縮；計數將在下次回復後更新。",
+    "Compacted since the last response; counts update": "自上次回復以來已壓縮；計數將在下次回復後更新",
+    "after the next one.": "在下次回復後更新。",
+    "5h limit": "5 小時限額",
+    "Connect an account so the agent can run automations while you're offline.": "連線帳戶，讓代理在您離線時也能執行自動化任務。"
   },
   "patterns": [
     {

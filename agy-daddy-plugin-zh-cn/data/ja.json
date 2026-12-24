@@ -4456,7 +4456,27 @@
     "Sidecar": "サイドカー",
     "Extra High": "最高",
     "Code search is only available for local workspaces.": "コード検索はローカル ワークスペースでのみ利用可能です。",
-    "Workforce Identity Federation URL": "ワークフォース ID 連携 URL"
+    "Workforce Identity Federation URL": "ワークフォース ID 連携 URL",
+    "Configure your interface layout, chat input, application behavior, and workspace defaults.": "インターフェースのレイアウト、チャット入力、アプリの動作、ワークスペースのデフォルト設定を構成します。",
+    "Floating chat input": "フローティングチャット入力",
+    "Show a floating input bar at the bottom when the side panel is maximized.": "サイドパネルが最大化されているときに、下部にフローティング入力バーを表示します。",
+    "Configure model selection, orchestrator routing, and API keys.": "モデル選択、オーケストレーターのルーティング、API キーを構成します。",
+    "Configure voice mode and speech dictation preferences.": "音声モードと音声入力の設定を構成します。",
+    "Manage your plan, model quota, and credits.": "プラン、モデル割り当て、クレジットを管理します。",
+    "Available AI credits": "利用可能な AI クレジット",
+    "Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.": "ローカルおよびリモート環境のリモート制御、ネットワークシークレット、環境変数、ランタイム設定を構成します。",
+    "Remote Agents Data": "リモートエージェントデータ",
+    "Delete all Remote Agents data": "すべてのリモートエージェントデータを削除",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.": "リモートの会話、プロジェクト、スケジュールされたタスク、接続されたプラグイン、設定。デスクトップアプリと Google アカウントのデータには影響しません。",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected": "リモートの会話、プロジェクト、スケジュールされたタスク、接続されたプラグイン、設定。デスクトップアプリと Google アカウントのデータには影響しません",
+    "Run commands in sandbox; ask before sensitive operations.": "サンドボックスでコマンドを実行し、機密操作の前に確認します。",
+    "Instructions and tools": "指示とツール",
+    "Free": "空き",
+    "Compacted since the last response; counts update after the next one.": "前回の応答以降に圧縮されました。カウントは次の応答後に更新されます。",
+    "Compacted since the last response; counts update": "前回の応答以降に圧縮されました。カウントは次の応答後に更新されます",
+    "after the next one.": "次の応答後に更新されます。",
+    "5h limit": "5時間上限",
+    "Connect an account so the agent can run automations while you're offline.": "オフライン中でもエージェントが自動化を実行できるよう、アカウントを接続します。"
   },
   "patterns": [
     {

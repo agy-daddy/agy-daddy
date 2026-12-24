@@ -4456,7 +4456,27 @@
     "Sidecar": "Pannello laterale",
     "Extra High": "Molto alto",
     "Code search is only available for local workspaces.": "La ricerca del codice è disponibile solo per le aree di lavoro locali.",
-    "Workforce Identity Federation URL": "URL federazione identità aziendali"
+    "Workforce Identity Federation URL": "URL federazione identità aziendali",
+    "Configure your interface layout, chat input, application behavior, and workspace defaults.": "Configura il layout dell'interfaccia, l'input della chat, il comportamento dell'app e le impostazioni predefinite dell'area di lavoro.",
+    "Floating chat input": "Input chat mobile",
+    "Show a floating input bar at the bottom when the side panel is maximized.": "Mostra una barra di input mobile in basso quando il pannello laterale è ingrandito.",
+    "Configure model selection, orchestrator routing, and API keys.": "Configura la selezione dei modelli, il routing dell'orchestratore e le chiavi API.",
+    "Configure voice mode and speech dictation preferences.": "Configura le preferenze della modalità vocale e della dettatura.",
+    "Manage your plan, model quota, and credits.": "Gestisci il tuo piano, la quota modelli e i crediti.",
+    "Available AI credits": "Crediti IA disponibili",
+    "Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.": "Configura controllo remoto, segreti di rete, variabili d'ambiente e impostazioni di runtime per i tuoi ambienti locali e remoti.",
+    "Remote Agents Data": "Dati agenti remoti",
+    "Delete all Remote Agents data": "Elimina tutti i dati degli agenti remoti",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.": "le tue conversazioni remote, progetti, attività pianificate, plugin collegati e impostazioni. I dati nell'app desktop e nel tuo account Google non sono interessati.",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected": "le tue conversazioni remote, progetti, attività pianificate, plugin collegati e impostazioni. I dati nell'app desktop e nel tuo account Google non sono interessati",
+    "Run commands in sandbox; ask before sensitive operations.": "Esegui i comandi in sandbox; chiedi prima di operazioni sensibili.",
+    "Instructions and tools": "Istruzioni e strumenti",
+    "Free": "Libero",
+    "Compacted since the last response; counts update after the next one.": "Compattato dall'ultima risposta; i conteggi verranno aggiornati dopo la successiva.",
+    "Compacted since the last response; counts update": "Compattato dall'ultima risposta; i conteggi verranno aggiornati",
+    "after the next one.": "dopo la successiva.",
+    "5h limit": "Limite 5h",
+    "Connect an account so the agent can run automations while you're offline.": "Collega un account affinché l'agente possa eseguire automazioni mentre sei offline."
   },
   "patterns": [
     {

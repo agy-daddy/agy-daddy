@@ -99,6 +99,7 @@ test('彻底移除历史迁移包袱且 host-settings.json 归一化与持久化
       maxVisibleUnits: 4,
       showTopbarEntry: true,
       injectNativeSettings: true,
+      enableNativeI18n: true,
       autoSyncNativeOnInstall: true,
       hideTrayIcon: false,
       updateChannel: 'stable',

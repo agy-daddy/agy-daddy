@@ -1021,6 +1021,8 @@
   "host.appearance.showTrayDesc": "Mostra l'icona nella barra di sistema; daemon e plugin restano attivi se disattivata",
   "host.appearance.nativeSettingsTitle": "Inietta nelle impostazioni native",
   "host.appearance.nativeSettingsDesc": "Inietta Agy-Daddy nella barra laterale delle impostazioni di Antigravity",
+  "host.appearance.nativeI18nTitle": "Lingua di visualizzazione ufficiale",
+  "host.appearance.nativeI18nDesc": "Su Antigravity 2.42.0 abilita il selettore lingua ufficiale in Appearance e sincronizza tutti i plugin. Ricarica una volta per applicare; disattivando si torna al traduttore precedente.",
   "host.appearance.autoNativeTitle": "Sincronizza estensioni native all'installazione",
   "host.appearance.autoNativeDesc": "Se disattivo, i nuovi plugin non scriveranno in ~/.gemini/config/plugins automaticamente",
   "host.appearance.targetAppTitle": "Percorso client personalizzato",

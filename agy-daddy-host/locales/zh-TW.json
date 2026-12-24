@@ -1021,6 +1021,8 @@
   "host.appearance.showTrayDesc": "在系統通知列（選單列/系統匣）顯示常駐圖示；關閉後背景守護進程與外掛功能繼續正常執行",
   "host.appearance.nativeSettingsTitle": "注入原生設定面板",
   "host.appearance.nativeSettingsDesc": "在 Antigravity 原生設定彈窗左側導覽注入 Agy-Daddy 入口",
+  "host.appearance.nativeI18nTitle": "官方顯示語言",
+  "host.appearance.nativeI18nDesc": "在 Antigravity 2.42.0 啟用官方 Appearance 語言選擇並同步所有外掛；切換後重載一次生效，關閉可恢復舊版翻譯外掛。",
   "host.appearance.autoNativeTitle": "安裝外掛時自動注入原生擴充",
   "host.appearance.autoNativeDesc": "關閉後，新安裝含原生擴充的外掛不會自動寫入 ~/.gemini/config/plugins，可在外掛詳情頁按需開啟",
   "host.appearance.targetAppTitle": "自訂目標用戶端路徑",

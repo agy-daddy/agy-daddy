@@ -573,14 +573,17 @@ function validateSettingsSchema(schema) {
     }
     if (field.visibleWhen !== undefined) {
       const vw = field.visibleWhen;
-      const isSingleCondition = (cond) => isPlainObject(cond)
-        && typeof cond.key === 'string'
-        && Boolean(cond.key.trim())
-        && (
-          Object.prototype.hasOwnProperty.call(cond, 'equals')
+      const isSingleCondition = (cond) => {
+        if (!isPlainObject(cond)) return false;
+        const hasOwnKey = typeof cond.key === 'string' && Boolean(cond.key.trim());
+        const hasHostContext = typeof cond.hostContext === 'string'
+          && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(cond.hostContext);
+        // Exactly one source: plugin settings values or the host-provided context.
+        if (hasOwnKey === hasHostContext) return false;
+        return Object.prototype.hasOwnProperty.call(cond, 'equals')
           || Object.prototype.hasOwnProperty.call(cond, 'notEquals')
-          || (Array.isArray(cond.in) && cond.in.length > 0)
-        );
+          || (Array.isArray(cond.in) && cond.in.length > 0);
+      };
       const anyOfList = Array.isArray(vw)
         ? vw
         : (isPlainObject(vw) && Array.isArray(vw.anyOf) ? vw.anyOf : null);

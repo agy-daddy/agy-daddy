@@ -23,6 +23,7 @@ class FourRealmBus {
     this.anyListeners = new Set();   // Set<{ pluginId, fn }>
     this.stateStore = new Map();     // key -> { value, version, updatedAt, publisher }
     this.stateListeners = new Map(); // key -> Set<{ pluginId, fn }>
+    this.stateGuards = new Map();    // key -> { pluginId, fn }
     this.services = new Map();       // name -> { pluginId, realm, version, methods }
     this.realmForwarders = new Map();// realm -> fn(serviceRecord, method, args, opts)
     this.hooks = new Map();          // hookName -> Set<{ pluginId, fn }>
@@ -108,6 +109,18 @@ class FourRealmBus {
       ? null
       : (trusted ? value : ensureJsonSerializable(value, `state:${key}`));
     const prev = this.stateStore.get(key);
+    const guard = this.stateGuards.get(key);
+    if (guard && options && options.bypassGuard !== true) {
+      let decision = null;
+      try {
+        decision = guard.fn({ pluginId, key, value: cleanValue, prev: prev || null });
+      } catch {
+        decision = null;
+      }
+      if (decision && decision.allow === false) {
+        return prev ? { ...prev, rejected: true, rejectedBy: guard.pluginId } : null;
+      }
+    }
     if (options && options.dedupe === true && prev) {
       try {
         if (JSON.stringify(prev.value) === JSON.stringify(cleanValue)) {
@@ -138,6 +151,30 @@ class FourRealmBus {
 
   getState(key) {
     return this.stateStore.get(key) || null;
+  }
+
+  /**
+   * Register an ownership guard for a state key. The guard receives
+   * `{ pluginId, key, value, prev }` and may return `{ allow: false }` to keep
+   * the stored value untouched. Guards are keyed by state key, never by plugin id.
+   */
+  setStateGuard(pluginId, key, fn) {
+    if (typeof fn !== 'function') {
+      throw new Error('setStateGuard requires a guard function');
+    }
+    const previous = this.stateGuards.get(key) || null;
+    this.stateGuards.set(key, { pluginId: String(pluginId || '__host__'), fn });
+    return () => {
+      const current = this.stateGuards.get(key);
+      if (current && current.fn === fn) {
+        if (previous) this.stateGuards.set(key, previous);
+        else this.stateGuards.delete(key);
+      }
+    };
+  }
+
+  clearStateGuard(key) {
+    this.stateGuards.delete(key);
   }
 
   subscribeState(pluginId, key, fn) {

@@ -1021,6 +1021,8 @@
   "host.appearance.showTrayDesc": "Show system tray (menu bar) icon; daemon and plugins keep running when disabled",
   "host.appearance.nativeSettingsTitle": "Inject into Native Settings",
   "host.appearance.nativeSettingsDesc": "Inject Agy-Daddy entry into Antigravity native settings sidebar",
+  "host.appearance.nativeI18nTitle": "Official Display Language",
+  "host.appearance.nativeI18nDesc": "On Antigravity 2.42.0, enable the official Appearance language selector and synchronize all plugins. Reload once to apply; turn off to restore the legacy translator.",
   "host.appearance.autoNativeTitle": "Auto-Sync Native Extensions on Install",
   "host.appearance.autoNativeDesc": "When off, newly installed plugins with native extensions will not auto-write to ~/.gemini/config/plugins; enable per plugin in details",
   "host.appearance.targetAppTitle": "Custom Target Client Path",

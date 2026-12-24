@@ -8,6 +8,7 @@ const { EventEmitter } = require('events');
 const { resolveActiveCdpTarget, CdpClient } = require('./cdp');
 const { loadAnchorsRegistry, loadHealthAnchorsRegistry, buildResolvedAnchorsMap } = require('./anchors');
 const { buildIsolatedWorldPluginScript } = require('./isolated-runtime');
+const { NativeI18nInterceptor } = require('./native-i18n-interceptor');
 
 const DEFAULT_HOST_BUNDLE_PATH = path.resolve(__dirname, '..', '..', 'dist', 'host-renderer.js');
 const HOST_PKG_VERSION = require('../../package.json').version;
@@ -721,6 +722,7 @@ class CdpInjector extends EventEmitter {
       reinjectInFlight: false,
       reinjectPending: false,
       readyForNavEvents: false,
+      nativeI18n: null,
       closed: false
     };
     this.sessions.set(targetId, session);
@@ -754,6 +756,9 @@ class CdpInjector extends EventEmitter {
     try {
       await client.connect();
       await client.enable();
+
+      const hostSettings = this.getHostSettings();
+      await this.attachNativeI18n(session, hostSettings);
 
       let pluginsInjected = 0;
       let errors = [];
@@ -802,6 +807,64 @@ class CdpInjector extends EventEmitter {
     }
   }
 
+  /**
+   * Install (or tear down) the zero-patch official i18n bridge for one session.
+   * Called on attach and whenever `enableNativeI18n` changes, so the toggle is
+   * honoured without a daemon restart.
+   */
+  async attachNativeI18n(session, hostSettings = this.getHostSettings()) {
+    const { targetId, client } = session;
+    const enabled = hostSettings?.enableNativeI18n === true;
+    const nativeI18n = new NativeI18nInterceptor(client, {
+      enabled,
+      antigravityVersion: this.antigravityVersion
+    });
+    session.nativeI18n = nativeI18n;
+    nativeI18n.on('diagnostic', (detail) => {
+      this.emit('nativeI18nDiagnostic', { targetId, ...detail });
+    });
+    await nativeI18n.install();
+    const earlyState = await nativeI18n.ensureEarlyInitialization();
+    if (earlyState.reload && !session.closed && client.ws) {
+      await client.send('Page.reload', { ignoreCache: true });
+      const ready = await nativeI18n.verifyActive();
+      if (!ready) {
+        this.emit('injectionError', new Error(`Native i18n early initialization failed: ${nativeI18n.lastReason}`));
+      }
+    }
+    return nativeI18n.snapshot();
+  }
+
+  /**
+   * Apply a native-i18n host-setting change to every live session. Disabling
+   * restores the un-injected behaviour (no Fetch interception, no early script);
+   * enabling attaches a fresh interceptor and lets the renderer observe the gate.
+   */
+  async applyNativeI18nSettingsChange(hostSettings = this.getHostSettings()) {
+    const enabled = hostSettings?.enableNativeI18n === true;
+    const results = [];
+    for (const session of Array.from(this.sessions.values())) {
+      if (session.closed || !session.client?.ws) continue;
+      const wasInstalled = Boolean(session.nativeI18n?.snapshot().installed);
+      if (session.nativeI18n && wasInstalled === enabled) {
+        results.push(session.nativeI18n.snapshot());
+        continue;
+      }
+      if (session.nativeI18n) {
+        await session.nativeI18n.dispose().catch(() => {});
+        session.nativeI18n = null;
+      }
+      if (enabled) {
+        results.push(await this.attachNativeI18n(session, hostSettings).catch((err) => ({
+          enabled, active: false, reason: err?.message || String(err)
+        })));
+      } else {
+        results.push({ enabled: false, active: false, reason: 'disabled' });
+      }
+    }
+    return { enabled, sessions: results };
+  }
+
   async detachSession(targetId) {
     const session = this.sessions.get(targetId);
     if (!session) return false;
@@ -811,6 +874,7 @@ class CdpInjector extends EventEmitter {
       session.reinjectTimer = null;
     }
     this.sessions.delete(targetId);
+    await session.nativeI18n?.dispose?.();
     if (session.client?.ws) {
       for (const [pluginId, mounted] of session.mountedPlugins.entries()) {
         if (mounted.world === 'isolated' && typeof mounted.contextId === 'number') {

@@ -42,7 +42,20 @@ agy-daddy plugin install npm:@agy-daddy/plugin-zh-cn
 ```
 
 ### 3. 宿主设置中心与交互
-安装后自动激活（`onStartup`）。可在 Agy-Daddy 设置中心「客户端多语言」面板中切换语言、调节「思考转译」模式、目标语言与排版方式，或通过命令面板执行 `zh-cn.toggle-lang` / `zh-cn.set-lang` / `zh-cn.toggle-thinking-display` / `zh-cn.test-thinking-api` / `zh-cn.list-antigravity-models` 快速操作，即切即生效无需重启。
+安装后自动激活（`onStartup`）。可在 Agy-Daddy 设置中心「客户端多语言」面板中调节「思考转译」模式、目标语言与排版方式，或通过命令面板执行 `zh-cn.toggle-thinking-display` / `zh-cn.test-thinking-api` / `zh-cn.list-antigravity-models` 快速操作，即切即生效无需重启。
+
+### 4. 语言切换入口：官方 Settings → Appearance → Display language
+在 Antigravity **2.43.0** 上，宿主默认启用「官方显示语言」（`enableNativeI18n`，见 Agy-Daddy 设置 → 外观）。启用后：
+
+- 语言切换入口回到**官方位置**：`Settings → Appearance → Appearance → Language`（`#appearance-language`）。这是唯一入口；本插件设置面板中的「界面语言」「强制覆盖官方原生语言」以及 `zh-cn.toggle-lang` 按钮会自动隐藏（旧值仅作兼容读取，不作为第二入口）。
+- 官方界面、Agy-Daddy 宿主与所有官方插件共用同一 locale（通过 `state:host.locale@1` 广播，`source: "native-i18n"`）。插件在官方中文生效时自动进入补漏模式（`native-zh-supplement`），在其他官方语言生效时自动退避（`native-other-yield`），与原方案 B 行为一致。
+- 支持 10 语种：`en`、`zh-CN`、`zh-TW`、`ja`、`ko`、`es`、`pt`（官方 catalog 为 `pt-BR`）、`fr`、`ru`、`it`。
+- 选择在 renderer reload、CDP 重连、插件重载与 Antigravity 冷重启后保持（由官方 `agy.locale` 持久化，宿主只跟随、不抢写）。
+
+#### 迁移与回退
+- **从旧版升级**：无需操作。原先在本插件面板里选择的语言，会在官方入口首次生效后由官方 locale 接管；如需改回其他语言，请到 `Settings → Appearance → Language`。
+- **关闭官方入口**：在 Agy-Daddy 设置 → 外观 关闭「官方显示语言」，或在 `host-settings.json` 中设置 `"enableNativeI18n": false`。宿主随即停止拦截 `main.js`、移除早期脚本，并恢复本插件面板中的「界面语言」等控件，行为等同于未注入（`fallback-full`）。
+- **不支持的状态**：宿主仅在检测到 Antigravity 2.43.0 的预期启动结构时才注入；其他版本或结构不匹配时原样放行官方 bundle，并在宿主日志（`native-i18n`）中记录原因（如 `unsupported-version`、`unexpected-i18n-bootstrap`），不会猜测开启。
 
 ---
 
@@ -52,7 +65,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-zh-cn
 
 | Key | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `lang` | `enum` | `"zh"` | 界面语言：切换 Antigravity 宿主界面显示语言（支持简繁中文、日韩、西葡法俄意及英文原文），即切即生效无需重启 |
+| `lang` | `enum` | `"zh"` | 界面语言（兼容字段）：仅在关闭「官方显示语言」时显示并生效；启用官方入口后由 `Settings → Appearance → Language` 接管，本字段隐藏且不再写入 |
 | `brandTitle` | `enum` | `"english"` | 左上角品牌标题：控制窗口左上角品牌标题的呈现（保留英文/本地化译名）或隐藏以节省顶栏空间 |
 | `englishLabels` | `boolean` | `false` | 模型与权限选项保留英文：在任意界面语言下保留模型名称与权限档位原始英文术语 |
 | `translateThinking` | `boolean` | `true` | 翻译思考过程：开启后自动翻译思考耗时标签与展开后的思考块内容；关闭后思考区保持原文 |

@@ -1021,6 +1021,8 @@
   "host.appearance.showTrayDesc": "Показывать иконку в системном трее; при отключении демон и плагины продолжат работу",
   "host.appearance.nativeSettingsTitle": "Встроить в нативные настройки",
   "host.appearance.nativeSettingsDesc": "Добавить раздел Agy-Daddy в боковое меню настроек Antigravity",
+  "host.appearance.nativeI18nTitle": "Официальный язык интерфейса",
+  "host.appearance.nativeI18nDesc": "В Antigravity 2.42.0 включает официальный выбор языка в Appearance и синхронизирует все плагины. Перезагрузите страницу один раз; при выключении вернётся прежний переводчик.",
   "host.appearance.autoNativeTitle": "Автосинхронизация нативных расширений",
   "host.appearance.autoNativeDesc": "Если выкл., новые плагины не будут автоматически писать в ~/.gemini/config/plugins",
   "host.appearance.targetAppTitle": "Свой путь к клиенту",

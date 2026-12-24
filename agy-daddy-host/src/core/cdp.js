@@ -706,6 +706,7 @@ class CdpClient extends EventEmitter {
       } else if (msg.method === 'Page.frameNavigated') {
         this.emit('frameNavigated', msg.params);
       }
+      if (typeof msg.method === 'string') this.emit(msg.method, msg.params);
     });
 
     ws.addEventListener('close', () => {

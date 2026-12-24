@@ -163,6 +163,7 @@ const HOST_CONTROL_T0_ONLY_ROUTES = Object.freeze(new Set([
   '/host/plugins/toggle',
   '/host/plugins/activate',
   '/host/plugins/repair',
+  '/host/plugins/browse',
   '/host/plugins/install',
   '/host/plugins/uninstall',
   '/host/plugins/rollback',
@@ -3940,6 +3941,10 @@ class AgyDaddyDaemon extends EventEmitter {
         repair: repairRes
       };
     });
+    this.bridge.registerHostRoute('/host/plugins/browse', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/plugins/browse', body, meta);
+      return await this.browseLocalPluginDirectory(body || {});
+    });
     this.bridge.registerHostRoute('/host/plugins/install', async (body, meta) => {
       this.assertHostControlPermissionBoundary('/host/plugins/install', body, meta);
       let spec = String(body?.spec || '').trim();
@@ -5474,6 +5479,182 @@ class AgyDaddyDaemon extends EventEmitter {
     const kd = await runPicker('kdialog', ['--getopenfilename', '/usr/bin']);
     if (kd.ok && kd.stdout.trim()) return { ok: true, cancelled: false, path: kd.stdout.trim() };
     return { ok: false, error: '当前系统未检测到可用的文件选择对话框（zenity / kdialog）', path: '' };
+  }
+
+  /**
+   * 打开系统文件管理器选择本地插件目录（支持 macOS / Windows / Linux）。
+   * @param {Record<string, any>} [opts]
+   */
+  async browseLocalPluginDirectory(opts = {}) {
+    if (typeof this.options.browseLocalPluginFn === 'function') {
+      return await this.options.browseLocalPluginFn(opts);
+    }
+    const normalizePickedDir = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (s === '/' || /^[A-Za-z]:[\\/]?$/.test(s)) return s;
+      return s.replace(/[\\/]+$/, '');
+    };
+    if (process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT !== undefined) {
+      const testResult = String(process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT || '').trim();
+      if (!testResult || testResult === '__CANCEL__') {
+        return { ok: true, cancelled: true, path: '' };
+      }
+      return { ok: true, cancelled: false, path: normalizePickedDir(testResult) };
+    }
+    if (process.env.AGY_DADDY_TEST_MODE === '1') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    const { execFile } = require('node:child_process');
+    const runPicker = (cmd, args, extraEnv) => new Promise((resolve) => {
+      execFile(
+        cmd,
+        args,
+        {
+          timeout: 120000,
+          encoding: 'utf8',
+          ...(extraEnv ? { env: extraEnv } : {})
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            resolve({
+              ok: false,
+              stdout: String(stdout || ''),
+              stderr: String(stderr || ''),
+              code: err.code,
+              error: err.message || String(err)
+            });
+            return;
+          }
+          resolve({
+            ok: true,
+            stdout: String(stdout || ''),
+            stderr: String(stderr || ''),
+            code: 0,
+            error: ''
+          });
+        }
+      );
+    });
+    const resolveDefaultDir = (rawInput) => {
+      let candidate = String(rawInput || '').trim();
+      if (!candidate) return '';
+      if (candidate.startsWith('local:')) {
+        candidate = candidate.slice('local:'.length).trim();
+      }
+      if (
+        !candidate ||
+        /^(?:https?:\/\/|git\+|git:|github:|npm:)/i.test(candidate)
+      ) {
+        return '';
+      }
+      if (candidate === '~' || candidate.startsWith('~/') || candidate.startsWith('~\\')) {
+        candidate = path.join(os.homedir(), candidate.slice(1));
+      }
+      if (!path.isAbsolute(candidate)) return '';
+      let cur = path.resolve(candidate);
+      for (let i = 0; i < 6; i++) {
+        try {
+          if (fs.existsSync(cur)) {
+            const st = fs.statSync(cur);
+            if (st.isDirectory()) return cur;
+            const parent = path.dirname(cur);
+            if (parent && parent !== cur && fs.existsSync(parent)) return parent;
+            return '';
+          }
+        } catch {
+          return '';
+        }
+        const parent = path.dirname(cur);
+        if (!parent || parent === cur) break;
+        cur = parent;
+      }
+      return '';
+    };
+
+    const promptText = String(opts.prompt || '选择本地插件目录').trim() || '选择本地插件目录';
+    const defaultDir = resolveDefaultDir(opts.defaultPath);
+    const platform = opts.platform || process.platform;
+
+    if (platform === 'darwin') {
+      const script = defaultDir
+        ? [
+            'on run argv',
+            '  set pTitle to item 1 of argv',
+            '  set pDir to item 2 of argv',
+            '  tell current application to activate',
+            '  return POSIX path of (choose folder with prompt pTitle default location ((POSIX file pDir) as alias))',
+            'end run'
+          ].join('\n')
+        : [
+            'on run argv',
+            '  set pTitle to item 1 of argv',
+            '  tell current application to activate',
+            '  return POSIX path of (choose folder with prompt pTitle)',
+            'end run'
+          ].join('\n');
+      const args = ['-e', script, '--', promptText];
+      if (defaultDir) args.push(defaultDir);
+      const res = await runPicker('osascript', args);
+      if (!res.ok) {
+        if (/-128\b|user canceled|用户已取消/i.test(`${res.stderr} ${res.error}`)) {
+          return { ok: true, cancelled: true, path: '' };
+        }
+        return {
+          ok: false,
+          cancelled: false,
+          path: '',
+          error: (res.stderr || res.error || '无法打开文件夹选择对话框').trim()
+        };
+      }
+      const picked = normalizePickedDir(res.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+
+    if (platform === 'win32') {
+      const psScript = [
+        'Add-Type -AssemblyName System.Windows.Forms',
+        '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+        '$d.Description = $env:AGY_DLG_TITLE',
+        'if ($env:AGY_DLG_DIR -and (Test-Path $env:AGY_DLG_DIR)) { $d.SelectedPath = $env:AGY_DLG_DIR }',
+        'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }'
+      ].join('; ');
+      const res = await runPicker('powershell.exe', ['-NoProfile', '-Command', psScript], {
+        ...process.env,
+        AGY_DLG_TITLE: promptText,
+        AGY_DLG_DIR: defaultDir
+      });
+      if (!res.ok && !res.stdout.trim()) {
+        return {
+          ok: false,
+          cancelled: false,
+          path: '',
+          error: (res.stderr || res.error || '无法打开文件夹选择对话框').trim()
+        };
+      }
+      const picked = normalizePickedDir(res.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+
+    const zenArgs = ['--file-selection', '--directory', `--title=${promptText}`];
+    if (defaultDir) zenArgs.push(`--filename=${defaultDir}/`);
+    const zen = await runPicker('zenity', zenArgs);
+    if (zen.ok) {
+      const picked = normalizePickedDir(zen.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+    if (zen.code !== 'ENOENT') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    const kd = await runPicker('kdialog', ['--getexistingdirectory', defaultDir || os.homedir(), '--title', promptText]);
+    if (kd.ok) {
+      const picked = normalizePickedDir(kd.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+    if (kd.code !== 'ENOENT') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    return { ok: false, cancelled: false, path: '', error: '当前系统未检测到可用的文件夹选择对话框（zenity / kdialog）' };
   }
 
   async stop() {

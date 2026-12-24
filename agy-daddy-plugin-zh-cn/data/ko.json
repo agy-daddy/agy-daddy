@@ -4456,7 +4456,27 @@
     "Sidecar": "사이드카",
     "Extra High": "매우 높음",
     "Code search is only available for local workspaces.": "코드 검색은 로컬 작업 공간에서만 사용할 수 있습니다.",
-    "Workforce Identity Federation URL": "워크포스 ID 페더레이션 URL"
+    "Workforce Identity Federation URL": "워크포스 ID 페더레이션 URL",
+    "Configure your interface layout, chat input, application behavior, and workspace defaults.": "인터페이스 레이아웃, 채팅 입력, 앱 동작 및 작업 영역 기본값을 구성합니다.",
+    "Floating chat input": "플로팅 채팅 입력",
+    "Show a floating input bar at the bottom when the side panel is maximized.": "측면 패널이 최대화되었을 때 하단에 플로팅 입력 막대를 표시합니다.",
+    "Configure model selection, orchestrator routing, and API keys.": "모델 선택, 오케스트레이터 라우팅 및 API 키를 구성합니다.",
+    "Configure voice mode and speech dictation preferences.": "음성 모드 및 음성 받아쓰기 기본 설정을 구성합니다.",
+    "Manage your plan, model quota, and credits.": "요금제, 모델 할당량 및 크레딧을 관리합니다.",
+    "Available AI credits": "사용 가능한 AI 크레딧",
+    "Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.": "로컬 및 원격 환경의 원격 제어, 네트워크 보안 비밀, 환경 변수 및 런타임 설정을 구성합니다.",
+    "Remote Agents Data": "원격 에이전트 데이터",
+    "Delete all Remote Agents data": "모든 원격 에이전트 데이터 삭제",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.": "원격 대화, 프로젝트, 예약된 작업, 연결된 플러그인 및 설정. 데스크톱 앱과 Google 계정의 데이터에는 영향을 주지 않습니다.",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected": "원격 대화, 프로젝트, 예약된 작업, 연결된 플러그인 및 설정. 데스크톱 앱과 Google 계정의 데이터에는 영향을 주지 않습니다",
+    "Run commands in sandbox; ask before sensitive operations.": "샌드박스에서 명령을 실행하고 민감한 작업 전에 묻습니다.",
+    "Instructions and tools": "지침 및 도구",
+    "Free": "여유",
+    "Compacted since the last response; counts update after the next one.": "마지막 응답 이후 압축되었습니다. 다음 응답 후에 수치가 업데이트됩니다.",
+    "Compacted since the last response; counts update": "마지막 응답 이후 압축되었습니다. 다음 응답 후에 수치가 업데이트됩니다",
+    "after the next one.": "다음 응답 후에 업데이트됩니다.",
+    "5h limit": "5시간 한도",
+    "Connect an account so the agent can run automations while you're offline.": "오프라인 상태에서도 에이전트가 자동화를 실행할 수 있도록 계정을 연결하세요."
   },
   "patterns": [
     {

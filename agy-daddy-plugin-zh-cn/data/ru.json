@@ -4456,7 +4456,27 @@
     "Sidecar": "Боковая панель",
     "Extra High": "Очень высокий",
     "Code search is only available for local workspaces.": "Поиск по коду доступен только для локальных рабочих областей.",
-    "Workforce Identity Federation URL": "URL федерации удостоверений сотрудников"
+    "Workforce Identity Federation URL": "URL федерации удостоверений сотрудников",
+    "Configure your interface layout, chat input, application behavior, and workspace defaults.": "Настройте макет интерфейса, поле ввода чата, поведение приложения и значения по умолчанию для рабочего пространства.",
+    "Floating chat input": "Плавающий ввод чата",
+    "Show a floating input bar at the bottom when the side panel is maximized.": "Показывать плавающую панель ввода внизу, когда боковая панель развёрнута.",
+    "Configure model selection, orchestrator routing, and API keys.": "Настройте выбор моделей, маршрутизацию оркестратора и API-ключи.",
+    "Configure voice mode and speech dictation preferences.": "Настройте параметры голосового режима и диктовки.",
+    "Manage your plan, model quota, and credits.": "Управляйте тарифом, квотами моделей и кредитами.",
+    "Available AI credits": "Доступные кредиты ИИ",
+    "Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.": "Настройте удалённое управление, сетевые секреты, переменные среды и параметры выполнения для локальных и удалённых сред.",
+    "Remote Agents Data": "Данные удалённых агентов",
+    "Delete all Remote Agents data": "Удалить все данные удалённых агентов",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.": "ваши удалённые диалоги, проекты, запланированные задачи, подключённые плагины и настройки. Данные в настольном приложении и вашем аккаунте Google не затрагиваются.",
+    "your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected": "ваши удалённые диалоги, проекты, запланированные задачи, подключённые плагины и настройки. Данные в настольном приложении и вашем аккаунте Google не затрагиваются",
+    "Run commands in sandbox; ask before sensitive operations.": "Выполнять команды в песочнице; спрашивать перед чувствительными операциями.",
+    "Instructions and tools": "Инструкции и инструменты",
+    "Free": "Свободно",
+    "Compacted since the last response; counts update after the next one.": "Сжато с момента последнего ответа; счётчики обновятся после следующего.",
+    "Compacted since the last response; counts update": "Сжато с момента последнего ответа; счётчики обновятся",
+    "after the next one.": "после следующего.",
+    "5h limit": "Лимит 5ч",
+    "Connect an account so the agent can run automations while you're offline.": "Подключите аккаунт, чтобы агент мог выполнять автоматизации, пока вы не в сети."
   },
   "patterns": [
     {

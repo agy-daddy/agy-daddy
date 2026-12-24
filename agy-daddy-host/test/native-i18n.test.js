@@ -135,7 +135,8 @@ test('native i18n rejects 2.43.0 bundles whose gate or bootstrap structure is un
 
 test('native i18n is opt-in and safely rejects unsupported versions and unexpected structures', () => {
   assert.equal(normalizeNativeI18nOptions({ antigravityVersion: '2.43.0' }).enabled, false);
-  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.43.1' }).supported, false);
+  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.43.1' }).supported, true);
+  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.43.9' }).supported, false);
   assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.41.1' }).supported, false);
   const reader = 'getExperimentEnabled(a){return(a=\nthis.experiments[a])?!a.disabled:!1}';
   for (const source of [

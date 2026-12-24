@@ -2,6 +2,7 @@
 'use strict';
 
 const SUPPORTED_ANTIGRAVITY_VERSION = '2.43.0';
+const SUPPORTED_ANTIGRAVITY_VERSIONS = Object.freeze(['2.43.0', '2.43.1']);
 const NATIVE_I18N_LOCALES = Object.freeze([
   Object.freeze({ locale: 'en', catalog: 'en', pluginLang: 'en' }),
   Object.freeze({ locale: 'zh-CN', catalog: 'zh-CN', pluginLang: 'zh' }),
@@ -18,7 +19,7 @@ const NATIVE_I18N_LOCALES = Object.freeze([
 function normalizeNativeI18nOptions(options = {}) {
   const antigravityVersion = String(options.antigravityVersion || '').trim();
   const enabled = options.enabled === true;
-  const supported = antigravityVersion === SUPPORTED_ANTIGRAVITY_VERSION;
+  const supported = SUPPORTED_ANTIGRAVITY_VERSIONS.includes(antigravityVersion);
   return { enabled, antigravityVersion, supported, active: enabled && supported };
 }
 
@@ -155,7 +156,7 @@ const V243_REQUIRED_FRAGMENTS = [
   '"agy.locale"',
   'setMendelFlagOverrides'
 ];
-const V243_BOOTSTRAP_RE = /let [$A-Za-z_][$\w]*=[$A-Za-z_][$\w]*\(\{enabled:[$A-Za-z_][$\w]*,storageService:[$A-Za-z_][$\w]*\(\),appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0,autoSwitchMode:"post_tos"\}\)/;
+const V243_BOOTSTRAP_RE = /(?:(?:let|const|var)\s+|[,;]\s*)[$A-Za-z_][$\w]*=[$A-Za-z_][$\w]*\(\{enabled:[$A-Za-z_][$\w]*,storageService:[$A-Za-z_][$\w]*\(\),appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0,autoSwitchMode:"post_tos"\}\)/;
 
 function transformNativeI18nMain(source, options = {}) {
   const original = String(source || '');

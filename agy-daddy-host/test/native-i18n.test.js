@@ -32,47 +32,126 @@ var fa=x7e({enabled:b7e(U,aa),storageService:aa(),appConfigLocale:undefined});
 const setting = { id:"appearance-language", screen: "Appearance" };
 `;
 
+// Mirrors the real Antigravity 2.43.0 renderer bundle structure (extracted from the
+// zip embedded in Resources/bin/language_server). Obfuscated identifiers are arbitrary
+// on purpose: the transform must locate the gate semantically, not by name.
+const V243_FIXTURE = `
+var e = (v) => v, Ak = (v) => v, I = { createElement: () => ({}) }, O = { store() {} }, ZW = null, h = 'label';
+class Experiments {
+  constructor(){ this.experiments = {}; }
+  getExperimentEnabled(a){return(a=
+this.experiments[a])?!a.disabled:!1}getExperimentEnabledProvider(a){return null}
+  setMendelFlagOverrides(overrides) { this.experiments = overrides; }
+}
+async function Zz(a,b,c){var d=e,f=e;try{if(c){let g=f(await d(b().catch(()=>{})));if(g){let h=Ak(g,!0)?.["enable-i18n"];if(h!==void 0)return h}f(await d(a.initPromise));return a.getExperimentEnabled("enable-i18n")}f(await d(a.initPromise));return a.getExperimentEnabled("enable-i18n")}finally{d()}}
+function Yy(a,b,c,d,f){var g=a.getExperimentEnabledProvider("enable-i18n");return () => g}
+function Xx(a={}) { var c = window; c=c.chrome??(c.chrome={});c.i18n={...(c.i18n??{}),getUILanguage:()=> 'ja',getMessage:()=> '設定'}; return { enabled: a.enabled }; }
+const W6e="en fr de it zh-CN zh-TW vi ko ja pt-BR es ru";
+var U=new Experiments(),aa=()=>localStorage,ja=!!window.__APP_CONFIG__?.devMode,fa=Zz(U,aa,ja),va=false;fa.then(bb=>{bb&&(va=!0)},()=>{});
+let ua=Xx({enabled:fa,storageService:aa(),appConfigLocale:window.__APP_CONFIG__?.locale||void 0,autoSwitchMode:"post_tos"});
+const setting = { id:"appearance-language", screen: "Appearance" };
+I.createElement("div",{id:"appearance-language"},I.createElement(ZW,{label:h}));
+O.store("agy.locale","ja");
+`;
+
 function createWindowContext(extra = {}) {
   const win = { location: { href: 'http://127.0.0.1/' }, localStorage: {}, ...extra };
   win.window = win;
   return vm.createContext(win);
 }
 
-test('native i18n enables the official gate before initialization without dev mode or server writes', async () => {
+test('native i18n leaves the retired 2.42.0 bundle untouched instead of guessing', () => {
   const result = transformNativeI18nMain(V242_FIXTURE, {
     enabled: true,
     antigravityVersion: '2.42.0'
   });
   assert.equal(result.ok, true);
+  assert.equal(result.reason, 'unsupported-version');
+  assert.equal(result.changed, false);
+  assert.equal(result.source, V242_FIXTURE);
+});
+
+test('native i18n enables the official gate before initialization without dev mode or server writes', async () => {
+  const result = transformNativeI18nMain(V243_FIXTURE, {
+    enabled: true,
+    antigravityVersion: '2.43.0'
+  });
+  assert.equal(result.ok, true);
   assert.equal(result.changed, true);
   const win = createWindowContext();
-  vm.runInContext(createNativeI18nEarlyScript({ enabled: true, antigravityVersion: '2.42.0' }), win);
+  vm.runInContext(createNativeI18nEarlyScript({ enabled: true, antigravityVersion: '2.43.0' }), win);
   vm.runInContext(result.source, win);
-  assert.equal(await vm.runInContext('b7e(U,aa)', win), true);
+  assert.equal(await vm.runInContext('Zz(U,aa,false)', win), true);
   assert.equal(win.__AGY_NATIVE_I18N_BOOT__.gateRead, true);
   assert.equal(win.__AGY_NATIVE_I18N_BOOT__.devModeUsed, false);
-  assert.equal(result.source.includes('setMendelFlagOverrides()'), true);
+  assert.equal(result.source.includes('setMendelFlagOverrides(overrides)'), true);
   assert.doesNotMatch(result.source, /devMode\s*=\s*true/);
 });
 
-test('native i18n is opt-in and safely rejects unsupported versions and unexpected structures', () => {
-  assert.equal(normalizeNativeI18nOptions({ antigravityVersion: '2.42.0' }).enabled, false);
-  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.42.1' }).supported, false);
-  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.41.1' }).supported, false);
+test('native i18n opens the 2.43.0 gate through the generic experiment reader without dev mode', async () => {
+  const result = transformNativeI18nMain(V243_FIXTURE, { enabled: true, antigravityVersion: '2.43.0' });
+  assert.equal(result.ok, true);
+  assert.equal(result.changed, true);
+  const win = createWindowContext();
+  vm.runInContext(createNativeI18nEarlyScript({ enabled: true, antigravityVersion: '2.43.0' }), win);
+  vm.runInContext(result.source, win);
+  assert.equal(await vm.runInContext('Zz(U,aa,false)', win), true);
+  assert.equal(win.__AGY_NATIVE_I18N_BOOT__.gateRead, true);
+  assert.equal(win.__AGY_NATIVE_I18N_BOOT__.devModeUsed, false);
+  assert.equal(win.__AGY_NATIVE_I18N_BOOT__.shimInstalled, true);
+  assert.equal(win.chrome.i18n.getUILanguage(), 'ja');
+  assert.doesNotMatch(result.source, /devMode\s*=\s*true/);
+  assert.equal(result.source.includes('setMendelFlagOverrides(overrides)'), true);
+  // Unrelated flags keep the official semantics.
+  vm.runInContext('U.experiments = { "other-flag": { disabled: false }, "enable-i18n": { disabled: true } };', win);
+  assert.equal(await vm.runInContext('U.getExperimentEnabled("other-flag")', win), true);
+  assert.equal(await vm.runInContext('U.getExperimentEnabled("enable-i18n")', win), true);
+});
+
+test('native i18n rejects 2.43.0 bundles whose gate or bootstrap structure is unexpected', () => {
+  const reader = 'getExperimentEnabled(a){return(a=\nthis.experiments[a])?!a.disabled:!1}';
+  assert.equal(V243_FIXTURE.includes(reader), true);
   for (const source of [
-    V242_FIXTURE.replace('function Qj(a,b){return(a=a.experiments[b])?!a.disabled:!1}', 'function Qj(a,b){return false}'),
-    V242_FIXTURE.replace('"enable-i18n"', '"different-flag"'),
-    V242_FIXTURE.replace('id:"appearance-language"', 'id:"other-setting"')
+    V243_FIXTURE.replace(reader, 'getExperimentEnabled(a){return false}'),
+    V243_FIXTURE.replaceAll('getExperimentEnabled("enable-i18n")', 'getExperimentEnabled("other-flag")'),
+    V243_FIXTURE.replace('autoSwitchMode:"post_tos"', 'autoSwitchMode:"other"'),
+    V243_FIXTURE.replace('c.i18n={...(c.i18n??{}),getUILanguage:()=>', 'c.i18n={...(c.i18n??{}),getUILanguageX:()=>'),
+    V243_FIXTURE.replace('setMendelFlagOverrides', 'setOtherFlagOverrides'),
+    V243_FIXTURE.replace('"agy.locale"', '"other.locale"'),
+    V243_FIXTURE.replaceAll('id:"appearance-language"', 'id:"other-setting"')
   ]) {
-    const result = transformNativeI18nMain(source, { enabled: true, antigravityVersion: '2.42.0' });
-    assert.equal(result.ok, false);
+    const result = transformNativeI18nMain(source, { enabled: true, antigravityVersion: '2.43.0' });
+    assert.equal(result.ok, true);
     assert.equal(result.changed, false);
     assert.equal(result.source, source);
   }
-  const disabled = transformNativeI18nMain(V242_FIXTURE, { enabled: false, antigravityVersion: '2.42.0' });
+  // 2.42.0 is no longer a supported target.
+  const legacy = transformNativeI18nMain(V242_FIXTURE, { enabled: true, antigravityVersion: '2.42.0' });
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.reason, 'unsupported-version');
+  assert.equal(legacy.changed, false);
+  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.42.0' }).supported, false);
+});
+
+test('native i18n is opt-in and safely rejects unsupported versions and unexpected structures', () => {
+  assert.equal(normalizeNativeI18nOptions({ antigravityVersion: '2.43.0' }).enabled, false);
+  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.43.1' }).supported, false);
+  assert.equal(normalizeNativeI18nOptions({ enabled: true, antigravityVersion: '2.41.1' }).supported, false);
+  const reader = 'getExperimentEnabled(a){return(a=\nthis.experiments[a])?!a.disabled:!1}';
+  for (const source of [
+    V243_FIXTURE.replace(reader, 'getExperimentEnabled(a){return false}'),
+    V243_FIXTURE.replaceAll('"enable-i18n"', '"different-flag"'),
+    V243_FIXTURE.replaceAll('id:"appearance-language"', 'id:"other-setting"')
+  ]) {
+    const result = transformNativeI18nMain(source, { enabled: true, antigravityVersion: '2.43.0' });
+    assert.equal(result.ok, true);
+    assert.equal(result.changed, false);
+    assert.equal(result.source, source);
+  }
+  const disabled = transformNativeI18nMain(V243_FIXTURE, { enabled: false, antigravityVersion: '2.43.0' });
   assert.equal(disabled.ok, true);
   assert.equal(disabled.changed, false);
-  assert.equal(disabled.source, V242_FIXTURE);
+  assert.equal(disabled.source, V243_FIXTURE);
 });
 
 test('native i18n maps the ten supported locales to official catalogs and plugin dictionaries', () => {
@@ -95,7 +174,7 @@ test('native i18n maps the ten supported locales to official catalogs and plugin
 
 test('early bridge observes the official shim and catalog without replacing translations', async () => {
   const win = createWindowContext({ URL, fetch: async () => ({ ok: false, status: 404 }) });
-  vm.runInContext(createNativeI18nEarlyScript({ enabled: true, antigravityVersion: '2.42.0' }), win);
+  vm.runInContext(createNativeI18nEarlyScript({ enabled: true, antigravityVersion: '2.43.0' }), win);
   win.chrome = {};
   let c = win;
   c = c.chrome ?? (c.chrome = {});
@@ -106,10 +185,10 @@ test('early bridge observes the official shim and catalog without replacing tran
   assert.equal(win.__AGY_NATIVE_I18N_BOOT__.catalogState, 'missing');
 
   const fallbackWin = createWindowContext();
-  vm.runInContext(createNativeI18nEarlyScript({ enabled: false, antigravityVersion: '2.42.0' }), fallbackWin);
-  const transformed = transformNativeI18nMain(V242_FIXTURE, { enabled: true, antigravityVersion: '2.42.0' });
+  vm.runInContext(createNativeI18nEarlyScript({ enabled: false, antigravityVersion: '2.43.0' }), fallbackWin);
+  const transformed = transformNativeI18nMain(V243_FIXTURE, { enabled: true, antigravityVersion: '2.43.0' });
   vm.runInContext(transformed.source, fallbackWin);
-  assert.equal(await vm.runInContext('b7e(U,aa)', fallbackWin), false);
+  assert.equal(await vm.runInContext('Zz(U,aa,false)', fallbackWin), false);
 });
 
 test('structural failure returns the original response and never schedules repeated reloads', async () => {
@@ -121,7 +200,7 @@ test('structural failure returns the original response and never schedules repea
     if (method === 'Fetch.getResponseBody') return { body: Buffer.from('unexpected bundle').toString('base64'), base64Encoded: true };
     return {};
   };
-  const interceptor = new NativeI18nInterceptor(client, { enabled: true, antigravityVersion: '2.42.0' });
+  const interceptor = new NativeI18nInterceptor(client, { enabled: true, antigravityVersion: '2.43.0' });
   await interceptor.install();
   await interceptor.handleRequestPaused({ requestId: 'main', request: { url: 'http://127.0.0.1/main.js' } });
   const state = await interceptor.ensureEarlyInitialization();

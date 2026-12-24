@@ -1,7 +1,7 @@
 // @ts-check
 'use strict';
 
-const SUPPORTED_ANTIGRAVITY_VERSION = '2.42.0';
+const SUPPORTED_ANTIGRAVITY_VERSION = '2.43.0';
 const NATIVE_I18N_LOCALES = Object.freeze([
   Object.freeze({ locale: 'en', catalog: 'en', pluginLang: 'en' }),
   Object.freeze({ locale: 'zh-CN', catalog: 'zh-CN', pluginLang: 'zh' }),
@@ -143,32 +143,45 @@ observeChrome();
 })();`;
 }
 
+// Antigravity 2.43.0 locates the Mendel gate in a generic reader that every flag
+// funnels through (`getExperimentEnabled(a)`). It is matched structurally so the
+// transform never depends on the bundle's per-build obfuscated identifiers.
+const V243_EXPERIMENT_READER = /getExperimentEnabled\(([$A-Za-z_][$\w]*)\)\{return\(\s*([$A-Za-z_][$\w]*)=\s*this\.experiments\[\1\]\)\?!\2\.disabled:!1\}/g;
+const V243_REQUIRED_FRAGMENTS = [
+  'getExperimentEnabled("enable-i18n")',
+  'getExperimentEnabledProvider("enable-i18n")',
+  'id:"appearance-language"',
+  'c.i18n={...(c.i18n??{}),getUILanguage:()=>',
+  '"agy.locale"',
+  'setMendelFlagOverrides'
+];
+const V243_BOOTSTRAP_RE = /let [$A-Za-z_][$\w]*=[$A-Za-z_][$\w]*\(\{enabled:[$A-Za-z_][$\w]*,storageService:[$A-Za-z_][$\w]*\(\),appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0,autoSwitchMode:"post_tos"\}\)/;
+
 function transformNativeI18nMain(source, options = {}) {
   const original = String(source || '');
   const config = normalizeNativeI18nOptions(options);
-  const unchanged = (reason) => ({ ok: !config.active, changed: false, reason, source: original });
+  // Every not-applicable path is a safe no-op: the original bytes are served untouched.
+  const unchanged = (reason) => ({ ok: true, changed: false, reason, source: original });
   if (!config.enabled) return { ok: true, changed: false, reason: 'disabled', source: original };
   if (!config.supported) return unchanged('unsupported-version');
-  const requiredFragments = [
-    '"enable-i18n"',
-    'function Qj(a,b){return(a=a.experiments[b])?!a.disabled:!1}',
-    'id:"appearance-language"',
-    'function x7e(a={})',
-    'c=c.chrome??(c.chrome={});c.i18n={...(c.i18n??{}),getUILanguage:()=>'
-  ];
+  const requiredFragments = V243_REQUIRED_FRAGMENTS;
   for (const fragment of requiredFragments) {
     if (!original.includes(fragment)) return unchanged('unexpected-startup-structure');
   }
-  if (!/fa=x7e\(\{enabled:b7e\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\),storageService:\2\(\),appConfigLocale:/.test(original)) {
-    return unchanged('unexpected-i18n-bootstrap');
-  }
-  const gateMatches = original.match(/Qj\([A-Za-z_$][\w$]*,"enable-i18n"\)/g) || [];
-  if (gateMatches.length !== 2) return unchanged('unexpected-flag-read-count');
-  if (!/setMendelFlagOverrides\s*\(/.test(original)) return unchanged('unexpected-experiment-provider');
-  const transformed = original.replace(
-    'function Qj(a,b){return(a=a.experiments[b])?!a.disabled:!1}',
-    'function Qj(a,b){if(b==="enable-i18n"&&typeof globalThis.__AGY_NATIVE_I18N_READ_GATE__==="function")return globalThis.__AGY_NATIVE_I18N_READ_GATE__(function(p){return(p=p.experiments[b])?!p.disabled:!1},a);return(a=a.experiments[b])?!a.disabled:!1}'
+  if (!V243_BOOTSTRAP_RE.test(original)) return unchanged('unexpected-i18n-bootstrap');
+  const readerMatches = original.match(V243_EXPERIMENT_READER) || [];
+  if (readerMatches.length !== 1) return unchanged('unexpected-experiment-reader-count');
+  const readerMatch = V243_EXPERIMENT_READER.exec(original);
+  V243_EXPERIMENT_READER.lastIndex = 0;
+  if (!readerMatch) return unchanged('unexpected-experiment-reader');
+  const flagParam = readerMatch[1];
+  const holderParam = readerMatch[2];
+  const originalReader = readerMatch[0];
+  const patchedReader = originalReader.replace(
+    `{return(${holderParam}=`,
+    `{if(${flagParam}==="enable-i18n"&&typeof globalThis.__AGY_NATIVE_I18N_READ_GATE__==="function")return globalThis.__AGY_NATIVE_I18N_READ_GATE__(function(p){return(p=p.experiments[${flagParam}])?!p.disabled:!1},this);return(${holderParam}=`
   );
+  const transformed = original.replace(originalReader, patchedReader);
   if (transformed === original || !transformed.includes('__AGY_NATIVE_I18N_READ_GATE__(function(p)')) {
     return unchanged('transform-failed');
   }

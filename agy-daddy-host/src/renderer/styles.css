@@ -2594,6 +2594,7 @@
   height: 32px;
 }
 
+.ag-install-browse-btn,
 .ag-install-mode-btn {
   flex-shrink: 0;
   font-size: 12px;

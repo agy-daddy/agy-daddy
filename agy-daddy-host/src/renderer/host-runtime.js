@@ -167,6 +167,7 @@
     alertTriangle: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
     play: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>',
     menu: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+    nativeNav: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="3" width="7" height="7" rx="1.5"/><path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3"/></svg>',
     settings: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'
   };
 
@@ -829,6 +830,7 @@
       marketStats: new Map(),          // pluginId -> { eligible, githubRepo, npmPackage, githubStars, downloads, githubDownloads, npmDownloads, fetchedAt }
       marketStatsLoading: false,
       manageInstallSpec: '',
+      manageInstallBrowsing: false,
       manageCopyMode: false,
       npmRegistryDraft: null,
       targetAppPathDraft: null,
@@ -6793,6 +6795,9 @@
         navBtn.type = 'button';
         navBtn.setAttribute('data-agy-native-nav', 'true');
         navBtn.setAttribute('data-active', 'false');
+        const navIcon = createIconEl('nativeNav', 'ag-native-nav-icon');
+        navIcon.setAttribute('data-agy-native-nav-icon', 'true');
+        navBtn.appendChild(navIcon);
         const navLbl = doc.createElement('span');
         navLbl.textContent = 'Agy-Daddy';
         navBtn.appendChild(navLbl);
@@ -6832,6 +6837,14 @@
           }
         } else {
           navEl.appendChild(navBtn);
+        }
+      } else if (navBtn.querySelector && !navBtn.querySelector('[data-agy-native-nav-icon="true"]')) {
+        const navIcon = createIconEl('nativeNav', 'ag-native-nav-icon');
+        navIcon.setAttribute('data-agy-native-nav-icon', 'true');
+        if (navBtn.firstChild && typeof navBtn.insertBefore === 'function') {
+          navBtn.insertBefore(navIcon, navBtn.firstChild);
+        } else {
+          navBtn.appendChild(navIcon);
         }
       }
       nativeState.navWrapEl = navWrap;
@@ -9608,7 +9621,7 @@
       const span = doc.createElement('span');
       span.className = extraClass ? `ag-svg-icon ${extraClass}` : 'ag-svg-icon';
       span.setAttribute('aria-hidden', 'true');
-      mountSafeSvg(span, UI_SVG_ICONS[name] || '');
+      mountSafeSvg(span, UI_SVG_ICONS[name] || '', doc);
       return span;
     }
 
@@ -10354,6 +10367,68 @@
         if (e?.key === 'Enter') triggerInstall(installInput.value);
       });
 
+      const browseBtn = doc.createElement('button');
+      browseBtn.type = 'button';
+      browseBtn.id = 'agy-plugin-install-browse-btn';
+      browseBtn.className = 'ag-btn ag-install-browse-btn';
+      browseBtn.setAttribute('title', t('host.installBar.browseTip'));
+      browseBtn.setAttribute('aria-label', t('host.installBar.browseTip'));
+      const isBrowsing = Boolean(state.manageInstallBrowsing);
+      browseBtn.disabled = Boolean(state.manageBusyId) || isBrowsing || !hasBridge;
+      if (isBrowsing) {
+        const sp = doc.createElement('span');
+        sp.className = 'ag-spinner';
+        browseBtn.appendChild(sp);
+      } else {
+        browseBtn.appendChild(createIconEl('folder'));
+      }
+      const browseBtnLbl = doc.createElement('span');
+      browseBtnLbl.textContent = isBrowsing ? t('host.installBar.browsing') : t('host.installBar.browse');
+      browseBtn.appendChild(browseBtnLbl);
+      browseBtn.addEventListener('click', () => {
+        if (browseBtn.disabled || state.manageInstallBrowsing || !hasBridge) return;
+        const currentInputVal = String(installInput.value || state.manageInstallSpec || '').trim();
+        state.manageInstallSpec = installInput.value;
+        state.manageInstallBrowsing = true;
+        renderSettingsBody();
+        void (async () => {
+          try {
+            const res = await hostBridgePost('/host/plugins/browse', {
+              prompt: t('host.installBar.browsePrompt'),
+              defaultPath: currentInputVal
+            });
+            if (state.disposed) return;
+            if (res && res.ok === false) {
+              state.manageToast = {
+                tone: 'error',
+                spinning: false,
+                text: t('host.installBar.browseFailed', {
+                  error: String(res.error || t('host.listField.browseDialogErr'))
+                })
+              };
+              return;
+            }
+            if (res && !res.cancelled && typeof res.path === 'string' && res.path.trim()) {
+              const pickedPath = res.path.trim();
+              state.manageInstallSpec = pickedPath;
+              installInput.value = pickedPath;
+            }
+          } catch (err) {
+            if (state.disposed) return;
+            state.manageToast = {
+              tone: 'error',
+              spinning: false,
+              text: t('host.installBar.browseFailed', { error: err?.message || String(err) })
+            };
+          } finally {
+            state.manageInstallBrowsing = false;
+            if (!state.disposed) {
+              renderSettingsBody();
+            }
+          }
+        })();
+      });
+
       const modeBtn = doc.createElement('button');
       modeBtn.type = 'button';
       modeBtn.id = 'agy-install-mode-btn';
@@ -10372,7 +10447,7 @@
       installBtn.id = 'agy-plugin-install-btn';
       installBtn.className = 'ag-btn ag-btn-primary';
       const isInstalling = state.manageBusyId === '__install__';
-      installBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
+      installBtn.disabled = Boolean(state.manageBusyId) || isBrowsing || !hasBridge;
       if (isInstalling) {
         const sp = doc.createElement('span');
         sp.className = 'ag-spinner';
@@ -10384,6 +10459,7 @@
       installBtn.addEventListener('click', () => triggerInstall(installInput.value));
 
       installRow.appendChild(installInput);
+      installRow.appendChild(browseBtn);
       installRow.appendChild(modeBtn);
       installRow.appendChild(installBtn);
       wrap.appendChild(installRow);

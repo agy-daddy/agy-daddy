@@ -174,6 +174,7 @@ test('彻底去插件化与紫色主题静态门禁（lightdom-styles / styles /
 
   // lightdom-styles.css 仅含原生设置注入极简样式，绝不含任何插件私有 ID
   assert.match(lightCss, /\[data-agy-native-nav="true"\]/);
+  assert.match(lightCss, /\[data-agy-native-nav="true"\]\s+\.ag-native-nav-icon/);
   assert.match(lightCss, /#agy-native-settings-mount/);
   for (const bannedId of [
     '#agy-pulse-context-capsule',
@@ -222,12 +223,18 @@ test('原生设置弹窗融合：防重复注入、零修改 React 子树、切�
   try {
     const { dialog, nav, content, generalBtn, reactChild1, reactChild2 } = attachNativeSettingsDialog(doc, 'flex');
 
-    // 多次同步仅注入 1 个 Agy-Daddy 导航按钮
+    // 多次同步仅注入 1 个 Agy-Daddy 导航按钮，且标题左侧带 1 个矢量 SVG icon
     assert.equal(host.syncNativeSettings(), true);
     assert.equal(host.syncNativeSettings(), true);
     const agyNavBtns = nav.querySelectorAll('[data-agy-native-nav="true"]');
     assert.equal(agyNavBtns.length, 1);
     assert.equal(agyNavBtns[0].textContent, 'Agy-Daddy');
+    const navIcons = agyNavBtns[0].querySelectorAll('[data-agy-native-nav-icon="true"]');
+    assert.equal(navIcons.length, 1);
+    assert.equal(agyNavBtns[0].children[0], navIcons[0]);
+    assert.equal(agyNavBtns[0].children[1].textContent, 'Agy-Daddy');
+    assert.equal(navIcons[0].getAttribute('aria-hidden'), 'true');
+    assert.ok(navIcons[0].querySelector('svg'), 'Native settings entry icon should contain an SVG');
 
     // 点击 Agy-Daddy 激活原生融合视图
     agyNavBtns[0].click();
@@ -4203,6 +4210,40 @@ test('hostDom.openNativeSettings 打开原生设置并直达「模型配置 / Mo
     const resOrig = await pluginHostDom.openNativeSettings('models');
     assert.equal(resOrig.ok, true);
     assert.equal(resOrig.matchedNav, true);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('原生设置导航按钮热复用时自动在标题左侧补齐 icon 且不重复注入', async () => {
+  const doc = createMockDocument();
+  const win = { location: { href: 'https://127.0.0.1:51410/' } };
+  const host = createHostRuntime({
+    document: doc,
+    window: win,
+    anchorsRegistry: buildFullAnchorsRegistry()
+  });
+
+  try {
+    const { nav } = attachNativeSettingsDialog(doc, 'flex');
+
+    // 模拟旧版本遗留的无 icon 导航按钮
+    const legacyBtn = doc.createElement('button');
+    legacyBtn.type = 'button';
+    legacyBtn.setAttribute('data-agy-native-nav', 'true');
+    const lbl = doc.createElement('span');
+    lbl.textContent = 'Agy-Daddy';
+    legacyBtn.appendChild(lbl);
+    nav.appendChild(legacyBtn);
+
+    assert.equal(host.syncNativeSettings(), true);
+    assert.equal(host.syncNativeSettings(), true);
+    const icons = legacyBtn.querySelectorAll('[data-agy-native-nav-icon="true"]');
+    assert.equal(icons.length, 1);
+    assert.equal(legacyBtn.children[0], icons[0]);
+    assert.equal(legacyBtn.children[1], lbl);
+    assert.equal(legacyBtn.textContent, 'Agy-Daddy');
+    assert.ok(icons[0].querySelector('svg'));
   } finally {
     await host.dispose();
   }

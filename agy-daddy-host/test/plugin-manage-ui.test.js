@@ -631,3 +631,136 @@ module.exports = { mount, dispose };
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('本地插件安装入口「浏览」按钮：打开系统文件管理器回填路径、处理取消/错误并校验 T0 权限边界', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-install-browse-'));
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const localPluginDir = path.join(root, 'my-local-plugin');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  fs.mkdirSync(path.join(localPluginDir, 'src'), { recursive: true });
+
+  fs.writeFileSync(path.join(localPluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'third.localbrowse',
+    publisher: 'third',
+    version: '1.0.0',
+    license: 'MIT',
+    displayName: { 'zh-CN': '本地浏览插件', en: 'Local Browse Plugin' },
+    description: { 'zh-CN': '测试本地浏览安装', en: 'Test local browse install' },
+    engines: { agyDaddy: '^1.0.0', antigravity: '>=2.32.0' },
+    main: './src/node.js',
+    renderer: './src/renderer.js',
+    permissions: ['dom:read']
+  }));
+  fs.writeFileSync(path.join(localPluginDir, 'src', 'node.js'), 'module.exports = { activate() {}, deactivate() {} };\n');
+  fs.writeFileSync(path.join(localPluginDir, 'src', 'renderer.js'), 'module.exports = { mount() { return () => {}; } };\n');
+
+  const browseCalls = [];
+  let nextBrowseResult = { ok: true, cancelled: false, path: localPluginDir };
+
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    workspaceRoot: root,
+    plugins: [],
+    browseLocalPluginFn: async (opts) => {
+      browseCalls.push(opts);
+      return nextBrowseResult;
+    }
+  });
+
+  try {
+    const started = await daemon.start();
+
+    // 权限边界：非 T0 插件通过 host.control 调用 /host/plugins/browse 必须被拒绝
+    const t2ControlApi = daemon.buildInProcessHostApi(
+      'third.untrusted',
+      { id: 'third.untrusted', version: '1.0.0', trustLevel: 'T2' },
+      { granted: ['host:control'] }
+    );
+    await assert.rejects(
+      () => t2ControlApi.control.invoke('/host/plugins/browse', {}),
+      (err) => /HOST_CONTROL_PERMISSION_DENIED|HOST_CONTROL_ROUTE_BLOCKED/.test(String(err?.code || err?.message || ''))
+    );
+
+    const uiDoc = createMockDocument();
+    const uiWin = { location: { href: 'https://127.0.0.1:51410/' } };
+    const uiHost = createHostRuntime({
+      document: uiDoc,
+      window: uiWin,
+      fetch: globalThis.fetch,
+      anchorsRegistry: loadAnchorsRegistry(),
+      bridgePort: started.port,
+      hostToken: daemon.bridge.hostToken
+    });
+
+    try {
+      uiHost.toggleSettingsPanel(true);
+      const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
+      await waitFor(() => Boolean(shadow.querySelector('#agy-plugin-install-browse-btn')));
+
+      const browseBtn = shadow.querySelector('#agy-plugin-install-browse-btn');
+      const installInput = shadow.querySelector('#agy-plugin-install-input');
+      const modeBtn = shadow.querySelector('#agy-install-mode-btn');
+      const installRow = browseBtn.parentElement;
+      assert.ok(browseBtn.querySelector('svg'), 'Browse button should render a folder SVG icon');
+      assert.equal(browseBtn.textContent, '浏览');
+      // 位置位于输入框右侧、模式切换按钮左侧
+      assert.equal(installRow.children.indexOf(browseBtn), installRow.children.indexOf(installInput) + 1);
+      assert.equal(installRow.children.indexOf(modeBtn), installRow.children.indexOf(browseBtn) + 1);
+
+      // 1. 点击浏览 -> 选中目录后自动回填到输入框
+      browseBtn.click();
+      await waitFor(() => shadow.querySelector('#agy-plugin-install-input')?.value === localPluginDir);
+      assert.equal(browseCalls.length, 1);
+      assert.equal(browseCalls[0].prompt, '选择本地插件目录');
+      assert.equal(shadow.querySelector('#agy-plugin-install-browse-btn').disabled, false);
+
+      // 2. 再次浏览并取消 -> 保留输入框现有路径，并把当前路径作为 defaultPath 传给后端
+      nextBrowseResult = { ok: true, cancelled: true, path: '' };
+      shadow.querySelector('#agy-plugin-install-browse-btn').click();
+      await waitFor(() => browseCalls.length === 2 && shadow.querySelector('#agy-plugin-install-browse-btn').disabled === false);
+      assert.equal(browseCalls[1].defaultPath, localPluginDir);
+      assert.equal(shadow.querySelector('#agy-plugin-install-input').value, localPluginDir);
+
+      // 3. 浏览失败 -> 显示错误提示且按钮恢复可用
+      nextBrowseResult = { ok: false, cancelled: false, path: '', error: 'picker unavailable' };
+      shadow.querySelector('#agy-plugin-install-browse-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('.ag-manage-toast[data-tone="error"]')));
+      assert.match(shadow.querySelector('.ag-manage-toast[data-tone="error"]').textContent, /picker unavailable/);
+      assert.equal(shadow.querySelector('#agy-plugin-install-browse-btn').disabled, false);
+
+      // 4. 直接使用已回填的本地路径触发安装（会进入权限确认或直接完成）
+      shadow.querySelector('#agy-plugin-install-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-perm-confirm-btn')) || daemon.activePlugins.has('third.localbrowse'));
+    } finally {
+      await uiHost.dispose();
+    }
+
+    // 5. 测试默认 browseLocalPluginDirectory 在 AGY_DADDY_TEST_DIR_DIALOG_RESULT 下的行为
+    const plainDaemon = new AgyDaddyDaemon({
+      stateDir,
+      pluginsDir,
+      workspaceRoot: root,
+      plugins: []
+    });
+    const prevEnv = process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+    try {
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = `${localPluginDir}/`;
+      const picked = await plainDaemon.browseLocalPluginDirectory({ prompt: 'Select' });
+      assert.deepEqual(picked, { ok: true, cancelled: false, path: localPluginDir });
+
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__CANCEL__';
+      const cancelled = await plainDaemon.browseLocalPluginDirectory({ prompt: 'Select' });
+      assert.deepEqual(cancelled, { ok: true, cancelled: true, path: '' });
+    } finally {
+      if (prevEnv === undefined) delete process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+      else process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = prevEnv;
+    }
+  } finally {
+    await daemon.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

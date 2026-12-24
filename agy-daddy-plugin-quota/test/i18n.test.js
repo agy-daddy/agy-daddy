@@ -282,7 +282,7 @@ test('plugin-quota live-switches panel, topbar capsule & sidebar card across zh-
     await new Promise((r) => setTimeout(r, 20));
 
     assert.match(collectText(panelBody), /最低可用/);
-    assert.match(collectText(panelBody), /拼车本机周期占比/);
+    assert.match(collectText(panelBody), /本机用量面板/);
 
     // Switch to en via state:host.locale@1
     currentLocaleState = { locale: 'en' };

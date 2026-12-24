@@ -1063,6 +1063,23 @@ async function mount(ctx, options = {}) {
     toolbar.appendChild(chipsWrap);
 
     const actionsWrap = buildEl(panelDoc, 'div', 'ag-channels-row');
+    const modeToggleBtn = buildEl(panelDoc, 'button', 'ag-btn');
+    modeToggleBtn.type = 'button';
+    modeToggleBtn.setAttribute('data-quota-toggle-display-mode', 'true');
+    modeToggleBtn.setAttribute('aria-pressed', isUsedMode ? 'true' : 'false');
+    modeToggleBtn.textContent = isUsedMode
+      ? t(activeLocale, 'panel.used', '已用')
+      : t(activeLocale, 'panel.remaining', '剩余');
+    modeToggleBtn.addEventListener('click', () => {
+      lastActivityAt = nowFn();
+      isIdle = false;
+      const nextMode = settings.quotaDisplayMode === 'used' ? 'remaining' : 'used';
+      settings = { ...settings, quotaDisplayMode: nextMode };
+      void updatePluginSetting('quotaDisplayMode', nextMode);
+      renderPanel();
+    });
+    actionsWrap.appendChild(modeToggleBtn);
+
     const shortcutsBtn = buildEl(panelDoc, 'button', 'ag-btn');
     shortcutsBtn.type = 'button';
     shortcutsBtn.setAttribute('data-quota-open-shortcuts', 'true');
@@ -1249,52 +1266,6 @@ async function mount(ctx, options = {}) {
       overlay.appendChild(presetForm);
 
       panelNode.appendChild(overlay);
-    }
-
-    if (settings.enableEffortQuickSwitch) {
-      const effortCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-effort-row');
-      effortCard.setAttribute('data-quota-effort-card', 'true');
-      const info = buildEl(panelDoc, 'div', 'ag-quota-effort-info');
-      info.appendChild(buildEl(panelDoc, 'span', 'ag-card-title', t(activeLocale, 'effort.title', 'Effort 思考档位')));
-      const modelSub = switcherState.currentModelLabel
-        ? switcherState.currentModelLabel
-        : t(activeLocale, 'effort.unavailable', '当前模型未检测到 Effort 档位控件');
-      info.appendChild(buildEl(panelDoc, 'span', 'ag-muted', modelSub));
-      effortCard.appendChild(info);
-
-      const stepper = buildEl(panelDoc, 'div', 'ag-quota-effort-stepper');
-      const downBtn = buildEl(panelDoc, 'button', 'ag-btn', '−');
-      downBtn.type = 'button';
-      downBtn.setAttribute('data-quota-effort-down', 'true');
-      downBtn.setAttribute('aria-label', t(activeLocale, 'effort.down', '降低 Effort 档位'));
-      downBtn.addEventListener('click', () => {
-        lastActivityAt = nowFn();
-        switcher.stepEffort(-1);
-      });
-
-      const curLvl = switcherState.currentEffortLevel || 'medium';
-      const lvlBadge = buildEl(
-        panelDoc,
-        'span',
-        'ag-quota-effort-level',
-        t(activeLocale, `effort.level.${curLvl}`, curLvl)
-      );
-      lvlBadge.setAttribute('data-quota-effort-level', curLvl);
-
-      const upBtn = buildEl(panelDoc, 'button', 'ag-btn', '+');
-      upBtn.type = 'button';
-      upBtn.setAttribute('data-quota-effort-up', 'true');
-      upBtn.setAttribute('aria-label', t(activeLocale, 'effort.up', '提高 Effort 档位'));
-      upBtn.addEventListener('click', () => {
-        lastActivityAt = nowFn();
-        switcher.stepEffort(1);
-      });
-
-      stepper.appendChild(downBtn);
-      stepper.appendChild(lvlBadge);
-      stepper.appendChild(upBtn);
-      effortCard.appendChild(stepper);
-      panelNode.appendChild(effortCard);
     }
 
     if (settings.enableLocalQuotaShare) {

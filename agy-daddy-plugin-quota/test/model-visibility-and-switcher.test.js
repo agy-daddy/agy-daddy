@@ -338,13 +338,8 @@ test('renderer panel integrates Effort quick-switch and secondary shortcut recor
   renderFn(panelBody);
 
   const upBtn = panelBody.querySelector('[data-quota-effort-up="true"]');
-  assert.ok(upBtn, 'Effort up button should render in quota panel');
-  upBtn.click();
-  assert.deepEqual(effortCalls, ['high']);
-  assert.equal(
-    panelBody.querySelector('[data-quota-effort-level]')?.getAttribute('data-quota-effort-level'),
-    'high'
-  );
+  assert.equal(upBtn, null, 'Effort up button should not render in quota panel');
+  assert.equal(panelBody.querySelector('[data-quota-effort-card="true"]'), null, 'Effort card should be removed from quota panel');
 
   // Open secondary shortcuts overlay
   const openShortcutsBtn = panelBody.querySelector('[data-quota-open-shortcuts="true"]');

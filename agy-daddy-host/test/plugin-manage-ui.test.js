@@ -1003,6 +1003,7 @@ test('Plugin Detail UI: T1 fs:user-files 插件提供工作区动态读写授权
       anchorsRegistry: loadAnchorsRegistry(),
       bridgePort: started.port,
       hostToken: daemon.bridge.hostToken,
+      xworldNonce: 'test-ws-perm',
       locale: 'zh-CN'
     });
 
@@ -1050,6 +1051,84 @@ test('Plugin Detail UI: T1 fs:user-files 插件提供工作区动态读写授权
       shadow.querySelector('[data-plugin-detail="agy-daddy.t0-demo"]').click();
       await waitFor(() => Boolean(shadow.querySelector('#agy-detail-meta-card')));
       assert.equal(shadow.querySelector('#agy-plugin-fs-write-grants-card'), null);
+
+      // 7. 跨世界 permissions.requestWorkspaceAccess 弹窗：覆盖拒绝、取消、同意只读、同意读写与撤销
+      const xworldCh = '__agy_xworld_test-ws-perm';
+      const sendXworldPerm = (action, payload) => new Promise((resolve, reject) => {
+        const reqId = `req-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const timer = setTimeout(() => {
+          uiDoc.removeEventListener(xworldCh, onReply);
+          reject(new Error(`xworld timeout: ${action}`));
+        }, 5000);
+        const onReply = (ev) => {
+          const d = ev?.detail;
+          if (!d || d.direction !== 'to-isolated' || d.reqId !== reqId || !d.reply) return;
+          clearTimeout(timer);
+          uiDoc.removeEventListener(xworldCh, onReply);
+          if (d.reply.ok) resolve(d.reply.value);
+          else reject(new Error(d.reply.error || 'xworld error'));
+        };
+        uiDoc.addEventListener(xworldCh, onReply);
+        uiDoc.dispatchEvent({
+          type: xworldCh,
+          detail: {
+            direction: 'to-main',
+            reqId,
+            pluginId: 'community.ws-ui-demo',
+            action,
+            ...payload
+          }
+        });
+      });
+
+      // 7a. 拒绝只读授权
+      const pDeny = sendXworldPerm('permissions.requestWorkspaceAccess', { path: wsOne, access: 'read', reason: 'Read workspace designs' });
+      await waitFor(() => Boolean(shadow.querySelector('#agy-ws-perm-modal')));
+      shadow.querySelector('[data-ws-perm-action="deny"]').click();
+      const resDeny = await pDeny;
+      assert.equal(resDeny.ok, true);
+      assert.equal(resDeny.status, 'denied');
+      assert.deepEqual(daemon.getPluginApprovedReadPaths('community.ws-ui-demo'), []);
+
+      // 7b. 取消只读授权
+      const pCancel = sendXworldPerm('permissions.requestWorkspaceAccess', { path: wsOne, access: 'read' });
+      await waitFor(() => Boolean(shadow.querySelector('#agy-ws-perm-modal')));
+      shadow.querySelector('[data-ws-perm-action="cancel"]').click();
+      const resCancel = await pCancel;
+      assert.equal(resCancel.ok, true);
+      assert.equal(resCancel.status, 'cancelled');
+
+      // 7c. 同意只读授权 -> level = read-only
+      const pRead = sendXworldPerm('permissions.requestWorkspaceAccess', { path: wsOne, access: 'read' });
+      await waitFor(() => Boolean(shadow.querySelector('#agy-ws-perm-modal')));
+      shadow.querySelector('[data-ws-perm-action="approve"]').click();
+      const resRead = await pRead;
+      assert.equal(resRead.ok, true);
+      assert.equal(resRead.status, 'approved');
+      assert.equal(resRead.level, 'read-only');
+      assert.deepEqual(daemon.getPluginApprovedReadPaths('community.ws-ui-demo'), [wsOne]);
+      assert.equal(daemon.getPluginApprovedWritePaths('community.ws-ui-demo').includes(wsOne), false);
+
+      // 7d. 同意写入授权 -> level = read-write
+      const pWrite = sendXworldPerm('permissions.requestWorkspaceAccess', { path: wsOne, access: 'write' });
+      await waitFor(() => Boolean(shadow.querySelector('#agy-ws-perm-modal')));
+      shadow.querySelector('[data-ws-perm-action="approve"]').click();
+      const resWrite = await pWrite;
+      assert.equal(resWrite.ok, true);
+      assert.equal(resWrite.status, 'approved');
+      assert.equal(resWrite.level, 'read-write');
+      assert.equal(daemon.getPluginApprovedWritePaths('community.ws-ui-demo').includes(wsOne), true);
+
+      // 7e. 撤销写入权限 -> 回落 read-only
+      const pRevokeW = sendXworldPerm('permissions.revokeWorkspaceAccess', { path: wsOne, access: 'write' });
+      await waitFor(() => Boolean(shadow.querySelector('#agy-ws-perm-modal')));
+      shadow.querySelector('[data-ws-perm-action="approve"]').click();
+      const resRevokeW = await pRevokeW;
+      assert.equal(resRevokeW.ok, true);
+      assert.equal(resRevokeW.status, 'approved');
+      assert.equal(resRevokeW.level, 'read-only');
+      assert.equal(daemon.getPluginApprovedWritePaths('community.ws-ui-demo').includes(wsOne), false);
+      assert.deepEqual(daemon.getPluginApprovedReadPaths('community.ws-ui-demo'), [wsOne]);
     } finally {
       await uiHost.dispose();
     }

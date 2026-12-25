@@ -1007,6 +1007,7 @@
         nativeInfo: isPlainObject(rawMeta.nativeInfo) ? { ...rawMeta.nativeInfo } : (prev.nativeInfo || null),
         hasRollback: rawMeta.hasRollback !== undefined ? Boolean(rawMeta.hasRollback) : Boolean(prev.hasRollback),
         permissions: Array.isArray(rawMeta.permissions) ? [...rawMeta.permissions] : (prev.permissions || []),
+        approvedReadPaths: Array.isArray(rawMeta.approvedReadPaths) ? [...rawMeta.approvedReadPaths] : (prev.approvedReadPaths || []),
         approvedWritePaths: Array.isArray(rawMeta.approvedWritePaths) ? [...rawMeta.approvedWritePaths] : (prev.approvedWritePaths || []),
         settingsSchema: nextSchema,
         settingsValues: sanitized.values,
@@ -7742,6 +7743,7 @@
           description: pickLocaleText(item.description, ''),
           settingsSchema: schema,
           settingsValues: values,
+          approvedReadPaths: Array.isArray(item.approvedReadPaths) ? item.approvedReadPaths : (meta?.approvedReadPaths || []),
           approvedWritePaths: Array.isArray(item.approvedWritePaths) ? item.approvedWritePaths : (meta?.approvedWritePaths || []),
           commands: Array.isArray(item.commands) ? item.commands : (meta?.commands || []),
           topbarUnits: Array.isArray(item.topbarUnits) ? item.topbarUnits : (meta?.topbarUnits || []),
@@ -16322,20 +16324,25 @@
         descRow.appendChild(descText);
         fsGrantCard.appendChild(descRow);
 
+        const approvedReadPaths = Array.isArray(p.approvedReadPaths) ? p.approvedReadPaths : [];
         const approvedPaths = Array.isArray(p.approvedWritePaths) ? p.approvedWritePaths : [];
         const isGrantBusy = Boolean(state.manageBusyId) || Boolean(state.fsGrantBusyKey) || state.fsGrantBrowsingId === p.id;
 
-        const updateLocalGrantPaths = (nextPaths, nextKnownRoots) => {
-          const cleanPaths = Array.isArray(nextPaths) ? [...nextPaths] : [];
-          upsertPluginMeta({ id: p.id, approvedWritePaths: cleanPaths });
+        const updateLocalGrantPaths = (nextWritePaths, nextKnownRoots, nextReadPaths = null) => {
+          const cleanWritePaths = Array.isArray(nextWritePaths) ? [...nextWritePaths] : [];
+          const cleanReadPaths = Array.isArray(nextReadPaths)
+            ? [...nextReadPaths]
+            : (Array.isArray(p.approvedReadPaths) ? [...p.approvedReadPaths] : []);
+          upsertPluginMeta({ id: p.id, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths });
           if (Array.isArray(state.managePlugins)) {
             state.managePlugins = state.managePlugins.map((mp) => (
               mp?.id === p.id
                 ? {
                     ...mp,
-                    approvedWritePaths: cleanPaths,
+                    approvedReadPaths: cleanReadPaths,
+                    approvedWritePaths: cleanWritePaths,
                     isolationReport: mp.isolationReport && typeof mp.isolationReport === 'object'
-                      ? { ...mp.isolationReport, approvedWritePaths: cleanPaths }
+                      ? { ...mp.isolationReport, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths }
                       : mp.isolationReport
                   }
                 : mp
@@ -16349,9 +16356,10 @@
             if (cached) {
               win.__AGYPluginPermissionsCache.set(p.id, {
                 ...cached,
-                approvedWritePaths: cleanPaths,
+                approvedReadPaths: cleanReadPaths,
+                approvedWritePaths: cleanWritePaths,
                 isolationReport: cached.isolationReport && typeof cached.isolationReport === 'object'
-                  ? { ...cached.isolationReport, approvedWritePaths: cleanPaths }
+                  ? { ...cached.isolationReport, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths }
                   : cached.isolationReport
               });
               if (typeof win.__AGYPluginPermissionsOnUpdate === 'function') {
@@ -16361,7 +16369,7 @@
           }
         };
 
-        const submitFsGrantAdd = (rawTargetPath) => {
+        const submitFsGrantAdd = (rawTargetPath, access = 'write') => {
           const targetPath = String(rawTargetPath || '').trim();
           if (!targetPath) {
             state.fsGrantErrors.set(p.id, t('host.fsGrants.errEmpty'));
@@ -16373,15 +16381,16 @@
           renderSettingsBody();
           void (async () => {
             try {
-              const res = await hostBridgePost('/host/plugins/fs-write-grants', {
+              const res = await hostBridgePost('/host/plugins/fs-grants', {
                 pluginId: p.id,
                 action: 'add',
+                access,
                 path: targetPath,
                 confirm: true
               });
               if (res && res.ok) {
                 state.fsGrantDrafts.set(p.id, '');
-                updateLocalGrantPaths(res.paths, res.knownWorkspaceRoots);
+                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null);
                 state.manageToast = {
                   tone: 'info',
                   spinning: false,
@@ -16404,20 +16413,21 @@
           })();
         };
 
-        const submitFsGrantRemove = (targetPath) => {
+        const submitFsGrantRemove = (targetPath, access = 'all') => {
           state.fsGrantErrors.delete(p.id);
           state.fsGrantBusyKey = `${p.id}:remove:${targetPath}`;
           renderSettingsBody();
           void (async () => {
             try {
-              const res = await hostBridgePost('/host/plugins/fs-write-grants', {
+              const res = await hostBridgePost('/host/plugins/fs-grants', {
                 pluginId: p.id,
                 action: 'remove',
+                access,
                 path: targetPath,
                 confirm: true
               });
               if (res && res.ok) {
-                updateLocalGrantPaths(res.paths, res.knownWorkspaceRoots);
+                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null);
                 state.manageToast = {
                   tone: 'info',
                   spinning: false,
@@ -16437,26 +16447,52 @@
           })();
         };
 
+        const normGrantKey = (x) => String(x || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const writeKeySet = new Set(approvedPaths.map(normGrantKey));
+        const combinedGrants = [];
+        const seenGrantKeys = new Set();
+        for (const wp of approvedPaths) {
+          const k = normGrantKey(wp);
+          if (!k || seenGrantKeys.has(k)) continue;
+          seenGrantKeys.add(k);
+          combinedGrants.push({ path: wp, level: 'read-write' });
+        }
+        for (const rp of approvedReadPaths) {
+          const k = normGrantKey(rp);
+          if (!k || seenGrantKeys.has(k) || writeKeySet.has(k)) continue;
+          seenGrantKeys.add(k);
+          combinedGrants.push({ path: rp, level: 'read-only' });
+        }
+
         const listWrap = doc.createElement('div');
         listWrap.className = 'ag-fs-grants-list';
         listWrap.id = 'agy-fs-grant-list';
-        if (approvedPaths.length === 0) {
+        if (combinedGrants.length === 0) {
           const emptyEl = doc.createElement('div');
           emptyEl.className = 'ag-sv-row-desc ag-fs-grants-empty';
           emptyEl.id = 'agy-fs-grant-empty';
           emptyEl.textContent = t('host.fsGrants.empty');
           listWrap.appendChild(emptyEl);
         } else {
-          for (const grantPath of approvedPaths) {
+          for (const entry of combinedGrants) {
+            const grantPath = entry.path;
             const itemRow = doc.createElement('div');
             itemRow.className = 'ag-fs-grants-item';
             itemRow.setAttribute('data-fs-grant-item', grantPath);
+            itemRow.setAttribute('data-fs-grant-level', entry.level);
 
             const pathText = doc.createElement('code');
             pathText.className = 'ag-fs-grants-path';
             pathText.textContent = grantPath;
             pathText.setAttribute('title', grantPath);
             itemRow.appendChild(pathText);
+
+            const lvlBadge = doc.createElement('span');
+            lvlBadge.className = `ag-fs-grant-badge ag-fs-grant-badge-${entry.level === 'read-write' ? 'rw' : 'ro'}`;
+            lvlBadge.textContent = entry.level === 'read-write'
+              ? t('host.fsGrants.badgeReadWrite')
+              : t('host.fsGrants.badgeReadOnly');
+            itemRow.appendChild(lvlBadge);
 
             const rmBusy = state.fsGrantBusyKey === `${p.id}:remove:${grantPath}`;
             const rmBtn = doc.createElement('button');
@@ -16474,7 +16510,7 @@
             rmBtn.appendChild(rmLbl);
             rmBtn.addEventListener('click', () => {
               if (rmBtn.disabled) return;
-              submitFsGrantRemove(grantPath);
+              submitFsGrantRemove(grantPath, 'all');
             });
             itemRow.appendChild(rmBtn);
             listWrap.appendChild(itemRow);
@@ -19007,6 +19043,307 @@
       return false;
     }
 
+    let activeWsPermPromptCleanup = null;
+
+    function computeWorkspaceLevelFromGrants(targetPath, readPaths = [], writePaths = []) {
+      const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const tNorm = norm(targetPath);
+      if (!tNorm) return 'none';
+      const matches = (list) => (Array.isArray(list) ? list : []).some((base) => {
+        const bNorm = norm(base);
+        if (!bNorm) return false;
+        return tNorm === bNorm || tNorm.startsWith(`${bNorm}/`);
+      });
+      if (matches(writePaths)) return 'read-write';
+      if (matches(readPaths)) return 'read-only';
+      return 'none';
+    }
+
+    function openWorkspaceAccessPrompt(req = {}) {
+      const pluginId = String(req.pluginId || '').trim();
+      const targetPath = String(req.path || '').trim();
+      const mode = req.mode === 'revoke' ? 'revoke' : 'grant';
+      const access = req.access === 'read' ? 'read' : (req.access === 'all' && mode === 'revoke' ? 'all' : 'write');
+      const reason = String(req.reason || '').trim().slice(0, 240);
+
+      if (!pluginId) {
+        return Promise.resolve({ ok: false, status: 'error', code: 'PLUGIN_ID_REQUIRED', error: 'pluginId is required' });
+      }
+      if (!targetPath || (!targetPath.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(targetPath))) {
+        return Promise.resolve({ ok: false, status: 'error', code: 'INVALID_PATH', error: t('host.fsGrants.errEmpty') });
+      }
+      if (activeWsPermPromptCleanup) {
+        return Promise.resolve({ ok: false, status: 'error', code: 'PROMPT_IN_PROGRESS', error: t('host.wsPermModal.busy') });
+      }
+
+      const meta = state.pluginMeta.get(pluginId)
+        || (Array.isArray(state.managePlugins) ? state.managePlugins.find((mp) => mp?.id === pluginId) : null)
+        || null;
+      const perms = Array.isArray(meta?.permissions) ? meta.permissions : [];
+      const trustLevel = String(meta?.trustLevel || (pluginId.startsWith('agy-daddy.') ? 'T0' : 'T1')).toUpperCase();
+      const displayName = pickLocaleText(meta?.displayName, pluginId);
+
+      if (trustLevel === 'T0' && mode === 'grant') {
+        return Promise.resolve({
+          ok: true,
+          status: 'approved',
+          access,
+          level: 'read-write',
+          reloaded: false,
+          alreadyGranted: true
+        });
+      }
+      if (meta && perms.length > 0 && !perms.includes('fs:user-files')) {
+        return Promise.resolve({
+          ok: false,
+          status: 'error',
+          code: 'PERMISSION_NOT_DECLARED',
+          error: t('host.wsPermModal.notDeclared')
+        });
+      }
+      if (!Number(state.bridgePort) || !hostToken) {
+        return Promise.resolve({
+          ok: false,
+          status: 'error',
+          code: 'HOST_BRIDGE_UNAVAILABLE',
+          error: t('host.fsGrants.errFailed', { error: 'HOST_BRIDGE_UNAVAILABLE' })
+        });
+      }
+
+      ensureDomShell();
+      if (!shadow || !doc?.createElement) {
+        return Promise.resolve({ ok: false, status: 'error', code: 'HOST_UI_UNAVAILABLE', error: 'Host UI unavailable' });
+      }
+
+      return new Promise((resolve) => {
+        let settled = false;
+        let submitting = false;
+
+        const backdrop = doc.createElement('div');
+        backdrop.id = 'agy-ws-perm-modal-backdrop';
+        backdrop.className = 'ag-modal-backdrop ag-ws-perm-backdrop';
+        backdrop.setAttribute('data-ws-perm-plugin', pluginId);
+        backdrop.setAttribute('data-ws-perm-mode', mode);
+        backdrop.setAttribute('data-ws-perm-access', access);
+
+        const dialog = doc.createElement('div');
+        dialog.id = 'agy-ws-perm-modal';
+        dialog.className = 'ag-ws-perm-dialog';
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-modal', 'true');
+        const titleKey = mode === 'revoke'
+          ? (access === 'write' ? 'host.wsPermModal.titleRevokeWrite' : 'host.wsPermModal.titleRevokeAll')
+          : (access === 'read' ? 'host.wsPermModal.titleRead' : 'host.wsPermModal.titleWrite');
+        dialog.setAttribute('aria-label', t(titleKey));
+
+        const head = doc.createElement('div');
+        head.className = 'ag-ws-perm-head';
+        const titleEl = doc.createElement('div');
+        titleEl.className = 'ag-ws-perm-title';
+        titleEl.textContent = t(titleKey);
+        const closeBtn = doc.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'ag-icon-btn ag-ws-perm-close';
+        closeBtn.setAttribute('data-ws-perm-action', 'cancel');
+        closeBtn.setAttribute('aria-label', t('host.wsPermModal.cancelBtn'));
+        closeBtn.textContent = '×';
+        head.appendChild(titleEl);
+        head.appendChild(closeBtn);
+
+        const body = doc.createElement('div');
+        body.className = 'ag-ws-perm-body';
+
+        const pluginLine = doc.createElement('div');
+        pluginLine.className = 'ag-ws-perm-meta';
+        pluginLine.textContent = t('host.wsPermModal.pluginLine', { name: displayName, id: pluginId, trust: trustLevel });
+        body.appendChild(pluginLine);
+
+        const scopeDesc = doc.createElement('div');
+        scopeDesc.className = 'ag-ws-perm-desc';
+        const descKey = mode === 'revoke'
+          ? (access === 'write' ? 'host.wsPermModal.descRevokeWrite' : 'host.wsPermModal.descRevokeAll')
+          : (access === 'read' ? 'host.wsPermModal.descRead' : 'host.wsPermModal.descWrite');
+        scopeDesc.textContent = t(descKey);
+        body.appendChild(scopeDesc);
+
+        const pathBox = doc.createElement('code');
+        pathBox.className = 'ag-ws-perm-path';
+        pathBox.textContent = targetPath;
+        body.appendChild(pathBox);
+
+        if (reason) {
+          const reasonEl = doc.createElement('div');
+          reasonEl.className = 'ag-ws-perm-reason';
+          reasonEl.textContent = reason;
+          body.appendChild(reasonEl);
+        }
+
+        const errEl = doc.createElement('div');
+        errEl.className = 'ag-fs-grants-error';
+        errEl.setAttribute('role', 'alert');
+        errEl.style.display = 'none';
+        body.appendChild(errEl);
+
+        const actions = doc.createElement('div');
+        actions.className = 'ag-ws-perm-actions';
+
+        const cancelBtn = doc.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'ag-btn';
+        cancelBtn.setAttribute('data-ws-perm-action', 'cancel');
+        cancelBtn.textContent = t('host.wsPermModal.cancelBtn');
+
+        const denyBtn = doc.createElement('button');
+        denyBtn.type = 'button';
+        denyBtn.className = 'ag-btn';
+        denyBtn.setAttribute('data-ws-perm-action', 'deny');
+        denyBtn.textContent = t('host.wsPermModal.denyBtn');
+
+        const approveBtn = doc.createElement('button');
+        approveBtn.type = 'button';
+        approveBtn.className = 'ag-btn ag-btn-primary';
+        approveBtn.setAttribute('data-ws-perm-action', 'approve');
+        approveBtn.textContent = mode === 'revoke'
+          ? t('host.wsPermModal.confirmRevokeBtn')
+          : (access === 'read' ? t('host.wsPermModal.approveReadBtn') : t('host.wsPermModal.approveWriteBtn'));
+
+        actions.appendChild(cancelBtn);
+        if (mode === 'grant') {
+          actions.appendChild(denyBtn);
+        }
+        actions.appendChild(approveBtn);
+
+        dialog.appendChild(head);
+        dialog.appendChild(body);
+        dialog.appendChild(actions);
+        backdrop.appendChild(dialog);
+
+        const onKeyDown = (ev) => {
+          if (ev?.key === 'Escape' && !submitting) {
+            ev.preventDefault?.();
+            finish({ ok: true, status: 'cancelled', access });
+          }
+        };
+
+        const cleanup = () => {
+          if (activeWsPermPromptCleanup === cleanup) {
+            activeWsPermPromptCleanup = null;
+          }
+          try { doc.removeEventListener('keydown', onKeyDown, true); } catch {}
+          try { backdrop.remove(); } catch {}
+        };
+        activeWsPermPromptCleanup = cleanup;
+
+        const finish = (payload) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(payload);
+        };
+
+        const syncLocalAfterGrant = (readPaths, writePaths, knownRoots) => {
+          const cleanR = Array.isArray(readPaths) ? [...readPaths] : [];
+          const cleanW = Array.isArray(writePaths) ? [...writePaths] : [];
+          upsertPluginMeta({ id: pluginId, approvedReadPaths: cleanR, approvedWritePaths: cleanW });
+          if (Array.isArray(state.managePlugins)) {
+            state.managePlugins = state.managePlugins.map((mp) => (
+              mp?.id === pluginId
+                ? {
+                    ...mp,
+                    approvedReadPaths: cleanR,
+                    approvedWritePaths: cleanW,
+                    isolationReport: mp.isolationReport && typeof mp.isolationReport === 'object'
+                      ? { ...mp.isolationReport, approvedReadPaths: cleanR, approvedWritePaths: cleanW }
+                      : mp.isolationReport
+                  }
+                : mp
+            ));
+          }
+          if (Array.isArray(knownRoots)) {
+            state.knownWorkspaceRoots = knownRoots.filter((r) => typeof r === 'string' && r.trim());
+          }
+        };
+
+        backdrop.addEventListener('click', (ev) => {
+          if (!submitting && ev?.target === backdrop) {
+            finish({ ok: true, status: 'cancelled', access });
+          }
+        });
+        closeBtn.addEventListener('click', () => {
+          if (!submitting) finish({ ok: true, status: 'cancelled', access });
+        });
+        cancelBtn.addEventListener('click', () => {
+          if (!submitting) finish({ ok: true, status: 'cancelled', access });
+        });
+        denyBtn.addEventListener('click', () => {
+          if (!submitting) finish({ ok: true, status: 'denied', access });
+        });
+        approveBtn.addEventListener('click', () => {
+          if (submitting) return;
+          submitting = true;
+          approveBtn.disabled = true;
+          denyBtn.disabled = true;
+          cancelBtn.disabled = true;
+          closeBtn.disabled = true;
+          approveBtn.textContent = mode === 'revoke'
+            ? t('host.fsGrants.removingBtn')
+            : t('host.fsGrants.addingBtn');
+          errEl.style.display = 'none';
+          void (async () => {
+            try {
+              const res = await hostBridgePost('/host/plugins/fs-grants', {
+                pluginId,
+                action: mode === 'revoke' ? 'remove' : 'add',
+                access,
+                path: targetPath,
+                confirm: true
+              });
+              if (res && res.ok) {
+                const readPaths = Array.isArray(res.readPaths) ? res.readPaths : [];
+                const writePaths = Array.isArray(res.writePaths) ? res.writePaths : (Array.isArray(res.paths) ? res.paths : []);
+                syncLocalAfterGrant(readPaths, writePaths, res.knownWorkspaceRoots);
+                const level = computeWorkspaceLevelFromGrants(targetPath, readPaths, writePaths);
+                finish({
+                  ok: true,
+                  status: 'approved',
+                  mode,
+                  access,
+                  level,
+                  readPaths,
+                  writePaths,
+                  reloaded: Boolean(res.reloaded)
+                });
+                return;
+              }
+              const errCode = res?.error || 'UNKNOWN_ERROR';
+              const errText = errCode === 'FORBIDDEN_WRITE_PATH'
+                ? t('host.fsGrants.errForbidden')
+                : t('host.fsGrants.errFailed', { error: errCode });
+              finish({
+                ok: false,
+                status: 'error',
+                code: errCode,
+                access,
+                error: errText
+              });
+            } catch (err) {
+              finish({
+                ok: false,
+                status: 'error',
+                code: 'HOST_GRANT_REQUEST_FAILED',
+                access,
+                error: t('host.fsGrants.errFailed', { error: err?.message || String(err) })
+              });
+            }
+          })();
+        });
+
+        try { doc.addEventListener('keydown', onKeyDown, true); } catch {}
+        shadow.appendChild(backdrop);
+        try { approveBtn.focus?.(); } catch {}
+      });
+    }
+
     async function openSettings(opts = {}) {
       ensureDomShell();
       if (state.settingsMode === 'closed') {
@@ -19563,6 +19900,23 @@
             val = await openSettings({
               tab: rawTab,
               pluginId: hasExplicitTarget ? (targetPid || null) : (targetPid || undefined)
+            });
+          } else if (action === 'permissions.requestWorkspaceAccess') {
+            val = await openWorkspaceAccessPrompt({
+              pluginId: pid,
+              path: typeof detail.path === 'string' ? detail.path : '',
+              access: detail.access === 'read' ? 'read' : 'write',
+              mode: 'grant',
+              reason: typeof detail.reason === 'string' ? detail.reason : ''
+            });
+          } else if (action === 'permissions.revokeWorkspaceAccess') {
+            const rawAcc = typeof detail.access === 'string' ? detail.access.trim().toLowerCase() : 'all';
+            val = await openWorkspaceAccessPrompt({
+              pluginId: pid,
+              path: typeof detail.path === 'string' ? detail.path : '',
+              access: rawAcc === 'read' || rawAcc === 'write' ? rawAcc : 'all',
+              mode: 'revoke',
+              reason: ''
             });
           } else if (action === 'dom.subscribe') {
             if (detail.pluginId) state.isolatedAnchorPlugins.add(String(detail.pluginId));
@@ -21243,6 +21597,9 @@
         }
         closeFieldModal(false);
         closeMarketplaceSourceModal(false);
+        if (typeof activeWsPermPromptCleanup === 'function') {
+          try { activeWsPermPromptCleanup(); } catch {}
+        }
         state.recordingShortcutKey = null;
         if (lightDomStyleEl?.remove) lightDomStyleEl.remove();
         lightDomStyleEl = null;

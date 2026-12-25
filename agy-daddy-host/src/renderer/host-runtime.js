@@ -1000,6 +1000,7 @@
         world: rawMeta.world || prev.world || 'isolated',
         enabled: rawMeta.enabled !== undefined ? rawMeta.enabled !== false : (prev.enabled !== false),
         active: rawMeta.active !== undefined ? Boolean(rawMeta.active) : (prev.active !== false),
+        hasMain: rawMeta.hasMain !== undefined ? Boolean(rawMeta.hasMain) : prev.hasMain,
         hasRenderer: rawMeta.hasRenderer !== undefined ? Boolean(rawMeta.hasRenderer) : prev.hasRenderer,
         rendererMounted: rawMeta.rendererMounted !== undefined ? Boolean(rawMeta.rendererMounted) : Boolean(prev.rendererMounted),
         hasNative: rawMeta.hasNative !== undefined ? Boolean(rawMeta.hasNative) : Boolean(prev.hasNative),
@@ -6310,10 +6311,22 @@
       return state.anchorsRegistry || { anchors: {} };
     }
 
-    function probeHealthAnchors(registryOverride = null) {
+    const SETTINGS_ON_DEMAND_ANCHORS = new Set(['settings.dialog', 'settings.nav', 'settings.content']);
+
+    function getAnchorPresence(anchorName, registryOverride = null) {
+      const reg = registryOverride || getActiveHealthAnchorsRegistry();
+      const raw = reg?.anchors?.[anchorName]?.presence ?? state.anchorsRegistry?.anchors?.[anchorName]?.presence;
+      return raw === 'on-demand' ? 'on-demand' : 'always';
+    }
+
+    function probeHealthAnchors(registryOverride = null, settingsExpectedOverride = undefined) {
       const reg = registryOverride || getActiveHealthAnchorsRegistry();
       const names = Object.keys(reg.anchors || {});
+      const settingsExpected = settingsExpectedOverride !== undefined
+        ? Boolean(settingsExpectedOverride)
+        : isSettingsExpectedInDom();
       const items = names.map((name) => {
+        const presence = getAnchorPresence(name, reg);
         const selectors = resolveAnchorSelectors(name, reg);
         let matchedSelector = null;
         if (doc && typeof doc.querySelectorAll === 'function') {
@@ -6337,17 +6350,36 @@
             } catch {}
           }
         }
+        let status = 'missing';
+        if (matchedSelector) {
+          status = 'ok';
+        } else if (presence === 'on-demand' && !(settingsExpected && SETTINGS_ON_DEMAND_ANCHORS.has(name))) {
+          status = 'inactive';
+        }
         return {
           name,
-          status: matchedSelector ? 'ok' : 'missing',
+          presence,
+          status,
           matchedSelector
         };
       });
       const healthyCount = items.filter((item) => item.status === 'ok').length;
+      const missingCount = items.filter((item) => item.status === 'missing').length;
+      const inactiveCount = items.filter((item) => item.status === 'inactive').length;
+      const alwaysItems = items.filter((item) => item.presence === 'always');
+      const onDemandItems = items.filter((item) => item.presence === 'on-demand');
       return {
         total: items.length,
         healthyCount,
-        missingCount: items.length - healthyCount,
+        missingCount,
+        inactiveCount,
+        alwaysTotal: alwaysItems.length,
+        alwaysHealthyCount: alwaysItems.filter((item) => item.status === 'ok').length,
+        alwaysMissingCount: alwaysItems.filter((item) => item.status === 'missing').length,
+        onDemandTotal: onDemandItems.length,
+        onDemandActiveCount: onDemandItems.filter((item) => item.status === 'ok').length,
+        onDemandInactiveCount: onDemandItems.filter((item) => item.status === 'inactive').length,
+        onDemandMissingCount: onDemandItems.filter((item) => item.status === 'missing').length,
         items
       };
     }
@@ -17911,14 +17943,28 @@
         ...state.metrics.keys(),
         ...state.pluginMeta.keys()
       ])).sort();
-      const isPluginMountedInRenderer = (id) => {
-        if (state.rendererErrors.has(id)) return false;
-        if (state.pluginInstances.has(id) || state.isolatedPlugins.has(id)) return true;
+      const isPluginMounted = (id) => {
+        const metric = getMetric(id);
         const meta = state.pluginMeta.get(id);
+        const crashes = Math.max(metric.crashes, Number(meta?.health?.crashesInWindow || 0));
+        if (crashes >= 3 || Boolean(meta?.health?.circuitOpen)) return false;
         if (meta?.enabled === false) return false;
+        if (meta?.installHealth && meta.installHealth.status !== 'ok') return false;
+        if (meta?.health?.lastErrorCode === 'INSTALL_PATH_MISSING') return false;
+        if (state.rendererErrors.has(id)) return false;
+        if (meta?.health?.lastErrorStage === 'renderer' && meta?.health?.lastError) return false;
+        // 无前端渲染入口的纯后端/声明式插件：后端激活且无错即视为正常挂载运转
+        if (meta && meta.hasRenderer === false) {
+          return meta.active !== false;
+        }
+        // 含后端入口的双端插件需同时保证后端处于激活状态
+        if (meta && meta.hasMain === true && meta.active === false) {
+          return false;
+        }
+        if (state.pluginInstances.has(id) || state.isolatedPlugins.has(id)) return true;
         return Boolean(meta?.rendererMounted);
       };
-      const mountedCount = knownIds.filter((id) => isPluginMountedInRenderer(id)).length;
+      const mountedCount = knownIds.filter((id) => isPluginMounted(id)).length;
       const visibleIds = queryLower
         ? knownIds.filter((id) => {
           const meta = state.pluginMeta.get(id);
@@ -17927,8 +17973,24 @@
         : knownIds;
 
       const anchorNames = Object.keys(state.anchorsRegistry?.anchors || {});
-      const results = anchorNames.map((name) => ({ name, hit: Boolean(queryAnchor(name)) }));
+      const settingsExpected = isSettingsExpectedInDom();
+      const results = anchorNames.map((name) => {
+        const presence = getAnchorPresence(name, state.anchorsRegistry);
+        const hit = Boolean(queryAnchor(name));
+        let status = 'missing';
+        if (hit) {
+          status = 'ok';
+        } else if (presence === 'on-demand' && !(settingsExpected && SETTINGS_ON_DEMAND_ANCHORS.has(name))) {
+          status = 'inactive';
+        }
+        return { name, presence, hit, status };
+      });
       const matchedCount = results.filter((r) => r.hit).length;
+      const alwaysResults = results.filter((r) => r.presence === 'always');
+      const onDemandResults = results.filter((r) => r.presence === 'on-demand');
+      const alwaysMatchedCount = alwaysResults.filter((r) => r.hit).length;
+      const onDemandActiveCount = onDemandResults.filter((r) => r.hit).length;
+      const hasSplitAnchors = onDemandResults.length > 0;
       const visibleAnchors = queryLower
         ? results.filter((r) => r.name.toLowerCase().includes(queryLower))
         : results;
@@ -17966,13 +18028,33 @@
       sDesc.id = 'agy-diagnostics-export-status';
       sDesc.className = 'ag-sv-row-desc';
       if (state.diagnosticsExportInfo?.path) {
-        sDesc.textContent = t('host.diag.summaryWithExport', { mounted: mountedCount, total: knownIds.length, matched: matchedCount, anchors: results.length, path: state.diagnosticsExportInfo.path });
+        sDesc.textContent = hasSplitAnchors
+          ? t('host.diag.summaryWithExportSplit', {
+              mounted: mountedCount,
+              total: knownIds.length,
+              alwaysMatched: alwaysMatchedCount,
+              alwaysTotal: alwaysResults.length,
+              onDemandActive: onDemandActiveCount,
+              onDemandTotal: onDemandResults.length,
+              path: state.diagnosticsExportInfo.path
+            })
+          : t('host.diag.summaryWithExport', { mounted: mountedCount, total: knownIds.length, matched: matchedCount, anchors: results.length, path: state.diagnosticsExportInfo.path });
       } else {
         const extraStatus = [
           inactiveEnabledCount > 0 ? t('host.diag.inactiveCount', { count: inactiveEnabledCount }) : '',
           circuitOpenCount > 0 ? t('host.diag.circuitOpenCount', { count: circuitOpenCount }) : ''
         ].filter(Boolean).join(' · ');
-        sDesc.textContent = t('host.diag.summaryStatus', { mounted: mountedCount, total: knownIds.length, matched: matchedCount, anchors: results.length, extra: extraStatus ? ` · ${extraStatus}` : '' });
+        sDesc.textContent = hasSplitAnchors
+          ? t('host.diag.summaryStatusSplit', {
+              mounted: mountedCount,
+              total: knownIds.length,
+              alwaysMatched: alwaysMatchedCount,
+              alwaysTotal: alwaysResults.length,
+              onDemandActive: onDemandActiveCount,
+              onDemandTotal: onDemandResults.length,
+              extra: extraStatus ? ` · ${extraStatus}` : ''
+            })
+          : t('host.diag.summaryStatus', { mounted: mountedCount, total: knownIds.length, matched: matchedCount, anchors: results.length, extra: extraStatus ? ` · ${extraStatus}` : '' });
       }
       sInfo.appendChild(sTitle);
       sInfo.appendChild(sDesc);
@@ -18046,7 +18128,10 @@
           nameLine.textContent = pickLocaleText(meta?.displayName, id);
           const textSpan = doc.createElement('span');
           textSpan.className = 'ag-sv-row-desc';
-          textSpan.textContent = `${id} · mount=${metric.mountMs}ms · obs=${metric.observerMs || 0}ms · timers=${metric.timersCount} · crashes=${crashes}${errText ? ` · ${errText}` : ''}`;
+          const isBackendOnly = meta?.hasRenderer === false;
+          textSpan.textContent = isBackendOnly
+            ? `${id} · ${t('host.diag.backendOnlyTag')} · crashes=${crashes}${errText ? ` · ${errText}` : ''}`
+            : `${id} · mount=${metric.mountMs}ms · obs=${metric.observerMs || 0}ms · timers=${metric.timersCount} · crashes=${crashes}${errText ? ` · ${errText}` : ''}`;
           info.appendChild(nameLine);
           info.appendChild(textSpan);
           row.appendChild(info);
@@ -18085,7 +18170,9 @@
           } else {
             const okChip = doc.createElement('span');
             okChip.className = 'ag-chip';
-            okChip.textContent = isPluginMountedInRenderer(id) ? t('host.diag.healthyChip') : t('host.diag.unmountedChip');
+            const mountedNow = isPluginMounted(id);
+            okChip.setAttribute('data-tone', mountedNow ? 'accent' : 'warn');
+            okChip.textContent = mountedNow ? t('host.diag.healthyChip') : t('host.diag.unmountedChip');
             right.appendChild(okChip);
           }
           if (isMissingPath && bestRepair && hasBridge) {
@@ -18164,7 +18251,14 @@
 
       const anchorSub = doc.createElement('div');
       anchorSub.className = 'ag-diag-subhead';
-      anchorSub.textContent = t('host.diag.anchorSubhead', { matched: matchedCount, total: results.length });
+      anchorSub.textContent = hasSplitAnchors
+        ? t('host.diag.anchorSubheadSplit', {
+            alwaysMatched: alwaysMatchedCount,
+            alwaysTotal: alwaysResults.length,
+            onDemandActive: onDemandActiveCount,
+            onDemandTotal: onDemandResults.length
+          })
+        : t('host.diag.anchorSubhead', { matched: matchedCount, total: results.length });
       detailBody.appendChild(anchorSub);
 
       const anchorWrap = doc.createElement('div');
@@ -18181,15 +18275,36 @@
           const cell = doc.createElement('div');
           cell.className = 'ag-anchor-item';
           cell.setAttribute('data-anchor-name', r.name);
+          cell.setAttribute('data-anchor-presence', r.presence);
+          cell.setAttribute('data-anchor-status', r.status);
           cell.setAttribute('data-anchor-matched', r.hit ? 'true' : 'false');
+          const nameWrap = doc.createElement('div');
+          nameWrap.className = 'ag-anchor-meta';
           const nameEl = doc.createElement('span');
           nameEl.className = 'ag-anchor-name';
           nameEl.textContent = r.name;
+          nameWrap.appendChild(nameEl);
+          if (hasSplitAnchors) {
+            const kindEl = doc.createElement('span');
+            kindEl.className = 'ag-anchor-kind';
+            kindEl.textContent = r.presence === 'on-demand'
+              ? t('host.diag.anchorKindOnDemand')
+              : t('host.diag.anchorKindAlways');
+            nameWrap.appendChild(kindEl);
+          }
           const statusChip = doc.createElement('span');
           statusChip.className = 'ag-chip';
-          statusChip.setAttribute('data-tone', r.hit ? 'accent' : 'warn');
-          statusChip.textContent = r.hit ? t('host.diag.anchorHit') : t('host.diag.anchorMiss');
-          cell.appendChild(nameEl);
+          if (r.status === 'ok') {
+            statusChip.setAttribute('data-tone', 'accent');
+            statusChip.textContent = t('host.diag.anchorHit');
+          } else if (r.status === 'inactive') {
+            statusChip.setAttribute('data-tone', 'muted');
+            statusChip.textContent = t('host.diag.anchorInactive');
+          } else {
+            statusChip.setAttribute('data-tone', 'warn');
+            statusChip.textContent = t('host.diag.anchorMiss');
+          }
+          cell.appendChild(nameWrap);
           cell.appendChild(statusChip);
           grid.appendChild(cell);
         }
@@ -18223,10 +18338,11 @@
       const rows = names.map((name) => {
         const live = liveByName.get(name) || null;
         const remote = remoteByName.get(name) || null;
-        const status = live ? live.status : (remote?.status || 'missing');
+        const presence = live?.presence || remote?.presence || getAnchorPresence(name);
+        const status = live ? live.status : (remote?.status || (presence === 'on-demand' ? 'inactive' : 'missing'));
         const matchedSelector = live ? live.matchedSelector : (remote?.matchedSelector || null);
         const affectedPlugins = Array.isArray(remote?.affectedPlugins) ? remote.affectedPlugins : [];
-        return { name, status, matchedSelector, affectedPlugins };
+        return { name, presence, status, matchedSelector, affectedPlugins };
       });
       if (!queryLower) return rows;
       return rows.filter((row) => `${row.name} ${row.matchedSelector || ''} ${row.affectedPlugins.join(' ')}`.toLowerCase().includes(queryLower));
@@ -18249,11 +18365,17 @@
         const enabled = remote ? Boolean(remote.enabled) : (meta?.enabled !== false);
         const nodeState = remote?.nodeState || (enabled ? (meta?.active === false ? 'inactive' : 'not_applicable') : 'disabled');
         const localMounted = state.pluginInstances.has(id) || state.isolatedPlugins.has(id);
+        const hasRenderer = remote?.hasRenderer !== undefined ? Boolean(remote.hasRenderer) : meta?.hasRenderer;
         const rendererMounted = localErr
           ? false
           : (localMounted ? true : Boolean(remote?.rendererMounted));
         const lastError = localErr?.message || remote?.lastError || meta?.health?.lastError || null;
         const lastErrorStack = localErr?.stack || remote?.lastErrorStack || meta?.health?.lastErrorStack || null;
+        const mounted = typeof remote?.mounted === 'boolean' && !localErr
+          ? (localMounted ? true : remote.mounted)
+          : (enabled && !lastError && nodeState !== 'error'
+              ? (hasRenderer === false ? nodeState === 'active' : rendererMounted)
+              : false);
         const affectedByMissingAnchors = Array.isArray(remote?.affectedByMissingAnchors)
           ? remote.affectedByMissingAnchors
           : [];
@@ -18262,6 +18384,8 @@
           name: remote?.name || pickLocaleText(meta?.displayName, id),
           enabled,
           nodeState,
+          hasRenderer,
+          mounted,
           rendererMounted,
           lastError,
           lastErrorStack,
@@ -18423,7 +18547,7 @@
       // 2. 页面锚点检测表
       const anchorRows = buildMergedAnchorRows(health, queryLower);
       const healthyAnchors = anchorRows.filter((r) => r.status === 'ok').length;
-      const missingAnchorsCount = anchorRows.length - healthyAnchors;
+      const missingAnchorsCount = anchorRows.filter((r) => r.status === 'missing').length;
       const probeSourceLabel = health?.injection?.probeSource === 'static' ? t('host.safeMode.probeStatic') : t('host.safeMode.probeLive');
 
       const anchorSection = createSectionBlock(
@@ -18461,6 +18585,7 @@
         for (const row of anchorRows) {
           const tr = doc.createElement('tr');
           tr.setAttribute('data-anchor-name', row.name);
+          tr.setAttribute('data-anchor-presence', row.presence || 'always');
           tr.setAttribute('data-anchor-status', row.status);
 
           const tdName = doc.createElement('td');
@@ -18470,13 +18595,21 @@
           const tdStatus = doc.createElement('td');
           const sChip = doc.createElement('span');
           sChip.className = 'ag-chip';
-          sChip.setAttribute('data-tone', row.status === 'ok' ? 'accent' : 'danger');
-          sChip.textContent = row.status === 'ok' ? t('host.safeMode.anchorOk') : t('host.safeMode.anchorMissing');
+          if (row.status === 'ok') {
+            sChip.setAttribute('data-tone', 'accent');
+            sChip.textContent = t('host.safeMode.anchorOk');
+          } else if (row.status === 'inactive') {
+            sChip.setAttribute('data-tone', 'muted');
+            sChip.textContent = t('host.diag.anchorInactive');
+          } else {
+            sChip.setAttribute('data-tone', 'danger');
+            sChip.textContent = t('host.safeMode.anchorMissing');
+          }
           tdStatus.appendChild(sChip);
 
           const tdSel = doc.createElement('td');
           tdSel.className = 'ag-sm-mono';
-          tdSel.textContent = row.matchedSelector || t('host.safeMode.unmatched');
+          tdSel.textContent = row.matchedSelector || (row.status === 'inactive' ? t('host.diag.anchorInactive') : t('host.safeMode.unmatched'));
 
           const tdAffected = doc.createElement('td');
           tdAffected.textContent = row.affectedPlugins.length > 0 ? row.affectedPlugins.join(', ') : '—';
@@ -18543,8 +18676,13 @@
           nodeChip.textContent = t('host.safeMode.backendStatus', { status: nodeStateLabels[p.nodeState] || p.nodeState });
           const renChip = doc.createElement('span');
           renChip.className = 'ag-chip';
-          renChip.setAttribute('data-tone', p.rendererMounted ? 'accent' : (p.enabled ? 'warn' : 'muted'));
-          renChip.textContent = t('host.safeMode.uiStatus', { status: p.rendererMounted ? t('host.safeMode.uiMounted') : t('host.safeMode.uiUnmounted') });
+          const isMountedRow = typeof p.mounted === 'boolean' ? p.mounted : Boolean(p.rendererMounted);
+          renChip.setAttribute('data-tone', isMountedRow ? 'accent' : (p.enabled ? 'warn' : 'muted'));
+          renChip.textContent = t('host.safeMode.uiStatus', {
+            status: isMountedRow
+              ? (p.hasRenderer === false ? t('host.diag.backendOnlyTag') : t('host.safeMode.uiMounted'))
+              : t('host.safeMode.uiUnmounted')
+          });
           chips.appendChild(nodeChip);
           chips.appendChild(renChip);
 

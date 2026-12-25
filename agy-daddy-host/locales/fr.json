@@ -1413,5 +1413,19 @@
   "host.fsGrants.addedToast": "Accès lecture/écriture accordé au workspace : {path}",
   "host.fsGrants.addedReloadedToast": "Accès accordé et plugin rechargé : {path}",
   "host.fsGrants.removedToast": "Accès au workspace révoqué : {path}",
-  "host.fsGrants.removedReloadedToast": "Accès révoqué et plugin rechargé : {path}"
+  "host.fsGrants.removedReloadedToast": "Accès révoqué et plugin rechargé : {path}",
+  "host.diag.summaryWithExportSplit": "Montés {mounted}/{total} · Ancres permanentes {alwaysMatched}/{alwaysTotal} · Vues à la demande {onDemandActive}/{onDemandTotal} · Dernier export : {path}",
+  "host.diag.summaryStatusSplit": "Montés {mounted}/{total} · Ancres permanentes {alwaysMatched}/{alwaysTotal} · Vues à la demande {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "Backend uniquement",
+  "host.diag.anchorSubheadSplit": "État des ancres hôte (Permanentes {alwaysMatched}/{alwaysTotal} · À la demande {onDemandActive}/{onDemandTotal})",
+  "host.diag.anchorKindAlways": "Permanente",
+  "host.diag.anchorKindOnDemand": "À la demande",
+  "host.diag.anchorInactive": "Vue fermée",
+  "diag.inj.badgeSummarySplit": "Permanentes {alwaysHealthy}/{alwaysTotal} · À la demande {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "Type",
+  "diag.inj.kindAlways": "Permanente",
+  "diag.inj.kindOnDemand": "À la demande",
+  "diag.inj.statusInactive": "Inactif",
+  "diag.inj.unopened": "Vue non ouverte",
+  "diag.plugins.mountedBackendOnly": "Monté (Backend)"
 }

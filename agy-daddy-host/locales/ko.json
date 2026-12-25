@@ -1413,5 +1413,19 @@
   "host.fsGrants.addedToast": "워크스페이스 읽기/쓰기 권한을 부여했습니다: {path}",
   "host.fsGrants.addedReloadedToast": "워크스페이스 권한을 부여하고 플러그인을 다시 로드했습니다: {path}",
   "host.fsGrants.removedToast": "워크스페이스 권한을 철회했습니다: {path}",
-  "host.fsGrants.removedReloadedToast": "워크스페이스 권한을 철회하고 플러그인을 다시 로드했습니다: {path}"
+  "host.fsGrants.removedReloadedToast": "워크스페이스 권한을 철회하고 플러그인을 다시 로드했습니다: {path}",
+  "host.diag.summaryWithExportSplit": "마운트됨 {mounted}/{total} · 상시 앵커 {alwaysMatched}/{alwaysTotal} · 온디맨드 뷰 {onDemandActive}/{onDemandTotal} · 최근 내보내기: {path}",
+  "host.diag.summaryStatusSplit": "마운트됨 {mounted}/{total} · 상시 앵커 {alwaysMatched}/{alwaysTotal} · 온디맨드 뷰 {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "백엔드 전용",
+  "host.diag.anchorSubheadSplit": "호스트 앵커 상태 (상시 {alwaysMatched}/{alwaysTotal} · 온디맨드 {onDemandActive}/{onDemandTotal})",
+  "host.diag.anchorKindAlways": "상시",
+  "host.diag.anchorKindOnDemand": "온디맨드",
+  "host.diag.anchorInactive": "뷰 닫힘",
+  "diag.inj.badgeSummarySplit": "상시 {alwaysHealthy}/{alwaysTotal} · 온디맨드 {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "유형",
+  "diag.inj.kindAlways": "상시",
+  "diag.inj.kindOnDemand": "온디맨드",
+  "diag.inj.statusInactive": "비활성",
+  "diag.inj.unopened": "뷰 열리지 않음",
+  "diag.plugins.mountedBackendOnly": "마운트됨 (백엔드)"
 }

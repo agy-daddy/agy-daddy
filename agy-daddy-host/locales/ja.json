@@ -1413,5 +1413,19 @@
   "host.fsGrants.addedToast": "ワークスペースの読み書き権限を付与しました：{path}",
   "host.fsGrants.addedReloadedToast": "ワークスペース権限を付与しプラグインを再読み込みしました：{path}",
   "host.fsGrants.removedToast": "ワークスペースの読み書き権限を解除しました：{path}",
-  "host.fsGrants.removedReloadedToast": "ワークスペース権限を解除しプラグインを再読み込みしました：{path}"
+  "host.fsGrants.removedReloadedToast": "ワークスペース権限を解除しプラグインを再読み込みしました：{path}",
+  "host.diag.summaryWithExportSplit": "マウント済 {mounted}/{total} · 常駐アンカー {alwaysMatched}/{alwaysTotal} · オンデマンド {onDemandActive}/{onDemandTotal} · 最終出力：{path}",
+  "host.diag.summaryStatusSplit": "マウント済 {mounted}/{total} · 常駐アンカー {alwaysMatched}/{alwaysTotal} · オンデマンド {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "バックエンド専用",
+  "host.diag.anchorSubheadSplit": "ホストアンカー状態（常駐 {alwaysMatched}/{alwaysTotal} · オンデマンド {onDemandActive}/{onDemandTotal}）",
+  "host.diag.anchorKindAlways": "常駐",
+  "host.diag.anchorKindOnDemand": "オンデマンド",
+  "host.diag.anchorInactive": "未表示",
+  "diag.inj.badgeSummarySplit": "常駐 {alwaysHealthy}/{alwaysTotal} · オンデマンド {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "種類",
+  "diag.inj.kindAlways": "常駐",
+  "diag.inj.kindOnDemand": "オンデマンド",
+  "diag.inj.statusInactive": "未表示",
+  "diag.inj.unopened": "ビュー未表示",
+  "diag.plugins.mountedBackendOnly": "マウント済（バックエンド）"
 }

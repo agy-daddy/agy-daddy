@@ -1413,5 +1413,19 @@
   "host.fsGrants.addedToast": "已授權讀寫工作區目錄：{path}",
   "host.fsGrants.addedReloadedToast": "已授權讀寫工作區目錄並熱重載插件：{path}",
   "host.fsGrants.removedToast": "已撤銷工作區目錄授權：{path}",
-  "host.fsGrants.removedReloadedToast": "已撤銷工作區目錄授權並熱重載插件：{path}"
+  "host.fsGrants.removedReloadedToast": "已撤銷工作區目錄授權並熱重載插件：{path}",
+  "host.diag.summaryWithExportSplit": "已掛載 {mounted}/{total} · 常駐錨點 {alwaysMatched}/{alwaysTotal} 命中 · 按需視圖 {onDemandActive}/{onDemandTotal} 已啟用 · 最近匯出：{path}",
+  "host.diag.summaryStatusSplit": "已掛載 {mounted}/{total} · 常駐錨點 {alwaysMatched}/{alwaysTotal} 命中 · 按需視圖 {onDemandActive}/{onDemandTotal} 已啟用{extra}",
+  "host.diag.backendOnlyTag": "僅後端執行",
+  "host.diag.anchorSubheadSplit": "宿主錨點狀態（常駐 {alwaysMatched}/{alwaysTotal} 命中 · 按需視圖 {onDemandActive}/{onDemandTotal} 已啟用）",
+  "host.diag.anchorKindAlways": "常駐",
+  "host.diag.anchorKindOnDemand": "按需",
+  "host.diag.anchorInactive": "按需未開啟",
+  "diag.inj.badgeSummarySplit": "常駐錨點 {alwaysHealthy}/{alwaysTotal} · 按需視圖 {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "類型",
+  "diag.inj.kindAlways": "常駐",
+  "diag.inj.kindOnDemand": "按需視圖",
+  "diag.inj.statusInactive": "按需未開啟",
+  "diag.inj.unopened": "視圖未開啟",
+  "diag.plugins.mountedBackendOnly": "已掛載（僅後端）"
 }

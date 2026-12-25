@@ -1413,5 +1413,19 @@
   "host.fsGrants.addedToast": "Granted read/write access to workspace: {path}",
   "host.fsGrants.addedReloadedToast": "Granted workspace access and reloaded plugin: {path}",
   "host.fsGrants.removedToast": "Revoked workspace access: {path}",
-  "host.fsGrants.removedReloadedToast": "Revoked workspace access and reloaded plugin: {path}"
+  "host.fsGrants.removedReloadedToast": "Revoked workspace access and reloaded plugin: {path}",
+  "host.diag.summaryWithExportSplit": "Mounted {mounted}/{total} · Always-on anchors {alwaysMatched}/{alwaysTotal} · On-demand views {onDemandActive}/{onDemandTotal} · Last export: {path}",
+  "host.diag.summaryStatusSplit": "Mounted {mounted}/{total} · Always-on anchors {alwaysMatched}/{alwaysTotal} · On-demand views {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "Backend-only",
+  "host.diag.anchorSubheadSplit": "Host Anchor Status (Always-on {alwaysMatched}/{alwaysTotal} · On-demand {onDemandActive}/{onDemandTotal})",
+  "host.diag.anchorKindAlways": "Always-on",
+  "host.diag.anchorKindOnDemand": "On-demand",
+  "host.diag.anchorInactive": "View closed",
+  "diag.inj.badgeSummarySplit": "Always-on {alwaysHealthy}/{alwaysTotal} · On-demand {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "Type",
+  "diag.inj.kindAlways": "Always-on",
+  "diag.inj.kindOnDemand": "On-demand",
+  "diag.inj.statusInactive": "Inactive",
+  "diag.inj.unopened": "View not open",
+  "diag.plugins.mountedBackendOnly": "Mounted (Backend)"
 }

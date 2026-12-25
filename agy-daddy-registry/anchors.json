@@ -4,6 +4,7 @@
   "anchors": {
     "topbar.rightCluster": {
       "description": "顶栏右上角插件胶囊挂载容器",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.0.0",
@@ -26,6 +27,7 @@
     },
     "composer.root": {
       "description": "对话输入框根容器与底部操作区",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.0.0",
@@ -39,6 +41,7 @@
     },
     "composer.editor": {
       "description": "Lexical / contenteditable 文本编辑器",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.0.0",
@@ -58,6 +61,7 @@
     },
     "composer.sendButton": {
       "description": "发送或中断生成按钮",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.41.0",
@@ -99,6 +103,7 @@
     },
     "chat.scrollViewport": {
       "description": "对话主滚动视口",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.0.0",
@@ -110,6 +115,7 @@
     },
     "chat.messageList": {
       "description": "对话消息流容器",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.0.0",
@@ -123,6 +129,7 @@
     },
     "chat.thinkingTrigger": {
       "description": "思考过程折叠触发器",
+      "presence": "on-demand",
       "versions": [
         {
           "range": ">=2.0.0",
@@ -135,6 +142,7 @@
     },
     "chat.actionButtons": {
       "description": "对话步骤中的确认与命令执行区域",
+      "presence": "on-demand",
       "versions": [
         {
           "range": ">=2.41.0",
@@ -156,6 +164,7 @@
     },
     "sidebar.conversationRows": {
       "description": "左侧会话列表行元素",
+      "presence": "on-demand",
       "versions": [
         {
           "range": ">=2.41.0",
@@ -188,6 +197,7 @@
     },
     "sidebar.root": {
       "description": "左侧边栏根节点",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.42.0",
@@ -257,6 +267,7 @@
     },
     "fileViewer.header": {
       "description": "右侧边栏文件查看器标题栏",
+      "presence": "on-demand",
       "versions": [
         {
           "range": ">=2.42.0",
@@ -290,6 +301,7 @@
     },
     "settings.dialog": {
       "description": "Antigravity 原生设置弹窗根容器",
+      "presence": "on-demand",
       "versions": [
         {
           "range": ">=2.42.0",
@@ -341,6 +353,7 @@
     },
     "settings.nav": {
       "description": "Antigravity 原生设置弹窗左侧导航菜单",
+      "presence": "on-demand",
       "versions": [
         {
           "range": ">=2.0.0",
@@ -356,6 +369,7 @@
     },
     "settings.content": {
       "description": "Antigravity 原生设置弹窗右侧内容面板",
+      "presence": "on-demand",
       "versions": [
         {
           "range": ">=2.42.0",
@@ -393,6 +407,7 @@
     },
     "settings.openTrigger": {
       "description": "Antigravity 客户端打开设置的触发按钮",
+      "presence": "always",
       "versions": [
         {
           "range": ">=2.0.0",

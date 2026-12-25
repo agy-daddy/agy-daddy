@@ -1413,5 +1413,19 @@
   "host.fsGrants.addedToast": "Acesso de leitura/escrita concedido ao workspace: {path}",
   "host.fsGrants.addedReloadedToast": "Acesso concedido e plugin recarregado: {path}",
   "host.fsGrants.removedToast": "Acesso ao workspace revogado: {path}",
-  "host.fsGrants.removedReloadedToast": "Acesso revocado e plugin recarregado: {path}"
+  "host.fsGrants.removedReloadedToast": "Acesso revocado e plugin recarregado: {path}",
+  "host.diag.summaryWithExportSplit": "Montados {mounted}/{total} · Âncoras fixas {alwaysMatched}/{alwaysTotal} · Vistas sob demanda {onDemandActive}/{onDemandTotal} · Última exportação: {path}",
+  "host.diag.summaryStatusSplit": "Montados {mounted}/{total} · Âncoras fixas {alwaysMatched}/{alwaysTotal} · Vistas sob demanda {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "Somente backend",
+  "host.diag.anchorSubheadSplit": "Estado das âncoras do host (Fixas {alwaysMatched}/{alwaysTotal} · Sob demanda {onDemandActive}/{onDemandTotal})",
+  "host.diag.anchorKindAlways": "Fixa",
+  "host.diag.anchorKindOnDemand": "Sob demanda",
+  "host.diag.anchorInactive": "Vista fechada",
+  "diag.inj.badgeSummarySplit": "Fixas {alwaysHealthy}/{alwaysTotal} · Sob demanda {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "Tipo",
+  "diag.inj.kindAlways": "Fixa",
+  "diag.inj.kindOnDemand": "Sob demanda",
+  "diag.inj.statusInactive": "Inativa",
+  "diag.inj.unopened": "Vista não aberta",
+  "diag.plugins.mountedBackendOnly": "Montado (Backend)"
 }

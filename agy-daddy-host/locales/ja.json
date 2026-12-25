@@ -1431,5 +1431,18 @@
   "host.wsPermModal.denyBtn": "拒否",
   "host.wsPermModal.cancelBtn": "キャンセル",
   "host.wsPermModal.busy": "別のワークスペース権限確認ダイアログが開いています。",
-  "host.wsPermModal.notDeclared": "このプラグインは fs:user-files 権限を宣言していないためリクエストできません。"
+  "host.wsPermModal.notDeclared": "このプラグインは fs:user-files 権限を宣言していないためリクエストできません。",
+  "host.fsGrants.badgeNone": "未許可",
+  "host.fsGrants.autoGrantTitle": "新規ワークスペースに自動で読み書き権限を付与",
+  "host.fsGrants.autoGrantDesc": "有効にすると、今後新しく開かれたローカルワークスペースに自動で読み書き権限を付与します（保護ディレクトリを除く）。",
+  "host.fsGrants.autoGrantEnabledToast": "有効化：今後の新規ワークスペースに自動で読み書き権限が付与されます",
+  "host.fsGrants.autoGrantDisabledToast": "無効化：今後の新規ワークスペースは手動許可が必要です",
+  "host.fsGrants.grantAllBtn": "既知のワークスペースを一括許可",
+  "host.fsGrants.grantingAllBtn": "一括許可中...",
+  "host.fsGrants.grantAllToast": "既知のワークスペースすべてに読み書き権限を付与しました（計 {count} 件）",
+  "host.fsGrants.viewAllBtn": "すべてのワークスペースを表示（{count}）",
+  "host.fsGrants.previewSummary": "許可済み {granted} / 全 {total} 件（先頭 {shown} 件を表示）",
+  "host.fsGrants.allWorkspacesTitle": "すべてのワークスペース（{count}）",
+  "host.fsGrants.backToPlugin": "{name} に戻る",
+  "host.fsGrants.levelReadOnlyToast": "読み取り専用に切り替えました：{path}"
 }

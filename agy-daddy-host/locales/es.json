@@ -1431,5 +1431,18 @@
   "host.wsPermModal.denyBtn": "Rechazar",
   "host.wsPermModal.cancelBtn": "Cancelar",
   "host.wsPermModal.busy": "Ya hay una solicitud de permisos de espacio de trabajo abierta.",
-  "host.wsPermModal.notDeclared": "Este plugin no declara el permiso fs:user-files."
+  "host.wsPermModal.notDeclared": "Este plugin no declara el permiso fs:user-files.",
+  "host.fsGrants.badgeNone": "Sin acceso",
+  "host.fsGrants.autoGrantTitle": "Conceder lectura/escritura por defecto a nuevos espacios",
+  "host.fsGrants.autoGrantDesc": "Al activarlo, los nuevos espacios locales detectados recibirán permisos de lectura y escritura automáticamente (excepto carpetas protegidas).",
+  "host.fsGrants.autoGrantEnabledToast": "Activado: los futuros espacios nuevos recibirán acceso de lectura/escritura",
+  "host.fsGrants.autoGrantDisabledToast": "Desactivado: los futuros espacios nuevos requerirán autorización manual",
+  "host.fsGrants.grantAllBtn": "Autorizar todos los conocidos",
+  "host.fsGrants.grantingAllBtn": "Autorizando...",
+  "host.fsGrants.grantAllToast": "Acceso de lectura/escritura concedido a todos los espacios ({count})",
+  "host.fsGrants.viewAllBtn": "Ver todos los espacios ({count})",
+  "host.fsGrants.previewSummary": "{granted} autorizados / {total} espacios (mostrando {shown})",
+  "host.fsGrants.allWorkspacesTitle": "Todos los espacios ({count})",
+  "host.fsGrants.backToPlugin": "Volver a {name}",
+  "host.fsGrants.levelReadOnlyToast": "Cambiado a solo lectura: {path}"
 }

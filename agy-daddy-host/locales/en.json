@@ -1431,5 +1431,18 @@
   "host.wsPermModal.denyBtn": "Deny",
   "host.wsPermModal.cancelBtn": "Cancel",
   "host.wsPermModal.busy": "A workspace permission prompt is already open. Complete it first.",
-  "host.wsPermModal.notDeclared": "This plugin does not declare fs:user-files permission and cannot request workspace access."
+  "host.wsPermModal.notDeclared": "This plugin does not declare fs:user-files permission and cannot request workspace access.",
+  "host.fsGrants.badgeNone": "Unauthorized",
+  "host.fsGrants.autoGrantTitle": "Auto-grant Read & Write to new workspaces",
+  "host.fsGrants.autoGrantDesc": "When enabled, newly opened or discovered local workspaces will automatically receive read/write access for this plugin (protected system directories excluded).",
+  "host.fsGrants.autoGrantEnabledToast": "Enabled: future new workspaces will be granted read/write access automatically",
+  "host.fsGrants.autoGrantDisabledToast": "Disabled: future new workspaces will require manual authorization",
+  "host.fsGrants.grantAllBtn": "Authorize All Known Workspaces",
+  "host.fsGrants.grantingAllBtn": "Authorizing all...",
+  "host.fsGrants.grantAllToast": "Granted read/write access to all known workspaces ({count} total)",
+  "host.fsGrants.viewAllBtn": "View All Workspaces ({count})",
+  "host.fsGrants.previewSummary": "{granted} authorized / {total} workspaces (showing first {shown})",
+  "host.fsGrants.allWorkspacesTitle": "All Workspaces ({count})",
+  "host.fsGrants.backToPlugin": "Back to {name}",
+  "host.fsGrants.levelReadOnlyToast": "Switched to read-only access: {path}"
 }

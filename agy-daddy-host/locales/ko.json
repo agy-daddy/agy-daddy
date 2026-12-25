@@ -1431,5 +1431,18 @@
   "host.wsPermModal.denyBtn": "거부",
   "host.wsPermModal.cancelBtn": "취소",
   "host.wsPermModal.busy": "이미 열려 있는 작업 영역 권한 확인 창이 있습니다.",
-  "host.wsPermModal.notDeclared": "이 플러그인은 fs:user-files 권한을 선언하지 않아 작업 영역 접근을 요청할 수 없습니다."
+  "host.wsPermModal.notDeclared": "이 플러그인은 fs:user-files 권한을 선언하지 않아 작업 영역 접근을 요청할 수 없습니다.",
+  "host.fsGrants.badgeNone": "미허용",
+  "host.fsGrants.autoGrantTitle": "새 작업 영역에 기본적으로 읽기/쓰기 권한 부여",
+  "host.fsGrants.autoGrantDesc": "활성화하면 앞으로 새로 열리거나 감지되는 로컬 작업 영역에 자동으로 읽기/쓰기 권한이 부여됩니다(보호 시스템 경로 제외).",
+  "host.fsGrants.autoGrantEnabledToast": "활성화됨: 이후 새 작업 영역에 읽기/쓰기 권한이 자동 부여됩니다",
+  "host.fsGrants.autoGrantDisabledToast": "비활성화됨: 이후 새 작업 영역은 수동 승인이 필요합니다",
+  "host.fsGrants.grantAllBtn": "알려진 모든 작업 영역 일괄 승인",
+  "host.fsGrants.grantingAllBtn": "일괄 승인 중...",
+  "host.fsGrants.grantAllToast": "알려진 모든 작업 영역에 읽기/쓰기 권한을 부여했습니다(총 {count}개)",
+  "host.fsGrants.viewAllBtn": "모든 작업 영역 보기({count})",
+  "host.fsGrants.previewSummary": "승인됨 {granted} / 전체 {total}개(상위 {shown}개 표시)",
+  "host.fsGrants.allWorkspacesTitle": "모든 작업 영역({count})",
+  "host.fsGrants.backToPlugin": "{name}(으)로 돌아가기",
+  "host.fsGrants.levelReadOnlyToast": "읽기 전용 권한으로 전환됨: {path}"
 }

@@ -1352,8 +1352,25 @@ async function main(argv = process.argv.slice(2)) {
           paths: grants.writePaths,
           readPaths: grants.readPaths,
           writePaths: grants.writePaths,
+          autoGrantNewWorkspaces: daemonHelper.getPluginFsGrantPolicy(pluginId).autoGrantNewWorkspaces,
           knownWorkspaceRoots: daemonHelper.getKnownWorkspaceRoots()
         }, null, 2));
+        return;
+      }
+      if (grantAction === 'grant-all' || grantAction === 'grant-all-known') {
+        const res = await daemonHelper.grantAllKnownWorkspaces(pluginId, { reloadIfActive: false });
+        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
+        if (!res.ok) process.exitCode = 1;
+        return;
+      }
+      if (grantAction === 'auto-grant') {
+        const flagVal = String(dirArg || '').trim().toLowerCase();
+        if (flagVal !== 'on' && flagVal !== 'off' && flagVal !== 'true' && flagVal !== 'false') {
+          throw new Error('Usage: agy-daddy plugin fs-grants auto-grant <pluginId> <on|off>');
+        }
+        const enabled = flagVal === 'on' || flagVal === 'true';
+        const res = await daemonHelper.setPluginFsGrantPolicy(pluginId, { autoGrantNewWorkspaces: enabled });
+        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
         return;
       }
       if (grantAction === 'add') {

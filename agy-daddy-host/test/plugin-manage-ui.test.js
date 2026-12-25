@@ -1137,3 +1137,126 @@ test('Plugin Detail UI: T1 fs:user-files 插件提供工作区动态读写授权
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Plugin Detail UI: 读写授权预览仅显示4个工作区、支持一键授权全部/自动授权选项与全量工作区列表页切换', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-all-ui-'));
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const pluginDir = path.join(pluginsDir, 'community.ws-list-demo');
+  fs.mkdirSync(path.join(pluginDir, 'src'), { recursive: true });
+
+  const workspaces = [];
+  for (let i = 1; i <= 6; i++) {
+    const dir = path.join(root, `project-item-${i}`);
+    fs.mkdirSync(dir, { recursive: true });
+    workspaces.push(path.resolve(dir));
+  }
+
+  fs.writeFileSync(path.join(pluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.ws-list-demo',
+    publisher: 'community',
+    displayName: 'WS List Demo',
+    version: '1.0.0',
+    engines: { agyDaddy: '^1.0.0' },
+    world: 'isolated',
+    main: './src/node.js',
+    permissions: ['fs:user-files']
+  }));
+  fs.writeFileSync(path.join(pluginDir, 'src', 'node.js'), 'exports.activate = async () => {};\n');
+
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    homeDir: root,
+    workspaceRoots: workspaces,
+    retryTransientOnStart: false,
+    plugins: [{
+      id: 'community.ws-list-demo',
+      installPath: pluginDir,
+      enabled: true,
+      trustLevel: 'T1',
+      grantedPermissions: ['fs:plugin-data', 'fs:user-files']
+    }]
+  });
+
+  try {
+    const started = await daemon.start();
+    const uiDoc = createMockDocument();
+    const uiWin = { location: { href: 'https://127.0.0.1:51410/' } };
+    const uiHost = createHostRuntime({
+      document: uiDoc,
+      window: uiWin,
+      fetch: globalThis.fetch,
+      anchorsRegistry: loadAnchorsRegistry(),
+      bridgePort: started.port,
+      hostToken: daemon.bridge.hostToken,
+      locale: 'zh-CN'
+    });
+
+    try {
+      uiHost.toggleSettingsPanel(true);
+      const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
+      await waitFor(() => Boolean(shadow.querySelector('[data-plugin-detail="community.ws-list-demo"]')));
+      shadow.querySelector('[data-plugin-detail="community.ws-list-demo"]').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-plugin-fs-write-grants-card')));
+
+      // 1. 详情页列表区仅展示 4 个工作区，且展示「查看全部工作区」按钮
+      const previewRows = shadow.querySelectorAll('#agy-fs-grant-list [data-fs-ws-row]');
+      assert.equal(previewRows.length, 4);
+      const viewAllBtn = shadow.querySelector('#agy-fs-grant-view-all-btn');
+      assert.ok(viewAllBtn, 'View all workspaces button must be rendered');
+      assert.match(viewAllBtn.textContent, /6/);
+
+      // 2. 点击「查看全部工作区」进入全部工作区列表页，逐行展示全部 6 个工作区（项目名 + 路径 + 状态 + 切换控件）
+      viewAllBtn.click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-fs-grants-all-view')));
+      const allRows = shadow.querySelectorAll('#agy-fs-grants-all-list [data-fs-ws-row]');
+      assert.equal(allRows.length, 6);
+      const row1 = shadow.querySelector(`[data-fs-ws-row="${workspaces[0]}"]`);
+      assert.ok(row1);
+      assert.equal(row1.querySelector('.ag-fs-ws-name').textContent, 'project-item-1');
+      assert.equal(row1.querySelector('.ag-fs-ws-path').textContent, workspaces[0]);
+      assert.equal(row1.querySelector('[data-fs-ws-badge]').textContent, '未授权');
+
+      // 3. 单行切换为「仅可读」与「可读写」
+      const row2RoBtn = shadow.querySelector(`[data-fs-ws-row="${workspaces[1]}"] [data-fs-ws-set-level="read-only"]`);
+      row2RoBtn.click();
+      await waitFor(() => shadow.querySelector(`[data-fs-ws-row="${workspaces[1]}"]`)?.getAttribute('data-fs-grant-level') === 'read-only');
+      assert.deepEqual(daemon.getPluginApprovedReadPaths('community.ws-list-demo'), [workspaces[1]]);
+      assert.deepEqual(daemon.getPluginApprovedWritePaths('community.ws-list-demo'), []);
+
+      // 4. 开启「新增工作区默认授予读写权限」开关
+      const autoToggle = shadow.querySelector('#agy-fs-grant-auto-toggle');
+      assert.ok(autoToggle);
+      autoToggle.checked = true;
+      autoToggle.dispatchEvent({ type: 'change', target: autoToggle });
+      await waitFor(() => daemon.getPluginFsGrantPolicy('community.ws-list-demo').autoGrantNewWorkspaces === true);
+
+      // 5. 点击「一键授权所有已知工作区」-> 全部 6 个工作区变为 read-write
+      shadow.querySelector('#agy-fs-grant-all-btn').click();
+      await waitFor(() => (
+        daemon.getPluginApprovedWritePaths('community.ws-list-demo').length === 6
+        && Array.from(shadow.querySelectorAll('#agy-fs-grants-all-list [data-fs-ws-row]')).every(
+          (r) => r.getAttribute('data-fs-grant-level') === 'read-write'
+        )
+      ));
+      const updatedAllRows = shadow.querySelectorAll('#agy-fs-grants-all-list [data-fs-ws-row]');
+      assert.equal(updatedAllRows.length, 6);
+      for (const r of updatedAllRows) {
+        assert.equal(r.getAttribute('data-fs-grant-level'), 'read-write');
+      }
+
+      // 6. 点击返回按钮回到插件详情页，仍仅显示 4 个工作区
+      shadow.querySelector('#agy-fs-grants-all-back-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-plugin-fs-write-grants-card')));
+      assert.equal(shadow.querySelectorAll('#agy-fs-grant-list [data-fs-ws-row]').length, 4);
+      assert.equal(shadow.querySelector('#agy-fs-grant-auto-toggle').checked, true);
+    } finally {
+      await uiHost.dispose();
+    }
+  } finally {
+    await daemon.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

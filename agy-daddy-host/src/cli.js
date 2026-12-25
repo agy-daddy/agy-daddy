@@ -615,14 +615,25 @@ async function main(argv = process.argv.slice(2)) {
       for (const target of [...cdp.targets.matched, ...cdp.targets.filtered]) {
         console.log(`  ${target.url ?? '—'}${target.filterReason ? ` [${target.filterReason}]` : ''}`);
       }
-      console.log(`- 注入: ${injection.injectedCount} 个窗口, 探活 ${injection.probeSource}, 锚点 ${injection.anchors.healthyCount}/${injection.anchors.total}`);
+      const anchorInfo = injection.anchors || {};
+      const anchorLine = Number.isFinite(anchorInfo.alwaysTotal)
+        ? `常驻锚点 ${anchorInfo.alwaysHealthyCount ?? 0}/${anchorInfo.alwaysTotal}, 按需视图 ${anchorInfo.onDemandActiveCount ?? 0}/${anchorInfo.onDemandTotal ?? 0} (总命中 ${anchorInfo.healthyCount ?? 0}/${anchorInfo.total ?? 0})`
+        : `锚点 ${anchorInfo.healthyCount ?? 0}/${anchorInfo.total ?? 0}`;
+      console.log(`- 注入: ${injection.injectedCount} 个窗口, 探活 ${injection.probeSource}, ${anchorLine}`);
       if (injection.lastInjectError) console.log(`  ${injection.lastInjectError}`);
       for (const anchor of injection.anchors.items) {
-        console.log(`  ${anchor.name} ${anchor.matchedSelector || 'MISSING'}${anchor.affectedPlugins.length ? ` (${anchor.affectedPlugins.join(', ')})` : ''}`);
+        const tag = anchor.presence === 'on-demand' ? '[按需]' : '[常驻]';
+        const stateText = anchor.matchedSelector || (anchor.status === 'inactive' ? 'INACTIVE (按需未打开)' : 'MISSING');
+        console.log(`  ${tag} ${anchor.name} ${stateText}${anchor.affectedPlugins.length ? ` (${anchor.affectedPlugins.join(', ')})` : ''}`);
       }
-      console.log(`- 插件: ${plugins.length} 个`);
+      const mountedTotal = plugins.filter((p) => (typeof p.mounted === 'boolean' ? p.mounted : Boolean(p.rendererMounted))).length;
+      console.log(`- 插件: ${plugins.length} 个 (已挂载 ${mountedTotal}/${plugins.length})`);
       for (const plugin of plugins) {
-        console.log(`  ${plugin.name} (${plugin.id}) ${plugin.nodeState}, 渲染 ${plugin.rendererMounted ? '已挂载' : '未挂载'}`);
+        const isMounted = typeof plugin.mounted === 'boolean' ? plugin.mounted : Boolean(plugin.rendererMounted);
+        const mountText = isMounted
+          ? (plugin.hasRenderer === false ? '已挂载(仅后端)' : '已挂载')
+          : '未挂载';
+        console.log(`  ${plugin.name} (${plugin.id}) ${plugin.nodeState}, 状态 ${mountText}`);
         if (plugin.lastErrorStack || plugin.lastError) console.log(`  ${plugin.lastErrorStack || plugin.lastError}`);
       }
       if (report.launchAgent?.applicable && report.launchAgent?.exists) {

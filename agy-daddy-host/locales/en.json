@@ -1431,5 +1431,19 @@
   "host.wsPermModal.denyBtn": "Deny",
   "host.wsPermModal.cancelBtn": "Cancel",
   "host.wsPermModal.busy": "A workspace permission prompt is already open. Complete it first.",
-  "host.wsPermModal.notDeclared": "This plugin does not declare fs:user-files permission and cannot request workspace access."
+  "host.wsPermModal.notDeclared": "This plugin does not declare fs:user-files permission and cannot request workspace access.",
+  "host.diag.summaryWithExportSplit": "Mounted {mounted}/{total} · Always-on anchors {alwaysMatched}/{alwaysTotal} · On-demand views {onDemandActive}/{onDemandTotal} · Last export: {path}",
+  "host.diag.summaryStatusSplit": "Mounted {mounted}/{total} · Always-on anchors {alwaysMatched}/{alwaysTotal} · On-demand views {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "Backend-only",
+  "host.diag.anchorSubheadSplit": "Host Anchor Status (Always-on {alwaysMatched}/{alwaysTotal} · On-demand {onDemandActive}/{onDemandTotal})",
+  "host.diag.anchorKindAlways": "Always-on",
+  "host.diag.anchorKindOnDemand": "On-demand",
+  "host.diag.anchorInactive": "View closed",
+  "diag.inj.badgeSummarySplit": "Always-on {alwaysHealthy}/{alwaysTotal} · On-demand {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "Type",
+  "diag.inj.kindAlways": "Always-on",
+  "diag.inj.kindOnDemand": "On-demand",
+  "diag.inj.statusInactive": "Inactive",
+  "diag.inj.unopened": "View not open",
+  "diag.plugins.mountedBackendOnly": "Mounted (Backend)"
 }

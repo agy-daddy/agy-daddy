@@ -1431,5 +1431,19 @@
   "host.wsPermModal.denyBtn": "거부",
   "host.wsPermModal.cancelBtn": "취소",
   "host.wsPermModal.busy": "이미 열려 있는 작업 영역 권한 확인 창이 있습니다.",
-  "host.wsPermModal.notDeclared": "이 플러그인은 fs:user-files 권한을 선언하지 않아 작업 영역 접근을 요청할 수 없습니다."
+  "host.wsPermModal.notDeclared": "이 플러그인은 fs:user-files 권한을 선언하지 않아 작업 영역 접근을 요청할 수 없습니다.",
+  "host.diag.summaryWithExportSplit": "마운트됨 {mounted}/{total} · 상시 앵커 {alwaysMatched}/{alwaysTotal} · 온디맨드 뷰 {onDemandActive}/{onDemandTotal} · 최근 내보내기: {path}",
+  "host.diag.summaryStatusSplit": "마운트됨 {mounted}/{total} · 상시 앵커 {alwaysMatched}/{alwaysTotal} · 온디맨드 뷰 {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "백엔드 전용",
+  "host.diag.anchorSubheadSplit": "호스트 앵커 상태 (상시 {alwaysMatched}/{alwaysTotal} · 온디맨드 {onDemandActive}/{onDemandTotal})",
+  "host.diag.anchorKindAlways": "상시",
+  "host.diag.anchorKindOnDemand": "온디맨드",
+  "host.diag.anchorInactive": "뷰 닫힘",
+  "diag.inj.badgeSummarySplit": "상시 {alwaysHealthy}/{alwaysTotal} · 온디맨드 {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "유형",
+  "diag.inj.kindAlways": "상시",
+  "diag.inj.kindOnDemand": "온디맨드",
+  "diag.inj.statusInactive": "비활성",
+  "diag.inj.unopened": "뷰 열리지 않음",
+  "diag.plugins.mountedBackendOnly": "마운트됨 (백엔드)"
 }

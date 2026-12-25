@@ -439,3 +439,89 @@ test('daemon health merges live DOM and authenticated renderer reports and feeds
   assert.equal(offline.injection.probeSource, 'static');
   assert.equal(offline.injection.anchors.total, 15);
 });
+
+test('health-snapshot unifies mounted state for backend-only plugins and splits always vs on-demand anchors', (t) => {
+  const stateDir = tempDir(t);
+  const sessions = new Map();
+  const allAlwaysMatched = {};
+  for (const [name, def] of Object.entries(anchors.anchors)) {
+    if (def.presence === 'always') {
+      allAlwaysMatched[name] = resolveAnchorSelectors(name, host.version, anchors).selectors[0];
+    }
+  }
+  const backendOnlyPlugin = {
+    id: 'agy-daddy.proxy',
+    name: 'Proxy',
+    enabled: true,
+    nodeState: 'active',
+    manifest: { id: 'agy-daddy.proxy', main: './src/node.js' },
+    lastError: null,
+    lastErrorStack: null,
+    lastErrorAt: 0
+  };
+  const viewerPlugin = {
+    id: 'agy-daddy.viewer',
+    name: 'Viewer',
+    enabled: true,
+    nodeState: 'active',
+    manifest: { id: 'agy-daddy.viewer', main: './src/node.js', renderer: './src/renderer.js', requires: { anchors: ['fileViewer.header'] } },
+    lastError: null,
+    lastErrorStack: null,
+    lastErrorAt: 0
+  };
+  const brokenBackendPlugin = {
+    id: 'agy-daddy.broken-node',
+    name: 'Broken Node',
+    enabled: true,
+    nodeState: 'error',
+    manifest: { id: 'agy-daddy.broken-node', main: './src/node.js' },
+    lastError: 'boot failed',
+    lastErrorStack: null,
+    lastErrorAt: Date.now()
+  };
+
+  sessions.set(target.id, {
+    target,
+    mountedPlugins: new Map([[viewerPlugin.id, {}]]),
+    healthProbe: { items: reportItems(allAlwaysMatched), settingsExpected: false }
+  });
+
+  const health = new HostHealth({
+    stateDir,
+    getSession: (id) => sessions.get(id),
+    getPlugins: () => [backendOnlyPlugin, viewerPlugin, brokenBackendPlugin]
+  });
+  health.observe(host, { port: 54320, targets: [target] });
+
+  const snap = health.snapshot();
+  assert.equal(snap.injection.anchors.alwaysTotal, 8);
+  assert.equal(snap.injection.anchors.alwaysHealthyCount, 8);
+  assert.equal(snap.injection.anchors.alwaysMissingCount, 0);
+  assert.equal(snap.injection.anchors.onDemandTotal, 7);
+  assert.equal(snap.injection.anchors.onDemandActiveCount, 0);
+  assert.equal(snap.injection.anchors.onDemandInactiveCount, 7);
+  assert.equal(snap.injection.anchors.missingCount, 0);
+  assert.equal(snap.injection.anchors.inactiveCount, 7);
+  assert.equal(snap.injection.anchors.items.find((a) => a.name === 'fileViewer.header').status, 'inactive');
+  assert.equal(snap.injection.anchors.items.find((a) => a.name === 'fileViewer.header').presence, 'on-demand');
+  assert.deepEqual(snap.injection.anchors.items.find((a) => a.name === 'fileViewer.header').affectedPlugins, []);
+
+  const proxyOut = snap.plugins.find((p) => p.id === 'agy-daddy.proxy');
+  const viewerOut = snap.plugins.find((p) => p.id === 'agy-daddy.viewer');
+  const brokenOut = snap.plugins.find((p) => p.id === 'agy-daddy.broken-node');
+  assert.equal(proxyOut.hasRenderer, false);
+  assert.equal(proxyOut.rendererMounted, false);
+  assert.equal(proxyOut.mounted, true);
+  assert.equal(viewerOut.hasRenderer, true);
+  assert.equal(viewerOut.mounted, true);
+  assert.deepEqual(viewerOut.affectedByMissingAnchors, []);
+  assert.equal(brokenOut.mounted, false);
+
+  // When settingsExpected becomes true while settings.* remain absent, they transition from inactive -> missing
+  sessions.get(target.id).healthProbe.settingsExpected = true;
+  const snapWithSettings = health.snapshot();
+  assert.equal(snapWithSettings.injection.anchors.items.find((a) => a.name === 'settings.dialog').status, 'missing');
+  assert.equal(snapWithSettings.injection.anchors.items.find((a) => a.name === 'fileViewer.header').status, 'inactive');
+  assert.equal(snapWithSettings.injection.anchors.missingCount, 3);
+  assert.equal(snapWithSettings.fault.code, 'core_anchor_missing');
+});

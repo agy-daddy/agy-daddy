@@ -4,7 +4,15 @@
 const fs = require('fs');
 const path = require('path');
 const { cdpTargetFilterReason } = require('./cdp');
-const { checkAnchorHealth, checkPluginAnchors, loadHealthAnchorsRegistry, resolveAnchorSelectors } = require('./anchors');
+const {
+  ANCHOR_PRESENCE_ALWAYS,
+  ANCHOR_PRESENCE_ON_DEMAND,
+  normalizeAnchorPresence,
+  checkAnchorHealth,
+  checkPluginAnchors,
+  loadHealthAnchorsRegistry,
+  resolveAnchorSelectors
+} = require('./anchors');
 const { detectInsideAntigravitySession, inheritedSessionVars } = require('./lifecycle');
 const { makeHostRelaunchRecord, readHostHealthState, readHostRelaunch, writeHostHealthState } = require('./storage');
 const { parseSemver, compareSemver } = require('../contracts/semver');
@@ -15,6 +23,7 @@ const UPGRADE_TAKEOVER_FAILED = 'host-health:upgrade-takeover-failed';
 const FAULT_THRESHOLD_MS = 5000;
 const RUNTIME_REPORT_TTL_MS = 15000;
 const CORE_ANCHORS = ['topbar.rightCluster', 'settings.dialog', 'settings.nav'];
+const SETTINGS_ON_DEMAND_ANCHORS = new Set(['settings.dialog', 'settings.nav', 'settings.content']);
 
 const emptyFault = () => ({
   active: false, code: null, reason: null, since: null, durationMs: 0, exceeded5s: false, pid: null
@@ -67,9 +76,24 @@ function collectHealthObservations({ registry, version, sessions, plugins, now }
   });
 
   const matched = Object.assign(Object.create(null), ...observations.map(({ anchors }) => anchors.matched));
+  const settingsExpected = observations.some(({ probe }) => Boolean(probe?.settingsExpected));
+  const anchorMeta = Object.keys(registry.anchors).map((name) => {
+    const presence = normalizeAnchorPresence(registry.anchors[name]?.presence);
+    let status = 'missing';
+    if (matched[name]) {
+      status = 'ok';
+    } else if (
+      presence === ANCHOR_PRESENCE_ON_DEMAND
+      && !(settingsExpected && SETTINGS_ON_DEMAND_ANCHORS.has(name))
+    ) {
+      status = 'inactive';
+    }
+    return { name, presence, status };
+  });
+  const statusByAnchor = Object.fromEntries(anchorMeta.map((item) => [item.name, item.status]));
   const found = Object.create(null);
   const pluginHealth = plugins.map(({ manifest, lastErrorAt, ...plugin }) => {
-    const missing = checkPluginAnchors(manifest, { matched }).missing;
+    const missing = checkPluginAnchors(manifest, { matched, statusByAnchor }, { ignoreInactive: true }).missing;
     for (const anchor of missing) {
       (found[anchor] ||= []).push(plugin.id);
     }
@@ -86,22 +110,51 @@ function collectHealthObservations({ registry, version, sessions, plugins, now }
     const latestError = rendererStates.reduce((latest, state) =>
       state.error && state.at >= latest.at ? state : latest,
     { error: plugin.lastError, stack: plugin.lastErrorStack, at: lastErrorAt || 0 });
+    const hasMain = Boolean(manifest?.main);
+    const hasRenderer = Boolean(manifest?.renderer);
+    const rendererMounted = Boolean(plugin.enabled && rendererStates.some(({ mounted }) => mounted));
+    const hasError = Boolean(latestError.error) || plugin.nodeState === 'error';
+    let mounted = false;
+    if (plugin.enabled && !hasError) {
+      if (hasRenderer) {
+        mounted = (hasMain ? plugin.nodeState === 'active' : true) && rendererMounted;
+      } else if (hasMain) {
+        mounted = plugin.nodeState === 'active';
+      } else {
+        mounted = rendererMounted || Boolean(manifest?.contributes?.native);
+      }
+    }
     return {
       ...plugin,
-      rendererMounted: plugin.enabled && rendererStates.some(({ mounted }) => mounted),
+      hasMain,
+      hasRenderer,
+      mounted,
+      rendererMounted,
       lastError: latestError.error ? redact(latestError.error) : null,
       lastErrorStack: latestError.stack ? redact(latestError.stack) : null,
       affectedByMissingAnchors: missing
     };
   });
 
-  const items = Object.keys(registry.anchors).map((name) => ({
+  const items = anchorMeta.map(({ name, presence, status }) => ({
     name,
-    status: matched[name] ? 'ok' : 'missing',
+    presence,
+    status,
     matchedSelector: matched[name] || null,
     affectedPlugins: found[name] || []
   }));
   const healthyCount = items.filter(({ status }) => status === 'ok').length;
+  const missingCount = items.filter(({ status }) => status === 'missing').length;
+  const inactiveCount = items.filter(({ status }) => status === 'inactive').length;
+  const alwaysItems = items.filter(({ presence }) => presence === ANCHOR_PRESENCE_ALWAYS);
+  const onDemandItems = items.filter(({ presence }) => presence === ANCHOR_PRESENCE_ON_DEMAND);
+  const alwaysTotal = alwaysItems.length;
+  const alwaysHealthyCount = alwaysItems.filter(({ status }) => status === 'ok').length;
+  const alwaysMissingCount = alwaysItems.filter(({ status }) => status === 'missing').length;
+  const onDemandTotal = onDemandItems.length;
+  const onDemandActiveCount = onDemandItems.filter(({ status }) => status === 'ok').length;
+  const onDemandInactiveCount = onDemandItems.filter(({ status }) => status === 'inactive').length;
+  const onDemandMissingCount = onDemandItems.filter(({ status }) => status === 'missing').length;
   const coreMissing = CORE_ANCHORS.filter((name) => {
     const relevant = observations.filter(({ probe }) =>
       probe && (name === 'topbar.rightCluster' || probe.settingsExpected)
@@ -111,7 +164,20 @@ function collectHealthObservations({ registry, version, sessions, plugins, now }
 
   return {
     probeSource: observations.some(({ probe }) => probe) ? 'runtime' : 'static',
-    anchors: { total: items.length, healthyCount, missingCount: items.length - healthyCount, items },
+    anchors: {
+      total: items.length,
+      healthyCount,
+      missingCount,
+      inactiveCount,
+      alwaysTotal,
+      alwaysHealthyCount,
+      alwaysMissingCount,
+      onDemandTotal,
+      onDemandActiveCount,
+      onDemandInactiveCount,
+      onDemandMissingCount,
+      items
+    },
     plugins: pluginHealth,
     coreMissing
   };
@@ -237,7 +303,7 @@ class HostHealth {
     const items = names.map((name) => {
       const entry = byName.get(name);
       const match = entry?.matchedSelector;
-      const valid = (entry?.status === 'missing' && match === null) ||
+      const valid = ((entry?.status === 'missing' || entry?.status === 'inactive') && match === null) ||
         (entry?.status === 'ok' && typeof match === 'string' &&
           resolveAnchorSelectors(name, version, this.registry).selectors.includes(match));
       if (!valid) throw Object.assign(new Error(`Invalid observation for ${name}`), { statusCode: 400 });

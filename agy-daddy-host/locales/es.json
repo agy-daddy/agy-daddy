@@ -1431,5 +1431,19 @@
   "host.wsPermModal.denyBtn": "Rechazar",
   "host.wsPermModal.cancelBtn": "Cancelar",
   "host.wsPermModal.busy": "Ya hay una solicitud de permisos de espacio de trabajo abierta.",
-  "host.wsPermModal.notDeclared": "Este plugin no declara el permiso fs:user-files."
+  "host.wsPermModal.notDeclared": "Este plugin no declara el permiso fs:user-files.",
+  "host.diag.summaryWithExportSplit": "Montados {mounted}/{total} · Anclas fijas {alwaysMatched}/{alwaysTotal} · Vistas bajo demanda {onDemandActive}/{onDemandTotal} · Última exportación: {path}",
+  "host.diag.summaryStatusSplit": "Montados {mounted}/{total} · Anclas fijas {alwaysMatched}/{alwaysTotal} · Vistas bajo demanda {onDemandActive}/{onDemandTotal}{extra}",
+  "host.diag.backendOnlyTag": "Solo backend",
+  "host.diag.anchorSubheadSplit": "Estado de anclas del host (Fijas {alwaysMatched}/{alwaysTotal} · Bajo demanda {onDemandActive}/{onDemandTotal})",
+  "host.diag.anchorKindAlways": "Fija",
+  "host.diag.anchorKindOnDemand": "Bajo demanda",
+  "host.diag.anchorInactive": "Vista cerrada",
+  "diag.inj.badgeSummarySplit": "Fijas {alwaysHealthy}/{alwaysTotal} · Bajo demanda {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "Tipo",
+  "diag.inj.kindAlways": "Fija",
+  "diag.inj.kindOnDemand": "Bajo demanda",
+  "diag.inj.statusInactive": "Inactiva",
+  "diag.inj.unopened": "Vista cerrada",
+  "diag.plugins.mountedBackendOnly": "Montado (Backend)"
 }

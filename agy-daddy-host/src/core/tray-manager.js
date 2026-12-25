@@ -94,14 +94,18 @@ function buildHealthSummaryItem(health) {
   const fault = health.fault || {};
 
   const enabledPlugins = plugins.filter((p) => p.enabled !== false);
-  const mountedPlugins = enabledPlugins.filter((p) => p.rendererMounted);
+  const mountedPlugins = enabledPlugins.filter((p) => (typeof p.mounted === 'boolean' ? p.mounted : Boolean(p.rendererMounted)));
   const erroredPlugins = plugins.filter((p) => p.lastError || p.nodeState === 'error');
   const missingNames = Array.isArray(anchors.items)
     ? anchors.items.filter((a) => a.status === 'missing').map((a) => a.name)
     : [];
+  const hasAlwaysSplit = Number.isFinite(anchors.alwaysTotal) && anchors.alwaysTotal > 0;
+  const anchorSummaryPair = hasAlwaysSplit
+    ? `常驻锚点 ${anchors.alwaysHealthyCount ?? 0}/${anchors.alwaysTotal}`
+    : `锚点 ${anchors.healthyCount ?? 0}/${anchors.total ?? 14}`;
 
   const statusTag = fault.active ? (fault.exceeded5s ? '异常(>5s)' : '检测中') : '正常';
-  const summaryLabel = `健康摘要：${statusTag} · 锚点 ${anchors.healthyCount ?? 0}/${anchors.total ?? 14} · 插件 ${mountedPlugins.length}/${enabledPlugins.length}`;
+  const summaryLabel = `健康摘要：${statusTag} · ${anchorSummaryPair} · 插件 ${mountedPlugins.length}/${enabledPlugins.length}`;
 
   const daemonLine = `后台服务：进程 ${d.pid ?? '—'} · 端口 :${d.bridgePort ?? '—'}${d.hasSessionEnvPollution ? ' · 环境异常' : ' · 环境已隔离'}`;
   const agLine = `Antigravity：${ag.running ? `进程 ${ag.pid ?? '—'}` : '未运行'} · ${ag.version || '未知版本'} · 调试端口${ag.hasDebugSwitch ? '已开' : '未开'}`;
@@ -109,7 +113,10 @@ function buildHealthSummaryItem(health) {
   const cdpFiltered = cdp.targets?.filtered?.length ?? 0;
   const cdpLine = `调试连接：端口 ${cdp.port ?? '—'} · ${cdp.reachable ? '已连通' : '不可达'} · 已接入 ${cdpMatched} / 已忽略 ${cdpFiltered}`;
   const probeLabel = inj.probeSource === 'runtime' || inj.probeSource === 'live' ? '实时' : '静态';
-  const injLine = `锚点检测（${probeLabel}）：${anchors.healthyCount ?? 0}/${anchors.total ?? 15} 正常${missingNames.length ? ` · 缺失 ${truncateTrayText(missingNames.slice(0, 3).join(','), 32)}` : ''}`;
+  const injDetail = hasAlwaysSplit
+    ? `常驻 ${anchors.alwaysHealthyCount ?? 0}/${anchors.alwaysTotal} · 按需 ${anchors.onDemandActiveCount ?? 0}/${anchors.onDemandTotal ?? 0}`
+    : `${anchors.healthyCount ?? 0}/${anchors.total ?? 15} 正常`;
+  const injLine = `锚点检测（${probeLabel}）：${injDetail}${missingNames.length ? ` · 缺失 ${truncateTrayText(missingNames.slice(0, 3).join(','), 32)}` : ''}`;
   const plugLine = `插件（${plugins.length}）：已启用 ${enabledPlugins.length} · 已挂载 ${mountedPlugins.length}${erroredPlugins.length ? ` · 异常 ${erroredPlugins.length}` : ''}`;
 
   return {

@@ -1431,5 +1431,19 @@
   "host.wsPermModal.denyBtn": "拒绝",
   "host.wsPermModal.cancelBtn": "取消",
   "host.wsPermModal.busy": "当前已有正在进行的工作区授权确认窗口，请先完成处理。",
-  "host.wsPermModal.notDeclared": "该插件未声明 fs:user-files 权限，宿主已拒绝其发起工作区授权请求。"
+  "host.wsPermModal.notDeclared": "该插件未声明 fs:user-files 权限，宿主已拒绝其发起工作区授权请求。",
+  "host.diag.summaryWithExportSplit": "已挂载 {mounted}/{total} · 常驻锚点 {alwaysMatched}/{alwaysTotal} 命中 · 按需视图 {onDemandActive}/{onDemandTotal} 已激活 · 最近导出：{path}",
+  "host.diag.summaryStatusSplit": "已挂载 {mounted}/{total} · 常驻锚点 {alwaysMatched}/{alwaysTotal} 命中 · 按需视图 {onDemandActive}/{onDemandTotal} 已激活{extra}",
+  "host.diag.backendOnlyTag": "仅后端运行",
+  "host.diag.anchorSubheadSplit": "宿主锚点状态（常驻 {alwaysMatched}/{alwaysTotal} 命中 · 按需视图 {onDemandActive}/{onDemandTotal} 已激活）",
+  "host.diag.anchorKindAlways": "常驻",
+  "host.diag.anchorKindOnDemand": "按需",
+  "host.diag.anchorInactive": "按需未打开",
+  "diag.inj.badgeSummarySplit": "常驻锚点 {alwaysHealthy}/{alwaysTotal} · 按需视图 {onDemandActive}/{onDemandTotal} · {source}",
+  "diag.inj.colKind": "类型",
+  "diag.inj.kindAlways": "常驻",
+  "diag.inj.kindOnDemand": "按需视图",
+  "diag.inj.statusInactive": "按需未打开",
+  "diag.inj.unopened": "视图未打开",
+  "diag.plugins.mountedBackendOnly": "已挂载（仅后端）"
 }

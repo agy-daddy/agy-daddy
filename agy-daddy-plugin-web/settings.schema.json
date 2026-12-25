@@ -231,6 +231,13 @@
       "label": {
         "en": "Allowed Workspace Root Directories",
         "zh-CN": "允许访问的工作区根目录白名单"
+      },
+      "browse": {
+        "command": "web.browse-allowed-root",
+        "label": {
+          "en": "Browse",
+          "zh-CN": "浏览"
+        }
       }
     },
     {

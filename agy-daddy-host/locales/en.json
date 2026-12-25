@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "Auto-detected (Official default)",
   "host.appearance.targetSourceActive": "Active source: {source}{path}",
   "host.appearance.targetAppPlaceholder": "Leave blank to auto-detect",
+  "host.appearance.targetAppBrowseTip": "Open system file manager to choose the Antigravity app or executable",
+  "host.appearance.targetAppBrowsePrompt": "Select Antigravity app or executable",
   "host.appearance.targetAppNullByteErr": "Target client path cannot contain null bytes (\\0)",
   "host.appearance.targetAppAbsPathErr": "Please enter an absolute path (e.g. /Applications/Antigravity.app or C:\\...\\Antigravity.exe)",
   "host.appearance.targetAppValidateErr": "Target client path validation failed",

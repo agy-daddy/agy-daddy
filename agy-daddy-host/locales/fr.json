@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "Autodétecté (Officiel par défaut)",
   "host.appearance.targetSourceActive": "Source active : {source}{path}",
   "host.appearance.targetAppPlaceholder": "/Applications/Antigravity.app (vide pour autodétecter)",
+  "host.appearance.targetAppBrowseTip": "Ouvrir le gestionnaire de fichiers système pour sélectionner l’application ou l’exécutable Antigravity",
+  "host.appearance.targetAppBrowsePrompt": "Sélectionner l’application ou l’exécutable Antigravity",
   "host.appearance.targetAppNullByteErr": "Le chemin client ne peut contenir d'octets nuls (\\0)",
   "host.appearance.targetAppAbsPathErr": "Saisissez un chemin absolu (ex. /Applications/Antigravity.app ou C:\\...\\Antigravity.exe)",
   "host.appearance.targetAppValidateErr": "Échec de validation du chemin client",

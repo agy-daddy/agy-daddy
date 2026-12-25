@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "自動検出（公式デフォルト）",
   "host.appearance.targetSourceActive": "現在の有効ソース：{source}{path}",
   "host.appearance.targetAppPlaceholder": "/Applications/Antigravity.app（空欄で自動検出）",
+  "host.appearance.targetAppBrowseTip": "システムのファイルマネージャーを開いて Antigravity アプリまたは実行ファイルを選択",
+  "host.appearance.targetAppBrowsePrompt": "Antigravity アプリまたは実行ファイルを選択",
   "host.appearance.targetAppNullByteErr": "対象クライアントパスにヌルバイト（\\0）を含めることはできません",
   "host.appearance.targetAppAbsPathErr": "絶対パスを入力してください（例：/Applications/Antigravity.app または C:\\...\\Antigravity.exe）",
   "host.appearance.targetAppValidateErr": "対象クライアントパスの検証に失敗しました",

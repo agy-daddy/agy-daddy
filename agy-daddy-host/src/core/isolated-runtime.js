@@ -2269,6 +2269,7 @@ while (pendingSyncOps.length > 0) {
   var batch = pendingSyncOps.splice(0, pendingSyncOps.length);
   await Promise.all(batch);
 }
+dispatchToMain({ direction: 'to-main', action: 'plugin.mounted', pluginId: pluginId });
 return { ok: true, pluginId: pluginId, world: 'isolated' };
 `)
 };

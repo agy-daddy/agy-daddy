@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "Autodetectado (Oficial padrão)",
   "host.appearance.targetSourceActive": "Fonte ativa: {source}{path}",
   "host.appearance.targetAppPlaceholder": "/Applications/Antigravity.app (vazio para autodetectar)",
+  "host.appearance.targetAppBrowseTip": "Abrir o gerenciador de arquivos do sistema para escolher o aplicativo ou executável do Antigravity",
+  "host.appearance.targetAppBrowsePrompt": "Selecionar aplicativo ou executável do Antigravity",
   "host.appearance.targetAppNullByteErr": "O caminho do cliente não pode conter bytes nulos (\\0)",
   "host.appearance.targetAppAbsPathErr": "Informe um caminho absoluto (ex. /Applications/Antigravity.app ou C:\\...\\Antigravity.exe)",
   "host.appearance.targetAppValidateErr": "Falha na validação do caminho do cliente",

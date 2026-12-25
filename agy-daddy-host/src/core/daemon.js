@@ -164,6 +164,7 @@ const HOST_CONTROL_T0_ONLY_ROUTES = Object.freeze(new Set([
   '/host/plugins/activate',
   '/host/plugins/repair',
   '/host/plugins/browse',
+  '/host/target-app/browse',
   '/host/plugins/install',
   '/host/plugins/uninstall',
   '/host/plugins/rollback',
@@ -3449,6 +3450,12 @@ class AgyDaddyDaemon extends EventEmitter {
     const installedList = listInstalledPlugins(this.options);
     const pluginsDir = getPluginsDir(this.options);
     const registryById = this.buildRegistryMap();
+    const healthSnap = typeof this.health?.snapshot === 'function' ? this.health.snapshot() : null;
+    const healthMountedIds = new Set(
+      Array.isArray(healthSnap?.plugins)
+        ? healthSnap.plugins.filter((p) => p?.id && p?.rendererMounted).map((p) => p.id)
+        : []
+    );
     const byId = new Map();
 
     for (const rec of installedList) {
@@ -3490,6 +3497,13 @@ class AgyDaddyDaemon extends EventEmitter {
         nodeIsolation: activeEntry?.trustPolicy?.nodeIsolation || rec.nodeIsolation || 'worker',
         enabled: rec.enabled !== false,
         active: Boolean(activeEntry),
+        hasRenderer: Boolean(manifest?.renderer),
+        rendererMounted: Boolean(
+          rec.enabled !== false && (
+            Array.from(this.injector?.sessions?.values?.() || []).some((sess) => sess?.mountedPlugins?.has?.(rec.id))
+            || healthMountedIds.has(rec.id)
+          )
+        ),
         hasNative: Boolean(manifest?.contributes?.native || nativeInfo?.synced),
         nativeInfo,
         hasRollback: fs.existsSync(rollbackDir),
@@ -4101,6 +4115,10 @@ class AgyDaddyDaemon extends EventEmitter {
     this.bridge.registerHostRoute('/host/plugins/browse', async (body, meta) => {
       this.assertHostControlPermissionBoundary('/host/plugins/browse', body, meta);
       return await this.browseLocalPluginDirectory(body || {});
+    });
+    this.bridge.registerHostRoute('/host/target-app/browse', async (body, meta) => {
+      this.assertHostControlPermissionBoundary('/host/target-app/browse', body, meta);
+      return await this.browseTargetAppPath(body || {});
     });
     this.bridge.registerHostRoute('/host/plugins/install', async (body, meta) => {
       this.assertHostControlPermissionBoundary('/host/plugins/install', body, meta);
@@ -5835,6 +5853,181 @@ class AgyDaddyDaemon extends EventEmitter {
       return { ok: true, cancelled: true, path: '' };
     }
     return { ok: false, cancelled: false, path: '', error: '当前系统未检测到可用的文件夹选择对话框（zenity / kdialog）' };
+  }
+
+  /**
+   * 打开系统文件管理器选择 Antigravity 应用包或可执行文件（支持 macOS / Windows / Linux）。
+   * @param {Record<string, any>} [opts]
+   */
+  async browseTargetAppPath(opts = {}) {
+    if (typeof this.options.browseTargetAppFn === 'function') {
+      return await this.options.browseTargetAppFn(opts);
+    }
+    const normalizePickedPath = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (s === '/' || /^[A-Za-z]:[\\/]?$/.test(s)) return s;
+      return s.replace(/[\\/]+$/, '');
+    };
+    if (process.env.AGY_DADDY_TEST_APP_DIALOG_RESULT !== undefined) {
+      const testResult = String(process.env.AGY_DADDY_TEST_APP_DIALOG_RESULT || '').trim();
+      if (!testResult || testResult === '__CANCEL__') {
+        return { ok: true, cancelled: true, path: '' };
+      }
+      return { ok: true, cancelled: false, path: normalizePickedPath(testResult) };
+    }
+    if (process.env.AGY_DADDY_TEST_MODE === '1') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    const { execFile } = require('node:child_process');
+    const runPicker = (cmd, args, extraEnv) => new Promise((resolve) => {
+      execFile(
+        cmd,
+        args,
+        {
+          timeout: 120000,
+          encoding: 'utf8',
+          ...(extraEnv ? { env: extraEnv } : {})
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            resolve({
+              ok: false,
+              stdout: String(stdout || ''),
+              stderr: String(stderr || ''),
+              code: err.code,
+              error: err.message || String(err)
+            });
+            return;
+          }
+          resolve({
+            ok: true,
+            stdout: String(stdout || ''),
+            stderr: String(stderr || ''),
+            code: 0,
+            error: ''
+          });
+        }
+      );
+    });
+    const platform = opts.platform || process.platform;
+    const resolveDefaultDir = (rawInput) => {
+      let candidate = String(rawInput || '').trim();
+      if (candidate === '~' || candidate.startsWith('~/') || candidate.startsWith('~\\')) {
+        candidate = path.join(os.homedir(), candidate.slice(1));
+      }
+      if (candidate && path.isAbsolute(candidate)) {
+        let cur = path.resolve(candidate);
+        // .app bundle on macOS: start in its parent directory so user sees the app list
+        if (platform === 'darwin' && /\.app$/i.test(cur)) {
+          cur = path.dirname(cur);
+        }
+        for (let i = 0; i < 6; i++) {
+          try {
+            if (fs.existsSync(cur)) {
+              const st = fs.statSync(cur);
+              if (st.isDirectory()) return cur;
+              const parent = path.dirname(cur);
+              if (parent && parent !== cur && fs.existsSync(parent)) return parent;
+              return '';
+            }
+          } catch {
+            return '';
+          }
+          const parent = path.dirname(cur);
+          if (!parent || parent === cur) break;
+          cur = parent;
+        }
+      }
+      if (platform === 'darwin' && fs.existsSync('/Applications')) {
+        return '/Applications';
+      }
+      return '';
+    };
+
+    const promptText = String(opts.prompt || '选择 Antigravity 应用或可执行文件').trim() || '选择 Antigravity 应用或可执行文件';
+    const defaultDir = resolveDefaultDir(opts.defaultPath);
+
+    if (platform === 'darwin') {
+      const script = defaultDir
+        ? [
+            'on run argv',
+            '  set pTitle to item 1 of argv',
+            '  set pDir to item 2 of argv',
+            '  tell current application to activate',
+            '  return POSIX path of (choose file of type {"com.apple.application-bundle", "public.unix-executable"} with prompt pTitle default location ((POSIX file pDir) as alias))',
+            'end run'
+          ].join('\n')
+        : [
+            'on run argv',
+            '  set pTitle to item 1 of argv',
+            '  tell current application to activate',
+            '  return POSIX path of (choose file of type {"com.apple.application-bundle", "public.unix-executable"} with prompt pTitle)',
+            'end run'
+          ].join('\n');
+      const args = ['-e', script, '--', promptText];
+      if (defaultDir) args.push(defaultDir);
+      const res = await runPicker('osascript', args);
+      if (!res.ok) {
+        if (/-128\b|user canceled|用户已取消/i.test(`${res.stderr} ${res.error}`)) {
+          return { ok: true, cancelled: true, path: '' };
+        }
+        return {
+          ok: false,
+          cancelled: false,
+          path: '',
+          error: (res.stderr || res.error || '无法打开文件选择对话框').trim()
+        };
+      }
+      const picked = normalizePickedPath(res.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+
+    if (platform === 'win32') {
+      const psScript = [
+        'Add-Type -AssemblyName System.Windows.Forms',
+        '$f = New-Object System.Windows.Forms.OpenFileDialog',
+        '$f.Title = $env:AGY_DLG_TITLE',
+        '$f.Filter = "Executable (*.exe)|*.exe|All files (*.*)|*.*"',
+        'if ($env:AGY_DLG_DIR -and (Test-Path $env:AGY_DLG_DIR)) { $f.InitialDirectory = $env:AGY_DLG_DIR }',
+        'if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }'
+      ].join('; ');
+      const res = await runPicker('powershell.exe', ['-NoProfile', '-Command', psScript], {
+        ...process.env,
+        AGY_DLG_TITLE: promptText,
+        AGY_DLG_DIR: defaultDir
+      });
+      if (!res.ok && !res.stdout.trim()) {
+        return {
+          ok: false,
+          cancelled: false,
+          path: '',
+          error: (res.stderr || res.error || '无法打开文件选择对话框').trim()
+        };
+      }
+      const picked = normalizePickedPath(res.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+
+    const zenArgs = ['--file-selection', `--title=${promptText}`];
+    if (defaultDir) zenArgs.push(`--filename=${defaultDir}/`);
+    const zen = await runPicker('zenity', zenArgs);
+    if (zen.ok) {
+      const picked = normalizePickedPath(zen.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+    if (zen.code !== 'ENOENT') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    const kd = await runPicker('kdialog', ['--getopenfilename', defaultDir || '/usr/bin', '--title', promptText]);
+    if (kd.ok) {
+      const picked = normalizePickedPath(kd.stdout);
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+    if (kd.code !== 'ENOENT') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    return { ok: false, cancelled: false, path: '', error: '当前系统未检测到可用的文件选择对话框（zenity / kdialog）' };
   }
 
   async stop() {

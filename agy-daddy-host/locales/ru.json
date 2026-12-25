@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "Автопоиск (Официальный)",
   "host.appearance.targetSourceActive": "Активный источник: {source}{path}",
   "host.appearance.targetAppPlaceholder": "/Applications/Antigravity.app (пусто для автопоиска)",
+  "host.appearance.targetAppBrowseTip": "Открыть системный файловый менеджер для выбора приложения или исполняемого файла Antigravity",
+  "host.appearance.targetAppBrowsePrompt": "Выберите приложение или исполняемый файл Antigravity",
   "host.appearance.targetAppNullByteErr": "Путь к клиенту не может содержать нулевые байты (\\0)",
   "host.appearance.targetAppAbsPathErr": "Введите абсолютный путь (напр. /Applications/Antigravity.app или C:\\...\\Antigravity.exe)",
   "host.appearance.targetAppValidateErr": "Ошибка проверки пути к клиенту",

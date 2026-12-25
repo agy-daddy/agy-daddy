@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "자동 감지 (공식 기본값)",
   "host.appearance.targetSourceActive": "현재 적용 소스: {source}{path}",
   "host.appearance.targetAppPlaceholder": "/Applications/Antigravity.app (비워 두면 자동 감지)",
+  "host.appearance.targetAppBrowseTip": "시스템 파일 관리자를 열어 Antigravity 앱 또는 실행 파일 선택",
+  "host.appearance.targetAppBrowsePrompt": "Antigravity 앱 또는 실행 파일 선택",
   "host.appearance.targetAppNullByteErr": "대상 클라이언트 경로에는 널 바이트(\\0)를 포함할 수 없습니다",
   "host.appearance.targetAppAbsPathErr": "절대 경로를 입력하세요 (예: /Applications/Antigravity.app 또는 C:\\...\\Antigravity.exe)",
   "host.appearance.targetAppValidateErr": "대상 클라이언트 경로 유효성 검사 실패",

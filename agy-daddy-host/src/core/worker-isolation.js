@@ -281,6 +281,159 @@ function collectCliTrustedWorkspaceDirs(settingsPath, homeDir) {
   }
 }
 
+const PERMISSION_VALUE_FLAGS = Object.freeze(new Set([
+  '--allow-fs-read',
+  '--allow-fs-write'
+]));
+
+const PERMISSION_BOOL_FLAGS = Object.freeze(new Set([
+  '--permission',
+  '--experimental-permission',
+  '--allow-child-process',
+  '--allow-worker',
+  '--allow-addons',
+  '--allow-wasi',
+  '--allow-net'
+]));
+
+function quoteNodeOptionToken(token) {
+  const str = String(token || '');
+  if (!str) return '';
+  if (!/[\s"\\]/.test(str)) return str;
+  return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function tokenizeNodeOptions(rawOptions) {
+  const src = String(rawOptions || '');
+  const tokens = [];
+  let current = '';
+  let inQuotes = false;
+  let hasToken = false;
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '\\' && i + 1 < src.length) {
+        current += src[++i];
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      hasToken = true;
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+  if (hasToken) tokens.push(current);
+  return tokens;
+}
+
+function extractPermissionExecArgv(execArgv = process.execArgv) {
+  const args = Array.isArray(execArgv) ? execArgv : [];
+  const extracted = [];
+  let hasPermissionFlag = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const raw = typeof args[i] === 'string' ? args[i] : '';
+    if (!raw) continue;
+    if (raw === '--permission' || raw === '--experimental-permission') {
+      hasPermissionFlag = true;
+      extracted.push(raw);
+      continue;
+    }
+    if (PERMISSION_BOOL_FLAGS.has(raw)) {
+      extracted.push(raw);
+      continue;
+    }
+    if (PERMISSION_VALUE_FLAGS.has(raw)) {
+      const next = typeof args[i + 1] === 'string' ? args[i + 1] : '';
+      if (next) {
+        extracted.push(`${raw}=${next}`);
+        i++;
+      }
+      continue;
+    }
+    const eqIdx = raw.indexOf('=');
+    if (eqIdx > 0 && PERMISSION_VALUE_FLAGS.has(raw.slice(0, eqIdx))) {
+      extracted.push(raw);
+    }
+  }
+
+  return hasPermissionFlag ? extracted : [];
+}
+
+function buildPermissionNodeOptions(execArgv = process.execArgv) {
+  const permArgs = extractPermissionExecArgv(execArgv);
+  if (permArgs.length === 0) return '';
+  return permArgs.map(quoteNodeOptionToken).filter(Boolean).join(' ');
+}
+
+function hasPermissionFlagInNodeOptions(rawNodeOptions) {
+  const tokens = tokenizeNodeOptions(rawNodeOptions);
+  for (const tok of tokens) {
+    if (tok === '--permission' || tok === '--experimental-permission') {
+      return true;
+    }
+    if (!tok.startsWith('-')) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function mergePermissionNodeOptions(existingNodeOptions, execArgv = process.execArgv) {
+  const permOpts = buildPermissionNodeOptions(execArgv);
+  const existing = typeof existingNodeOptions === 'string' ? existingNodeOptions.trim() : '';
+  if (!permOpts) return existing;
+  if (existing && hasPermissionFlagInNodeOptions(existing)) {
+    return existing;
+  }
+  return existing ? `${existing} ${permOpts}` : permOpts;
+}
+
+function findEnvKeyCaseAware(envObj, targetKey, platform = process.platform) {
+  if (!envObj || typeof envObj !== 'object') return targetKey;
+  if (Object.prototype.hasOwnProperty.call(envObj, targetKey)) return targetKey;
+  if (platform === 'win32') {
+    const upper = String(targetKey).toUpperCase();
+    for (const key of Object.keys(envObj)) {
+      if (key.toUpperCase() === upper) return key;
+    }
+  }
+  return targetKey;
+}
+
+function applyPermissionNodeOptionsToEnv(targetEnv, execArgv = process.execArgv, options = {}) {
+  const { platform = process.platform, mutate = false } = options;
+  const permOpts = buildPermissionNodeOptions(execArgv);
+  if (!permOpts) {
+    return mutate ? targetEnv : { ...(targetEnv && typeof targetEnv === 'object' ? targetEnv : {}) };
+  }
+  const src = targetEnv && typeof targetEnv === 'object' ? targetEnv : {};
+  const out = mutate ? src : { ...src };
+  const key = findEnvKeyCaseAware(out, 'NODE_OPTIONS', platform);
+  const existing = typeof out[key] === 'string' ? out[key] : '';
+  const merged = mergePermissionNodeOptions(existing, execArgv);
+  if (merged) {
+    out[key] = merged;
+  }
+  return out;
+}
+
 function buildWorkerPermissionArgs(options = {}) {
   const {
     pluginDir,
@@ -438,6 +591,7 @@ function buildWorkerPermissionArgs(options = {}) {
     supported: Boolean(permFlag),
     flag: permFlag,
     execArgv,
+    nodeOptions: buildPermissionNodeOptions(execArgv),
     fsReadPaths,
     fsWritePaths,
     allowChildProcess,
@@ -459,5 +613,12 @@ module.exports = {
   expandUserPath,
   safeRealpath,
   isPathSafeForPermission,
+  quoteNodeOptionToken,
+  tokenizeNodeOptions,
+  extractPermissionExecArgv,
+  buildPermissionNodeOptions,
+  hasPermissionFlagInNodeOptions,
+  mergePermissionNodeOptions,
+  applyPermissionNodeOptionsToEnv,
   buildWorkerPermissionArgs
 };

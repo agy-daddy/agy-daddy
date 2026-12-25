@@ -1327,6 +1327,60 @@ async function main(argv = process.argv.slice(2)) {
       console.log(JSON.stringify({ ok: true, id: target, nativeInfo: status }, null, 2));
       return;
     }
+    if (sub === 'fs-grants' || sub === 'write-grants') {
+      const grantAction = String(positional[2] || 'list').toLowerCase();
+      const pluginId = String(positional[3] || '').trim();
+      const dirArg = positional[4] ? String(positional[4]).trim() : '';
+      if (!pluginId) {
+        throw new Error('Usage: agy-daddy plugin fs-grants <list|add|remove|clear> <pluginId> [dirPath]');
+      }
+      const daemonHelper = new AgyDaddyDaemon({
+        stateDir: getStateDir(),
+        workspaceRoot: typeof flags.workspace === 'string' ? flags.workspace : undefined
+      });
+      if (grantAction === 'list' || grantAction === 'get') {
+        console.log(JSON.stringify({
+          ok: true,
+          pluginId,
+          paths: daemonHelper.getPluginApprovedWritePaths(pluginId),
+          knownWorkspaceRoots: daemonHelper.getKnownWorkspaceRoots()
+        }, null, 2));
+        return;
+      }
+      if (grantAction === 'add') {
+        if (!dirArg) {
+          throw new Error('Usage: agy-daddy plugin fs-grants add <pluginId> <dirPath>');
+        }
+        const res = await daemonHelper.addPluginApprovedWritePaths(pluginId, [dirArg], {
+          reloadIfActive: false,
+          strict: true
+        });
+        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
+        if (!res.ok) process.exitCode = 1;
+        return;
+      }
+      if (grantAction === 'remove' || grantAction === 'rm') {
+        if (!dirArg) {
+          throw new Error('Usage: agy-daddy plugin fs-grants remove <pluginId> <dirPath>');
+        }
+        const res = await daemonHelper.removePluginApprovedWritePaths(pluginId, [dirArg], {
+          reloadIfActive: false
+        });
+        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
+        if (!res.ok) process.exitCode = 1;
+        return;
+      }
+      if (grantAction === 'clear') {
+        const res = await daemonHelper.setPluginApprovedWritePaths(pluginId, [], {
+          reloadIfActive: false,
+          strict: false
+        });
+        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
+        if (!res.ok) process.exitCode = 1;
+        return;
+      }
+      throw new Error(`Unknown fs-grants action: ${grantAction}. Expected list|add|remove|clear`);
+    }
     if (sub === 'uninstall') {
       if (!target) throw new Error('Usage: agy-daddy plugin uninstall <pluginId> [--yes]');
       const confirmed = Boolean(flags.yes || flags.y || flags.force);

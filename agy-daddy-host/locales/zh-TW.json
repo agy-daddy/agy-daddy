@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "自動偵測（官方預設）",
   "host.appearance.targetSourceActive": "目前生效來源：{source}{path}",
   "host.appearance.targetAppPlaceholder": "/Applications/Antigravity.app（留空自動偵測）",
+  "host.appearance.targetAppBrowseTip": "開啟系統檔案總管選擇 Antigravity 應用程式或可執行檔",
+  "host.appearance.targetAppBrowsePrompt": "選擇 Antigravity 應用程式或可執行檔",
   "host.appearance.targetAppNullByteErr": "目標用戶端路徑不能包含空位元組 (\\0)",
   "host.appearance.targetAppAbsPathErr": "請輸入絕對路徑（如 /Applications/Antigravity.app 或 C:\\...\\Antigravity.exe）",
   "host.appearance.targetAppValidateErr": "目標用戶端路徑校驗失敗",

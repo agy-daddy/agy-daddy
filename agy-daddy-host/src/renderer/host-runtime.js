@@ -839,6 +839,7 @@
       npmRegistryDraft: null,
       targetAppPathDraft: null,
       targetAppPathError: '',
+      targetAppPathBrowsing: false,
       targetAppResolutionFetched: false,
       githubTokenDraft: '',
       managePendingPerm: null,
@@ -846,6 +847,7 @@
       manageConfirmUninstallId: null,
       managePendingNativeUninstall: null,
       repairPathDrafts: new Map(),     // pluginId -> custom local path input
+      repairPathBrowsingId: null,
       diagnosticsExportInfo: null,
       pluginMeta: new Map(),           // pluginId -> normalized meta
       fieldErrors: new Map(),          // `${pluginId}:${fieldKey}` -> string
@@ -993,6 +995,8 @@
         world: rawMeta.world || prev.world || 'isolated',
         enabled: rawMeta.enabled !== undefined ? rawMeta.enabled !== false : (prev.enabled !== false),
         active: rawMeta.active !== undefined ? Boolean(rawMeta.active) : (prev.active !== false),
+        hasRenderer: rawMeta.hasRenderer !== undefined ? Boolean(rawMeta.hasRenderer) : prev.hasRenderer,
+        rendererMounted: rawMeta.rendererMounted !== undefined ? Boolean(rawMeta.rendererMounted) : Boolean(prev.rendererMounted),
         hasNative: rawMeta.hasNative !== undefined ? Boolean(rawMeta.hasNative) : Boolean(prev.hasNative),
         nativeInfo: isPlainObject(rawMeta.nativeInfo) ? { ...rawMeta.nativeInfo } : (prev.nativeInfo || null),
         hasRollback: rawMeta.hasRollback !== undefined ? Boolean(rawMeta.hasRollback) : Boolean(prev.hasRollback),
@@ -12313,11 +12317,71 @@
           pathInput.addEventListener('change', () => {
             state.repairPathDrafts.set(p.id, pathInput.value);
           });
+          const isRepairBrowsing = state.repairPathBrowsingId === p.id;
+          const repairBrowseBtn = doc.createElement('button');
+          repairBrowseBtn.type = 'button';
+          repairBrowseBtn.id = 'agy-plugin-repair-path-browse-btn';
+          repairBrowseBtn.className = 'ag-btn';
+          repairBrowseBtn.setAttribute('data-diag-relink-browse', p.id);
+          repairBrowseBtn.title = t('host.installBar.browseTip');
+          repairBrowseBtn.setAttribute('aria-label', t('host.installBar.browseTip'));
+          repairBrowseBtn.disabled = Boolean(state.manageBusyId) || isRepairBrowsing || !hasBridge;
+          if (isRepairBrowsing) {
+            const sp = doc.createElement('span');
+            sp.className = 'ag-spinner';
+            repairBrowseBtn.appendChild(sp);
+          } else {
+            repairBrowseBtn.appendChild(createIconEl('folder'));
+          }
+          const repairBrowseLbl = doc.createElement('span');
+          repairBrowseLbl.textContent = isRepairBrowsing ? t('host.installBar.browsing') : t('host.installBar.browse');
+          repairBrowseBtn.appendChild(repairBrowseLbl);
+          repairBrowseBtn.addEventListener('click', () => {
+            if (repairBrowseBtn.disabled || state.repairPathBrowsingId === p.id || !hasBridge) return;
+            const currentVal = String(pathInput.value || state.repairPathDrafts.get(p.id) || issue.bestRepair?.target || '').trim();
+            state.repairPathDrafts.set(p.id, pathInput.value);
+            state.repairPathBrowsingId = p.id;
+            renderSettingsBody();
+            void (async () => {
+              try {
+                const res = await hostBridgePost('/host/plugins/browse', {
+                  prompt: t('host.installBar.browsePrompt'),
+                  defaultPath: currentVal
+                });
+                if (state.disposed) return;
+                if (res && res.ok === false) {
+                  state.manageToast = {
+                    tone: 'error',
+                    spinning: false,
+                    text: t('host.installBar.browseFailed', {
+                      error: String(res.error || t('host.listField.browseDialogErr'))
+                    })
+                  };
+                  return;
+                }
+                if (res && !res.cancelled && typeof res.path === 'string' && res.path.trim()) {
+                  const pickedPath = res.path.trim();
+                  state.repairPathDrafts.set(p.id, pickedPath);
+                  pathInput.value = pickedPath;
+                }
+              } catch (err) {
+                if (state.disposed) return;
+                state.manageToast = {
+                  tone: 'error',
+                  spinning: false,
+                  text: t('host.installBar.browseFailed', { error: err?.message || String(err) })
+                };
+              } finally {
+                if (state.repairPathBrowsingId === p.id) state.repairPathBrowsingId = null;
+                if (!state.disposed) renderSettingsBody();
+              }
+            })();
+          });
           const relinkBtn = doc.createElement('button');
           relinkBtn.type = 'button';
           relinkBtn.className = 'ag-btn';
           relinkBtn.setAttribute('data-diag-relink', p.id);
-          relinkBtn.disabled = Boolean(state.manageBusyId);
+          relinkBtn.disabled = Boolean(state.manageBusyId) || isRepairBrowsing;
           relinkBtn.textContent = t('host.detail.diagRelinkBtn');
           relinkBtn.addEventListener('click', () => {
             const rawPath = String(pathInput.value || state.repairPathDrafts.get(p.id) || '').trim();
@@ -12329,6 +12393,7 @@
             repairPluginFromUi(p.id, { mode: 'relink', localPath: rawPath });
           });
           relinkRow.appendChild(pathInput);
+          relinkRow.appendChild(repairBrowseBtn);
           relinkRow.appendChild(relinkBtn);
           diagCard.appendChild(relinkRow);
         }
@@ -17304,11 +17369,13 @@
         targetAppInfo.appendChild(targetAppSourceEl);
 
         const targetAppCtrl = doc.createElement('div');
-        targetAppCtrl.className = 'ag-update-registry-row';
+        targetAppCtrl.className = 'ag-target-app-ctrl';
         targetAppCtrl.style.display = 'flex';
         targetAppCtrl.style.gap = '8px';
         targetAppCtrl.style.alignItems = 'center';
         targetAppCtrl.style.flexWrap = 'wrap';
+        targetAppCtrl.style.flex = '0 0 auto';
+        targetAppCtrl.style.width = '100%';
 
         const targetAppInput = doc.createElement('input');
         targetAppInput.type = 'text';
@@ -17367,10 +17434,68 @@
           if (e?.key === 'Enter') void saveTargetAppPath();
         });
 
+        const isBrowsingTargetApp = Boolean(state.targetAppPathBrowsing);
+        const browseTargetAppBtn = doc.createElement('button');
+        browseTargetAppBtn.type = 'button';
+        browseTargetAppBtn.id = 'agy-target-app-path-browse-btn';
+        browseTargetAppBtn.className = 'ag-btn';
+        browseTargetAppBtn.title = t('host.appearance.targetAppBrowseTip');
+        browseTargetAppBtn.setAttribute('aria-label', t('host.appearance.targetAppBrowseTip'));
+        browseTargetAppBtn.disabled = isBrowsingTargetApp || !hasBridge;
+        if (isBrowsingTargetApp) {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          browseTargetAppBtn.appendChild(sp);
+        } else {
+          browseTargetAppBtn.appendChild(createIconEl('folder'));
+        }
+        const browseTargetAppLbl = doc.createElement('span');
+        browseTargetAppLbl.textContent = isBrowsingTargetApp ? t('host.installBar.browsing') : t('host.installBar.browse');
+        browseTargetAppBtn.appendChild(browseTargetAppLbl);
+        browseTargetAppBtn.addEventListener('click', () => {
+          if (browseTargetAppBtn.disabled || state.targetAppPathBrowsing || !hasBridge) return;
+          const currentDraft = String(targetAppInput.value || state.targetAppPathDraft || '').trim();
+          state.targetAppPathDraft = targetAppInput.value;
+          state.targetAppPathBrowsing = true;
+          renderSettingsBody();
+          void (async () => {
+            try {
+              const res = await hostBridgePost('/host/target-app/browse', {
+                prompt: t('host.appearance.targetAppBrowsePrompt'),
+                defaultPath: currentDraft || curEffective || ''
+              });
+              if (state.disposed) return;
+              if (res && res.ok === false) {
+                const errMsg = t('host.installBar.browseFailed', {
+                  error: String(res.error || t('host.listField.browseDialogErr'))
+                });
+                state.targetAppPathError = errMsg;
+                state.manageToast = { tone: 'error', spinning: false, text: errMsg };
+                return;
+              }
+              if (res && !res.cancelled && typeof res.path === 'string' && res.path.trim()) {
+                const pickedPath = res.path.trim();
+                state.targetAppPathDraft = pickedPath;
+                state.targetAppPathError = '';
+                targetAppInput.value = pickedPath;
+              }
+            } catch (err) {
+              if (state.disposed) return;
+              const errMsg = t('host.installBar.browseFailed', { error: err?.message || String(err) });
+              state.targetAppPathError = errMsg;
+              state.manageToast = { tone: 'error', spinning: false, text: errMsg };
+            } finally {
+              state.targetAppPathBrowsing = false;
+              if (!state.disposed) renderSettingsBody();
+            }
+          })();
+        });
+
         const saveTargetAppBtn = doc.createElement('button');
         saveTargetAppBtn.type = 'button';
         saveTargetAppBtn.id = 'agy-target-app-path-save-btn';
         saveTargetAppBtn.className = 'ag-btn';
+        saveTargetAppBtn.disabled = isBrowsingTargetApp;
         saveTargetAppBtn.textContent = t('host.common.save');
         saveTargetAppBtn.addEventListener('click', () => { void saveTargetAppPath(); });
 
@@ -17379,7 +17504,7 @@
         resetTargetAppBtn.id = 'agy-target-app-path-reset-btn';
         resetTargetAppBtn.className = 'ag-btn';
         resetTargetAppBtn.textContent = t('host.field.resetDefault');
-        resetTargetAppBtn.disabled = !state.hostSettings.targetAppPath && !state.targetAppPathDraft && !state.targetAppPathError;
+        resetTargetAppBtn.disabled = isBrowsingTargetApp || (!state.hostSettings.targetAppPath && !state.targetAppPathDraft && !state.targetAppPathError);
         resetTargetAppBtn.addEventListener('click', async () => {
           state.targetAppPathDraft = '';
           state.targetAppPathError = '';
@@ -17392,6 +17517,7 @@
         });
 
         targetAppCtrl.appendChild(targetAppInput);
+        targetAppCtrl.appendChild(browseTargetAppBtn);
         targetAppCtrl.appendChild(saveTargetAppBtn);
         targetAppCtrl.appendChild(resetTargetAppBtn);
         targetAppRow.appendChild(targetAppInfo);
@@ -17453,9 +17579,18 @@
 
       const knownIds = Array.from(new Set([
         ...state.pluginInstances.keys(),
+        ...state.isolatedPlugins.keys(),
         ...state.metrics.keys(),
         ...state.pluginMeta.keys()
       ])).sort();
+      const isPluginMountedInRenderer = (id) => {
+        if (state.rendererErrors.has(id)) return false;
+        if (state.pluginInstances.has(id) || state.isolatedPlugins.has(id)) return true;
+        const meta = state.pluginMeta.get(id);
+        if (meta?.enabled === false) return false;
+        return Boolean(meta?.rendererMounted);
+      };
+      const mountedCount = knownIds.filter((id) => isPluginMountedInRenderer(id)).length;
       const visibleIds = queryLower
         ? knownIds.filter((id) => {
           const meta = state.pluginMeta.get(id);
@@ -17503,13 +17638,13 @@
       sDesc.id = 'agy-diagnostics-export-status';
       sDesc.className = 'ag-sv-row-desc';
       if (state.diagnosticsExportInfo?.path) {
-        sDesc.textContent = t('host.diag.summaryWithExport', { mounted: state.pluginInstances.size, total: knownIds.length, matched: matchedCount, anchors: results.length, path: state.diagnosticsExportInfo.path });
+        sDesc.textContent = t('host.diag.summaryWithExport', { mounted: mountedCount, total: knownIds.length, matched: matchedCount, anchors: results.length, path: state.diagnosticsExportInfo.path });
       } else {
         const extraStatus = [
           inactiveEnabledCount > 0 ? t('host.diag.inactiveCount', { count: inactiveEnabledCount }) : '',
           circuitOpenCount > 0 ? t('host.diag.circuitOpenCount', { count: circuitOpenCount }) : ''
         ].filter(Boolean).join(' · ');
-        sDesc.textContent = t('host.diag.summaryStatus', { mounted: state.pluginInstances.size, total: knownIds.length, matched: matchedCount, anchors: results.length, extra: extraStatus ? ` · ${extraStatus}` : '' });
+        sDesc.textContent = t('host.diag.summaryStatus', { mounted: mountedCount, total: knownIds.length, matched: matchedCount, anchors: results.length, extra: extraStatus ? ` · ${extraStatus}` : '' });
       }
       sInfo.appendChild(sTitle);
       sInfo.appendChild(sDesc);
@@ -17539,7 +17674,7 @@
 
       const healthSub = doc.createElement('div');
       healthSub.className = 'ag-diag-subhead';
-      healthSub.textContent = t('host.diag.healthSubhead', { mounted: state.pluginInstances.size, total: knownIds.length });
+      healthSub.textContent = t('host.diag.healthSubhead', { mounted: mountedCount, total: knownIds.length });
       detailBody.appendChild(healthSub);
 
       const healthWrap = doc.createElement('div');
@@ -17622,7 +17757,7 @@
           } else {
             const okChip = doc.createElement('span');
             okChip.className = 'ag-chip';
-            okChip.textContent = state.pluginInstances.has(id) ? t('host.diag.healthyChip') : t('host.diag.unmountedChip');
+            okChip.textContent = isPluginMountedInRenderer(id) ? t('host.diag.healthyChip') : t('host.diag.unmountedChip');
             right.appendChild(okChip);
           }
           if (isMissingPath && bestRepair && hasBridge) {
@@ -19069,6 +19204,13 @@
             val = raw === undefined ? null : JSON.parse(JSON.stringify(raw));
           } else if (action === 'commands.execute') {
             val = await executeCommand(pid, detail.commandId, detail.args || []);
+          } else if (action === 'plugin.mounted') {
+            if (detail.pluginId) {
+              state.isolatedPlugins.add(String(detail.pluginId));
+              state.rendererErrors.delete(String(detail.pluginId));
+            }
+            scheduleRuntimeHealthReport();
+            val = { ok: true };
           } else if (action === 'plugin.dispose') {
             if (detail.pluginId) {
               state.isolatedPlugins.delete(String(detail.pluginId));

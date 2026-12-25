@@ -1120,6 +1120,21 @@
       "key": "cliProfileRoots",
       "type": "string",
       "default": "~/.agy-profiles",
+      "browse": {
+        "command": "quota.browse-cli-profile-root",
+        "label": {
+          "zh-CN": "浏览选择",
+          "zh-TW": "瀏覽選擇",
+          "en": "Browse",
+          "ja": "参照",
+          "ko": "찾아보기",
+          "es": "Examinar",
+          "pt": "Procurar",
+          "fr": "Parcourir",
+          "ru": "Обзор",
+          "it": "Sfoglia"
+        }
+      },
       "group": {
         "zh-CN": "多账号配额",
         "zh-TW": "多帳號配額",

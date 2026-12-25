@@ -4304,12 +4304,13 @@
 .ag-diag-repair-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 0 14px 14px;
 }
 
 .ag-diag-repair-row .settings-input {
-  flex: 1 1 auto;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -4583,6 +4584,21 @@
 .ag-update-registry-row .settings-input {
   flex: 1 1 auto;
   min-width: 180px;
+  height: 30px;
+}
+
+.ag-target-app-ctrl {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.ag-target-app-ctrl .settings-input {
+  flex: 1 1 240px;
+  min-width: 0;
   height: 30px;
 }
 

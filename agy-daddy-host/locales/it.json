@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "Autorilevato (Ufficiale predefinito)",
   "host.appearance.targetSourceActive": "Fonte attiva: {source}{path}",
   "host.appearance.targetAppPlaceholder": "/Applications/Antigravity.app (vuoto per autorilevare)",
+  "host.appearance.targetAppBrowseTip": "Apri il file manager di sistema per selezionare l’app o l’eseguibile di Antigravity",
+  "host.appearance.targetAppBrowsePrompt": "Seleziona app o eseguibile di Antigravity",
   "host.appearance.targetAppNullByteErr": "Il percorso client non può contenere byte nulli (\\0)",
   "host.appearance.targetAppAbsPathErr": "Inserisci un percorso assoluto (es. /Applications/Antigravity.app o C:\\...\\Antigravity.exe)",
   "host.appearance.targetAppValidateErr": "Validazione percorso client fallita",

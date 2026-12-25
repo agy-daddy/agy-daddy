@@ -1,6 +1,10 @@
 // @ts-check
 'use strict';
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFile } = require('node:child_process');
 const {
   buildModelQuotaSnapshot,
   localizeQuotaSnapshot,
@@ -113,6 +117,164 @@ function normalizeQuotaSettings(raw = {}) {
     ...normalizeAlertSettings(src),
     localShareAlertThreshold: normalizeShareAlertThreshold(src.localShareAlertThreshold)
   };
+}
+
+function isTestEnv() {
+  return (
+    process.env.AGY_DADDY_TEST_MODE === '1'
+    || process.env.NODE_ENV === 'test'
+    || Boolean(process.env.NODE_TEST_CONTEXT)
+  );
+}
+
+function normalizePickedDirPath(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s === '/' || /^[A-Za-z]:[\\/]?$/.test(s)) return s;
+  return s.replace(/[\\/]+$/, '');
+}
+
+function mergeCommaSeparatedRoot(existingRaw, pickedPath) {
+  const picked = normalizePickedDirPath(pickedPath);
+  if (!picked) return String(existingRaw || '').trim();
+  const parts = String(existingRaw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return picked;
+  const expandHome = (p) => (p === '~' || p.startsWith('~/') || p.startsWith('~\\'))
+    ? path.join(os.homedir(), p.slice(1))
+    : p;
+  const normPicked = normalizePickedDirPath(expandHome(picked));
+  const alreadyPresent = parts.some((entry) => normalizePickedDirPath(expandHome(entry)) === normPicked);
+  return alreadyPresent ? parts.join(', ') : [...parts, picked].join(', ');
+}
+
+function runExecFileAsync(cmd, args, options = {}) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { encoding: 'utf8', ...options }, (err, stdout, stderr) => {
+      if (err) {
+        resolve({
+          ok: false,
+          code: err.code ?? 1,
+          stdout: String(stdout || ''),
+          stderr: String(stderr || ''),
+          error: err.message || String(err)
+        });
+        return;
+      }
+      resolve({
+        ok: true,
+        code: 0,
+        stdout: String(stdout || ''),
+        stderr: String(stderr || ''),
+        error: ''
+      });
+    });
+  });
+}
+
+/**
+ * Open a native directory picker for cliProfileRoots (appends cleanly to comma-separated roots).
+ * @param {Record<string, any>} [opts]
+ */
+async function browseCliProfileRoot(opts = {}) {
+  const promptText = String(opts.prompt || '选择隔离 CLI Profile 扫描目录').trim() || '选择隔离 CLI Profile 扫描目录';
+  const existingRoots = typeof opts?.values?.cliProfileRoots === 'string'
+    ? opts.values.cliProfileRoots
+    : (typeof opts.existingRoots === 'string' ? opts.existingRoots : '');
+  const defaultDir = typeof opts.defaultDir === 'string' && opts.defaultDir.trim()
+    ? opts.defaultDir.trim()
+    : os.homedir();
+
+  const formatResult = (rawPicked) => {
+    const picked = normalizePickedDirPath(rawPicked);
+    if (!picked) return { ok: true, cancelled: true, path: '' };
+    return {
+      ok: true,
+      cancelled: false,
+      pickedPath: picked,
+      path: mergeCommaSeparatedRoot(existingRoots, picked)
+    };
+  };
+
+  if (typeof opts.pickerFn === 'function') {
+    const res = await opts.pickerFn({ prompt: promptText, defaultDir, opts });
+    if (!res || res.cancelled || !res.path) {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    return formatResult(res.path);
+  }
+
+  if (isTestEnv() || process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT !== undefined) {
+    const testResult = String(process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT || '').trim();
+    if (!testResult || testResult === '__CANCEL__') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    return formatResult(testResult);
+  }
+
+  const platform = opts.platform || process.platform;
+  if (platform === 'darwin') {
+    const hasDir = defaultDir && fs.existsSync(defaultDir);
+    const script = hasDir
+      ? [
+          'on run argv',
+          '  set pTitle to item 1 of argv',
+          '  set pDir to item 2 of argv',
+          '  tell current application to activate',
+          '  return POSIX path of (choose folder with prompt pTitle default location ((POSIX file pDir) as alias))',
+          'end run'
+        ].join('\n')
+      : [
+          'on run argv',
+          '  set pTitle to item 1 of argv',
+          '  tell current application to activate',
+          '  return POSIX path of (choose folder with prompt pTitle)',
+          'end run'
+        ].join('\n');
+    const args = ['-e', script, '--', promptText];
+    if (hasDir) args.push(defaultDir);
+    const res = await runExecFileAsync('osascript', args, { timeout: 120000 });
+    if (!res.ok) {
+      if (/-128\b|user canceled|用户已取消/i.test(`${res.stderr} ${res.error}`)) {
+        return { ok: true, cancelled: true, path: '' };
+      }
+      return { ok: false, cancelled: false, path: '', error: (res.stderr || res.error || '无法打开文件夹选择对话框').trim() };
+    }
+    return formatResult(res.stdout);
+  }
+
+  if (platform === 'win32') {
+    const psScript = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+      '$d.Description = $env:AGY_DLG_TITLE',
+      'if ($env:AGY_DLG_DIR -and (Test-Path $env:AGY_DLG_DIR)) { $d.SelectedPath = $env:AGY_DLG_DIR }',
+      'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }'
+    ].join('; ');
+    const res = await runExecFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], {
+      timeout: 120000,
+      env: { ...process.env, AGY_DLG_TITLE: promptText, AGY_DLG_DIR: defaultDir }
+    });
+    if (!res.ok && !res.stdout.trim()) {
+      return { ok: false, cancelled: false, path: '', error: (res.stderr || res.error || '无法打开文件夹选择对话框').trim() };
+    }
+    return formatResult(res.stdout);
+  }
+
+  const zen = await runExecFileAsync('zenity', ['--file-selection', '--directory', `--title=${promptText}`, `--filename=${defaultDir}/`], { timeout: 120000 });
+  if (zen.ok && zen.stdout.trim()) {
+    return formatResult(zen.stdout);
+  }
+  const kd = await runExecFileAsync('kdialog', ['--getexistingdirectory', defaultDir, '--title', promptText], { timeout: 120000 });
+  if (kd.ok && kd.stdout.trim()) {
+    return formatResult(kd.stdout);
+  }
+  if (!zen.ok && !kd.ok && (zen.code !== 1 && kd.code !== 1)) {
+    return { ok: false, cancelled: false, path: '', error: (zen.stderr || kd.stderr || zen.error || kd.error || '无法打开文件夹选择对话框').trim() };
+  }
+  return { ok: true, cancelled: true, path: '' };
 }
 
 function getPassiveFreshWindowMs(pollIntervalMs, pollJitterPercent = 0) {
@@ -1598,6 +1760,14 @@ async function activate(host, options = {}) {
   const stopAlertsDismissRoute = await host.bridge.registerRoute('/alerts/dismiss', async (/** @type {any} */ body) => (
     await serviceMethods.dismissAlert(body)
   ));
+  const stopBrowseCliProfileRootCmd = typeof host.commands?.register === 'function'
+    ? host.commands.register('quota.browse-cli-profile-root', async (opts = {}) => (
+      await browseCliProfileRoot({
+        ...(opts && typeof opts === 'object' ? opts : {}),
+        existingRoots: opts?.values?.cliProfileRoots ?? currentSettings.cliProfileRoots
+      })
+    ))
+    : () => {};
 
   syncLowFreqRefreshTimer();
 
@@ -1623,7 +1793,8 @@ async function activate(host, options = {}) {
     stopCycleResetRoute,
     stopCycleActivityRoute,
     stopAlertsRoute,
-    stopAlertsDismissRoute
+    stopAlertsDismissRoute,
+    stopBrowseCliProfileRootCmd
   );
 }
 
@@ -1646,6 +1817,8 @@ module.exports = {
   normalizeQuotaSettings,
   classifyRpcBackoffError,
   getPassiveFreshWindowMs,
+  browseCliProfileRoot,
+  mergeCommaSeparatedRoot,
   activate,
   deactivate
 };

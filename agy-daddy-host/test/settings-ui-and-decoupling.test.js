@@ -752,6 +752,45 @@ test('诊断分段：插件熔断解除、全量锚点健康矩阵与脱敏诊�
   }
 });
 
+test('运行详情统计已挂载数量时正确计入 isolated-world 插件与 daemon rendererMounted', async () => {
+  const doc = createMockDocument();
+  const nonce = 'diag-iso-mounted-test';
+  const host = createHostRuntime({
+    document: doc,
+    window: { location: { href: 'https://127.0.0.1:51410/' } },
+    xworldNonce: nonce,
+    anchorsRegistry: buildFullAnchorsRegistry(),
+    pluginMeta: {
+      'iso.mounted': { id: 'iso.mounted', displayName: 'Iso Mounted', enabled: true, active: true, world: 'isolated' },
+      'meta.mounted': { id: 'meta.mounted', displayName: 'Meta Mounted', enabled: true, active: true, world: 'isolated', rendererMounted: true },
+      'iso.unmounted': { id: 'iso.unmounted', displayName: 'Iso Unmounted', enabled: true, active: true, world: 'isolated', rendererMounted: false }
+    }
+  });
+  const xclient = createXworldClient(doc, nonce);
+
+  try {
+    // 隔离世界插件通过 plugin.mounted 上报挂载
+    const mountAck = await xclient.send({ action: 'plugin.mounted', pluginId: 'iso.mounted' });
+    assert.deepEqual(mountAck, { ok: true });
+
+    await host.openSettings({ tab: 'appearance' });
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    shadow.querySelector('#agy-advanced-settings-toggle').click();
+    const statusText = shadow.querySelector('#agy-diagnostics-export-status').textContent;
+    assert.match(statusText, /已挂载 2\/3/);
+
+    shadow.querySelector('#agy-diagnostics-detail-toggle').click();
+    const rowIso = shadow.querySelector('[data-health-plugin="iso.mounted"] .ag-chip');
+    const rowMeta = shadow.querySelector('[data-health-plugin="meta.mounted"] .ag-chip');
+    const rowUnmounted = shadow.querySelector('[data-health-plugin="iso.unmounted"] .ag-chip');
+    assert.equal(rowIso.textContent, '正常');
+    assert.equal(rowMeta.textContent, '正常');
+    assert.equal(rowUnmounted.textContent, '未挂载');
+  } finally {
+    await host.dispose();
+  }
+});
+
 test('跨世界通道 __agy_xworld_<nonce> 全量主世界响应与 dispose 零泄漏', async () => {
   const doc = createMockDocument();
   const nonce = 'xworld-full-test-999';

@@ -1585,3 +1585,34 @@ test('HUB-332: enableNotifications defaults to false, updates via host.settings.
   }
 });
 
+test('allowedRoots schema declares browse command and browseAllowedRoot supports picker/cancel/env', async () => {
+  const schema = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'settings.schema.json'), 'utf8')
+  );
+  const allowedField = schema.fields.find((f) => f.key === 'allowedRoots');
+  assert.ok(allowedField);
+  assert.equal(allowedField.browse?.command, 'web.browse-allowed-root');
+
+  const { browseAllowedRoot } = require('../src/node');
+  const picked = await browseAllowedRoot({
+    pickerFn: async () => ({ cancelled: false, path: '/tmp/my-workspace/' })
+  });
+  assert.deepEqual(picked, { ok: true, cancelled: false, path: '/tmp/my-workspace' });
+
+  const cancelled = await browseAllowedRoot({
+    pickerFn: async () => ({ cancelled: true, path: '' })
+  });
+  assert.deepEqual(cancelled, { ok: true, cancelled: true, path: '' });
+
+  const prevEnv = process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+  try {
+    process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '/tmp/env-picked/';
+    assert.deepEqual(await browseAllowedRoot({}), { ok: true, cancelled: false, path: '/tmp/env-picked' });
+    process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__CANCEL__';
+    assert.deepEqual(await browseAllowedRoot({}), { ok: true, cancelled: true, path: '' });
+  } finally {
+    if (prevEnv === undefined) delete process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+    else process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = prevEnv;
+  }
+});
+

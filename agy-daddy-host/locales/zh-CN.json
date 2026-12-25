@@ -1037,6 +1037,8 @@
   "host.appearance.targetSourceAuto": "自动探测（官方默认）",
   "host.appearance.targetSourceActive": "当前生效来源：{source}{path}",
   "host.appearance.targetAppPlaceholder": "留空自动查找",
+  "host.appearance.targetAppBrowseTip": "打开系统文件管理器选择 Antigravity 应用或可执行文件",
+  "host.appearance.targetAppBrowsePrompt": "选择 Antigravity 应用或可执行文件",
   "host.appearance.targetAppNullByteErr": "目标客户端路径不能包含空字节 (\\0)",
   "host.appearance.targetAppAbsPathErr": "请输入绝对路径（如 /Applications/Antigravity.app 或 C:\\...\\Antigravity.exe）",
   "host.appearance.targetAppValidateErr": "目标客户端路径校验失败",

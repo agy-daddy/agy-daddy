@@ -1,9 +1,11 @@
 // @ts-check
 'use strict';
 
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
 
 const { createHarnessAdapter } = require('./harness-adapter');
 const { createWorkspaceService, normalizeInputRoot, isForbiddenSystemRoot } = require('./workspace-service');
@@ -37,6 +39,133 @@ function isTestMode() {
     || process.env.NODE_ENV === 'test'
     || Boolean(process.env.NODE_TEST_CONTEXT)
   );
+}
+
+function normalizePickedDirPath(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s === '/' || /^[A-Za-z]:[\\/]?$/.test(s)) return s;
+  return s.replace(/[\\/]+$/, '');
+}
+
+function runExecFileAsync(cmd, args, options = {}) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { encoding: 'utf8', ...options }, (err, stdout, stderr) => {
+      if (err) {
+        resolve({
+          ok: false,
+          code: err.code ?? 1,
+          stdout: String(stdout || ''),
+          stderr: String(stderr || ''),
+          error: err.message || String(err)
+        });
+        return;
+      }
+      resolve({
+        ok: true,
+        code: 0,
+        stdout: String(stdout || ''),
+        stderr: String(stderr || ''),
+        error: ''
+      });
+    });
+  });
+}
+
+function isUserCancelledOsascript(res) {
+  const text = `${res?.stderr || ''} ${res?.error || ''}`;
+  return /-128\b|user canceled|用户已取消/i.test(text);
+}
+
+/**
+ * Open a native directory picker for allowedRoots.
+ * @param {Record<string, any>} [opts]
+ */
+async function browseAllowedRoot(opts = {}) {
+  const promptText = String(opts.prompt || '选择允许访问的工作区根目录').trim() || '选择允许访问的工作区根目录';
+  const defaultDir = typeof opts.defaultDir === 'string' && opts.defaultDir.trim()
+    ? opts.defaultDir.trim()
+    : os.homedir();
+
+  if (typeof opts.pickerFn === 'function') {
+    const res = await opts.pickerFn({ prompt: promptText, defaultDir, opts });
+    if (!res || res.cancelled || !res.path) {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    return { ok: true, cancelled: false, path: normalizePickedDirPath(res.path) };
+  }
+
+  if (isTestMode() || process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT !== undefined) {
+    const testResult = String(process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT || '').trim();
+    if (!testResult || testResult === '__CANCEL__') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    return { ok: true, cancelled: false, path: normalizePickedDirPath(testResult) };
+  }
+
+  const platform = opts.platform || process.platform;
+  if (platform === 'darwin') {
+    const hasDir = defaultDir && fs.existsSync(defaultDir);
+    const script = hasDir
+      ? [
+          'on run argv',
+          '  set pTitle to item 1 of argv',
+          '  set pDir to item 2 of argv',
+          '  tell current application to activate',
+          '  return POSIX path of (choose folder with prompt pTitle default location ((POSIX file pDir) as alias))',
+          'end run'
+        ].join('\n')
+      : [
+          'on run argv',
+          '  set pTitle to item 1 of argv',
+          '  tell current application to activate',
+          '  return POSIX path of (choose folder with prompt pTitle)',
+          'end run'
+        ].join('\n');
+    const args = ['-e', script, '--', promptText];
+    if (hasDir) args.push(defaultDir);
+    const res = await runExecFileAsync('osascript', args, { timeout: 120000 });
+    if (!res.ok) {
+      if (isUserCancelledOsascript(res)) {
+        return { ok: true, cancelled: true, path: '' };
+      }
+      return { ok: false, cancelled: false, path: '', error: (res.stderr || res.error || '无法打开文件夹选择对话框').trim() };
+    }
+    const picked = normalizePickedDirPath(res.stdout);
+    return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+  }
+
+  if (platform === 'win32') {
+    const psScript = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+      '$d.Description = $env:AGY_DLG_TITLE',
+      'if ($env:AGY_DLG_DIR -and (Test-Path $env:AGY_DLG_DIR)) { $d.SelectedPath = $env:AGY_DLG_DIR }',
+      'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }'
+    ].join('; ');
+    const res = await runExecFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], {
+      timeout: 120000,
+      env: { ...process.env, AGY_DLG_TITLE: promptText, AGY_DLG_DIR: defaultDir }
+    });
+    if (!res.ok && !res.stdout.trim()) {
+      return { ok: false, cancelled: false, path: '', error: (res.stderr || res.error || '无法打开文件夹选择对话框').trim() };
+    }
+    const picked = normalizePickedDirPath(res.stdout);
+    return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+  }
+
+  const zen = await runExecFileAsync('zenity', ['--file-selection', '--directory', `--title=${promptText}`, `--filename=${defaultDir}/`], { timeout: 120000 });
+  if (zen.ok && zen.stdout.trim()) {
+    return { ok: true, cancelled: false, path: normalizePickedDirPath(zen.stdout) };
+  }
+  const kd = await runExecFileAsync('kdialog', ['--getexistingdirectory', defaultDir, '--title', promptText], { timeout: 120000 });
+  if (kd.ok && kd.stdout.trim()) {
+    return { ok: true, cancelled: false, path: normalizePickedDirPath(kd.stdout) };
+  }
+  if (!zen.ok && !kd.ok && (zen.code !== 1 && kd.code !== 1)) {
+    return { ok: false, cancelled: false, path: '', error: (zen.stderr || kd.stderr || zen.error || kd.error || '无法打开文件夹选择对话框').trim() };
+  }
+  return { ok: true, cancelled: true, path: '' };
 }
 
 function readDiskSettings(host) {
@@ -1068,6 +1197,12 @@ async function activate(host) {
       }, { realm: 'node', version: '1.0.0' });
     }
 
+    if (typeof host?.commands?.register === 'function') {
+      runtime.disposeBrowseCmd = host.commands.register('web.browse-allowed-root', async (opts = {}) => {
+        return await browseAllowedRoot(opts || {});
+      });
+    }
+
     if (typeof host?.state?.get === 'function') {
       try {
         const existingState = await Promise.resolve(host.state.get('state:session.readState@1'));
@@ -1125,6 +1260,13 @@ async function deactivate() {
   runtime.disposeService = null;
 
   try {
+    if (typeof runtime.disposeBrowseCmd === 'function') {
+      runtime.disposeBrowseCmd();
+    }
+  } catch {}
+  runtime.disposeBrowseCmd = null;
+
+  try {
     if (typeof runtime.disposeWorktreeSub === 'function') {
       runtime.disposeWorktreeSub();
     }
@@ -1161,5 +1303,6 @@ async function deactivate() {
 module.exports = {
   activate,
   deactivate,
-  readAccessSettings
+  readAccessSettings,
+  browseAllowedRoot
 };

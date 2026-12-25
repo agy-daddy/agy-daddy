@@ -916,3 +916,32 @@ test('inactive profile CLI fetch is gated by quotaUsageEnabled and explicit CLI 
 
   await deactivate();
 });
+
+test('cliProfileRoots schema declares browse command and merges picked directories cleanly', async () => {
+  const schema = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'settings.schema.json'), 'utf8')
+  );
+  const field = schema.fields.find((f) => f.key === 'cliProfileRoots');
+  assert.ok(field);
+  assert.equal(field.browse?.command, 'quota.browse-cli-profile-root');
+
+  const { browseCliProfileRoot, mergeCommaSeparatedRoot } = require('../src/node');
+  assert.equal(mergeCommaSeparatedRoot('', '/tmp/profiles-a/'), '/tmp/profiles-a');
+  assert.equal(mergeCommaSeparatedRoot('~/.agy-profiles', '/tmp/profiles-a/'), '~/.agy-profiles, /tmp/profiles-a');
+  assert.equal(mergeCommaSeparatedRoot('~/.agy-profiles, /tmp/profiles-a', '/tmp/profiles-a/'), '~/.agy-profiles, /tmp/profiles-a');
+
+  const picked = await browseCliProfileRoot({
+    values: { cliProfileRoots: '~/.agy-profiles' },
+    pickerFn: async () => ({ cancelled: false, path: '/tmp/profiles-b/' })
+  });
+  assert.equal(picked.ok, true);
+  assert.equal(picked.cancelled, false);
+  assert.equal(picked.pickedPath, '/tmp/profiles-b');
+  assert.equal(picked.path, '~/.agy-profiles, /tmp/profiles-b');
+
+  const cancelled = await browseCliProfileRoot({
+    values: { cliProfileRoots: '~/.agy-profiles' },
+    pickerFn: async () => ({ cancelled: true, path: '' })
+  });
+  assert.deepEqual(cancelled, { ok: true, cancelled: true, path: '' });
+});

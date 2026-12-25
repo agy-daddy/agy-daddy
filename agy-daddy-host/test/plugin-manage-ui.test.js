@@ -775,3 +775,152 @@ test('本地插件安装入口「浏览」按钮：打开系统文件管理器�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('底座 Antigravity 路径配置项：高度样式防拉伸 + 浏览选择应用 + 插件修复路径浏览', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-target-app-browse-'));
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const fakeAppPath = path.join(root, 'Antigravity.app');
+  fs.mkdirSync(fakeAppPath, { recursive: true });
+  const relinkDir = path.join(root, 'relinked-plugin');
+  fs.mkdirSync(relinkDir, { recursive: true });
+
+  const appBrowseCalls = [];
+  let nextAppBrowseResult = { ok: true, cancelled: false, path: fakeAppPath };
+  const dirBrowseCalls = [];
+  let nextDirBrowseResult = { ok: true, cancelled: false, path: relinkDir };
+
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    workspaceRoot: root,
+    plugins: [],
+    browseTargetAppFn: async (opts) => {
+      appBrowseCalls.push(opts);
+      return nextAppBrowseResult;
+    },
+    browseLocalPluginFn: async (opts) => {
+      dirBrowseCalls.push(opts);
+      return nextDirBrowseResult;
+    }
+  });
+
+  try {
+    const started = await daemon.start();
+
+    // 权限边界：非 T0 插件调用 /host/target-app/browse 必须被拒绝
+    const t2ControlApi = daemon.buildInProcessHostApi(
+      'third.untrusted',
+      { id: 'third.untrusted', version: '1.0.0', trustLevel: 'T2' },
+      { granted: ['host:control'] }
+    );
+    await assert.rejects(
+      () => t2ControlApi.control.invoke('/host/target-app/browse', {}),
+      (err) => /HOST_CONTROL_PERMISSION_DENIED|HOST_CONTROL_ROUTE_BLOCKED/.test(String(err?.code || err?.message || ''))
+    );
+
+    const uiDoc = createMockDocument();
+    const uiWin = { location: { href: 'https://127.0.0.1:51410/' } };
+    const uiHost = createHostRuntime({
+      document: uiDoc,
+      window: uiWin,
+      fetch: globalThis.fetch,
+      anchorsRegistry: loadAnchorsRegistry(),
+      bridgePort: started.port,
+      hostToken: daemon.bridge.hostToken,
+      pluginMeta: {
+        'broken.local': {
+          id: 'broken.local',
+          displayName: 'Broken Local Plugin',
+          enabled: true,
+          active: false,
+          installHealth: { status: 'missing', repairCandidates: [] }
+        }
+      }
+    });
+
+    try {
+      // 1. 打开底座高级配置，验证 Antigravity 路径行样式与浏览按钮
+      await uiHost.openSettings({ tab: 'appearance' });
+      const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
+      await waitFor(() => Boolean(shadow.querySelector('#agy-advanced-settings-toggle')));
+      shadow.querySelector('#agy-advanced-settings-toggle').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-target-app-path-row')));
+
+      const targetRow = shadow.querySelector('#agy-target-app-path-row');
+      const targetInput = shadow.querySelector('#agy-target-app-path-input');
+      const browseBtn = shadow.querySelector('#agy-target-app-path-browse-btn');
+      const saveBtn = shadow.querySelector('#agy-target-app-path-save-btn');
+      const targetCtrl = browseBtn.parentElement;
+
+      assert.equal(targetRow.style.flexDirection, 'column');
+      assert.equal(targetCtrl.className, 'ag-target-app-ctrl', 'Should use dedicated class without column flex-basis: 240px');
+      assert.equal(targetCtrl.style.flex, '0 0 auto');
+      assert.ok(browseBtn.querySelector('svg'), 'Browse button should render a folder SVG icon');
+      assert.equal(browseBtn.textContent, '浏览');
+      assert.equal(targetCtrl.children.indexOf(browseBtn), targetCtrl.children.indexOf(targetInput) + 1);
+      assert.equal(targetCtrl.children.indexOf(saveBtn), targetCtrl.children.indexOf(browseBtn) + 1);
+
+      // 点击浏览 -> 回填 .app 路径
+      browseBtn.click();
+      await waitFor(() => shadow.querySelector('#agy-target-app-path-input')?.value === fakeAppPath);
+      assert.equal(appBrowseCalls.length, 1);
+      assert.equal(appBrowseCalls[0].prompt, '选择 Antigravity 应用或可执行文件');
+      assert.equal(shadow.querySelector('#agy-target-app-path-browse-btn').disabled, false);
+
+      // 再次点击浏览并取消 -> 保留当前输入框内容
+      nextAppBrowseResult = { ok: true, cancelled: true, path: '' };
+      shadow.querySelector('#agy-target-app-path-browse-btn').click();
+      await waitFor(() => appBrowseCalls.length === 2 && shadow.querySelector('#agy-target-app-path-browse-btn').disabled === false);
+      assert.equal(appBrowseCalls[1].defaultPath, fakeAppPath);
+      assert.equal(shadow.querySelector('#agy-target-app-path-input').value, fakeAppPath);
+
+      // 浏览失败 -> 展示错误提示且恢复按钮可用
+      nextAppBrowseResult = { ok: false, cancelled: false, path: '', error: 'app picker failed' };
+      shadow.querySelector('#agy-target-app-path-browse-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-target-app-path-error')));
+      assert.match(shadow.querySelector('#agy-target-app-path-error').textContent, /app picker failed/);
+      assert.equal(shadow.querySelector('#agy-target-app-path-browse-btn').disabled, false);
+
+      // 2. 插件详情页：缺失路径修复行提供「浏览」按钮并回填路径
+      await uiHost.openSettings({ tab: 'plugins', pluginId: 'broken.local' });
+      await waitFor(() => Boolean(shadow.querySelector('#agy-plugin-repair-path-browse-btn')));
+      const repairInput = shadow.querySelector('#agy-plugin-repair-path-input');
+      const repairBrowseBtn = shadow.querySelector('#agy-plugin-repair-path-browse-btn');
+      const relinkBtn = shadow.querySelector('[data-diag-relink="broken.local"]');
+      assert.ok(repairBrowseBtn.querySelector('svg'));
+      assert.equal(repairBrowseBtn.parentElement.children.indexOf(repairBrowseBtn), repairBrowseBtn.parentElement.children.indexOf(repairInput) + 1);
+      assert.equal(repairBrowseBtn.parentElement.children.indexOf(relinkBtn), repairBrowseBtn.parentElement.children.indexOf(repairBrowseBtn) + 1);
+
+      repairBrowseBtn.click();
+      await waitFor(() => shadow.querySelector('#agy-plugin-repair-path-input')?.value === relinkDir);
+      assert.equal(dirBrowseCalls.length, 1);
+    } finally {
+      await uiHost.dispose();
+    }
+
+    // 3. 测试默认 browseTargetAppPath 在 AGY_DADDY_TEST_APP_DIALOG_RESULT 下的行为
+    const plainDaemon = new AgyDaddyDaemon({
+      stateDir,
+      pluginsDir,
+      workspaceRoot: root,
+      plugins: []
+    });
+    const prevAppEnv = process.env.AGY_DADDY_TEST_APP_DIALOG_RESULT;
+    try {
+      process.env.AGY_DADDY_TEST_APP_DIALOG_RESULT = `${fakeAppPath}/`;
+      const picked = await plainDaemon.browseTargetAppPath({ prompt: 'Select App' });
+      assert.deepEqual(picked, { ok: true, cancelled: false, path: fakeAppPath });
+
+      process.env.AGY_DADDY_TEST_APP_DIALOG_RESULT = '__CANCEL__';
+      const cancelled = await plainDaemon.browseTargetAppPath({ prompt: 'Select App' });
+      assert.deepEqual(cancelled, { ok: true, cancelled: true, path: '' });
+    } finally {
+      if (prevAppEnv === undefined) delete process.env.AGY_DADDY_TEST_APP_DIALOG_RESULT;
+      else process.env.AGY_DADDY_TEST_APP_DIALOG_RESULT = prevAppEnv;
+    }
+  } finally {
+    await daemon.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

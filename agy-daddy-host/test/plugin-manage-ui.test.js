@@ -285,24 +285,27 @@ module.exports = { mount, dispose };
       assert.ok(card);
       assert.ok(shadow.querySelector('[data-plugin-toggle="third.demo"]'));
 
-      // 下钻进入 third.demo 二级详情页并测试二次确认卸载
+      // 下钻进入 third.demo 二级详情页并从 ⋯ 菜单测试二次确认卸载
       const detailBtn = shadow.querySelector('[data-plugin-detail="third.demo"]');
       assert.ok(detailBtn);
       detailBtn.click();
       assert.ok(shadow.querySelector('#agy-detail-back-btn'));
 
+      shadow.querySelector('#agy-detail-more-menu-btn').click();
       const unBtn = shadow.querySelector('[data-plugin-uninstall="third.demo"]');
       assert.equal(unBtn.textContent, '卸载');
       unBtn.click();
       assert.equal(shadow.querySelector('[data-plugin-uninstall="third.demo"]').textContent, '确认卸载?');
       shadow.querySelector('[data-plugin-uninstall="third.demo"]').click();
-      await waitFor(() => !daemon.activePlugins.has('third.demo') && Boolean(shadow.querySelector('[data-catalog-install="third.demo"]')));
+      await waitFor(() => !daemon.activePlugins.has('third.demo') && Boolean(shadow.querySelector('#agy-open-discover-btn')));
 
       assert.equal(daemon.activePlugins.has('third.demo'), false);
       assert.equal(readInstalledIndex({ stateDir }).plugins['third.demo'], undefined);
-      assert.ok(shadow.querySelector('[data-catalog-install="third.demo"]'));
 
-      // 顶部常驻安装条直接输入路径触发权限确认卡 -> 点授权并安装装回
+      // 进入发现市场 -> 展开本地安装栏输入路径触发权限确认卡 -> 点授权并安装装回
+      shadow.querySelector('#agy-open-discover-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('[data-catalog-install="third.demo"]')));
+      shadow.querySelector('#agy-marketplace-local-install-btn').click();
       const inp = shadow.querySelector('#agy-plugin-install-input');
       inp.value = `local:${demoDir}`;
       shadow.querySelector('#agy-plugin-install-btn').click();
@@ -311,7 +314,9 @@ module.exports = { mount, dispose };
       const permConfirmBtn = shadow.querySelector('#agy-perm-confirm-btn');
       assert.ok(permConfirmBtn, 'Expected permission confirmation UI');
       permConfirmBtn.click();
-      await waitFor(() => daemon.activePlugins.has('third.demo') && Boolean(shadow.querySelector('[data-plugin-toggle="third.demo"]')));
+      await waitFor(() => daemon.activePlugins.has('third.demo'));
+      shadow.querySelector('#agy-marketplace-back-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('[data-plugin-toggle="third.demo"]')));
 
       assert.equal(daemon.activePlugins.has('third.demo'), true);
       assert.ok(shadow.querySelector('[data-plugin-toggle="third.demo"]'));
@@ -441,6 +446,7 @@ test('原生扩展插件详情页：可配置注入开关、Rules 备份撤回�
       assert.equal(fs.readFileSync(existingRulePath, 'utf8'), '# User Original Rule\n');
 
       // 3. 点击卸载必须弹出原生扩展删除确认框，取消不删除，确认后才卸载并删除原生目录
+      shadow.querySelector('#agy-detail-more-menu-btn').click();
       const unBtn = shadow.querySelector('[data-plugin-uninstall="agy-daddy.nativedemo"]');
       unBtn.click();
       assert.ok(shadow.querySelector('#agy-native-uninstall-confirm-box'));
@@ -450,6 +456,7 @@ test('原生扩展插件详情页：可配置注入开关、Rules 备份撤回�
       assert.equal(shadow.querySelector('#agy-native-uninstall-confirm-box'), null);
       assert.equal(fs.existsSync(targetNativeDir), true);
 
+      shadow.querySelector('#agy-detail-more-menu-btn').click();
       shadow.querySelector('[data-plugin-uninstall="agy-daddy.nativedemo"]').click();
       await waitFor(() => shadow.querySelector('#agy-native-uninstall-confirm-btn')?.disabled === false);
       const confirmUninstall = shadow.querySelector('#agy-native-uninstall-confirm-btn');
@@ -586,10 +593,10 @@ module.exports = { mount, dispose };
     try {
       uiHost.toggleSettingsPanel(true);
       const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
-      await waitFor(() => Boolean(shadow.querySelector('#agy-marketplace-more-btn')));
+      await waitFor(() => Boolean(shadow.querySelector('#agy-open-discover-btn')));
 
       // 进入全屏插件市场页
-      shadow.querySelector('#agy-marketplace-more-btn').click();
+      shadow.querySelector('#agy-open-discover-btn').click();
       await waitFor(() => Boolean(shadow.querySelector('#agy-marketplace-full-grid')));
 
       // 通过 tag/shortName 检索命中 Agy Design Studio
@@ -603,16 +610,16 @@ module.exports = { mount, dispose };
       const installBtn = shadow.querySelector('[data-catalog-install="hubo1989.design"]');
       assert.ok(installBtn);
 
-      // 点击安装应在全屏市场页原地弹出 #agy-perm-confirm-box 并完整显示 3 项高危权限
+      // 点击安装应在全屏市场页原地弹出 #agy-perm-confirm-box 并完整显示 3 项高危权限（中文标签）
       installBtn.click();
       await waitFor(() => Boolean(shadow.querySelector('#agy-perm-confirm-box')));
 
       const permBox = shadow.querySelector('#agy-perm-confirm-box');
       assert.ok(permBox, 'Expected #agy-perm-confirm-box in full marketplace view');
       const chipTexts = permBox.querySelectorAll('.ag-chip').map((el) => el.textContent);
-      assert.ok(chipTexts.includes('process:spawn'), `Missing process:spawn in ${JSON.stringify(chipTexts)}`);
-      assert.ok(chipTexts.includes('fs:user-files'), `Missing fs:user-files in ${JSON.stringify(chipTexts)}`);
-      assert.ok(chipTexts.includes('net:listen'), `Missing net:listen in ${JSON.stringify(chipTexts)}`);
+      assert.ok(chipTexts.includes('启动外部子进程'), `Missing 启动外部子进程 in ${JSON.stringify(chipTexts)}`);
+      assert.ok(chipTexts.includes('读取工作区文件'), `Missing 读取工作区文件 in ${JSON.stringify(chipTexts)}`);
+      assert.ok(chipTexts.includes('监听本地网络端口'), `Missing 监听本地网络端口 in ${JSON.stringify(chipTexts)}`);
 
       // 点击「授权并安装」完成安装（含 ref tag 未创建回退默认分支）并热加载挂载顶栏
       shadow.querySelector('#agy-perm-confirm-btn').click();
@@ -699,6 +706,10 @@ test('本地插件安装入口「浏览」按钮：打开系统文件管理器�
     try {
       uiHost.toggleSettingsPanel(true);
       const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
+      await waitFor(() => Boolean(shadow.querySelector('#agy-open-discover-btn')));
+      shadow.querySelector('#agy-open-discover-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-marketplace-local-install-btn')));
+      shadow.querySelector('#agy-marketplace-local-install-btn').click();
       await waitFor(() => Boolean(shadow.querySelector('#agy-plugin-install-browse-btn')));
 
       const browseBtn = shadow.querySelector('#agy-plugin-install-browse-btn');

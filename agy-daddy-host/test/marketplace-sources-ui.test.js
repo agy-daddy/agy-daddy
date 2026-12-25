@@ -306,12 +306,12 @@ test('来源设置管理页：加载态 spinner、新增/预设/测试连接/保
   });
 
   try {
-    await host.openSettings({ tab: 'plugins' });
+    await host.openSettings({ tab: 'marketplace' });
     await flushAsync();
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
 
-    // 1. 通用页市场预览区存在「来源设置」入口按钮
-    const entryBtn = shadow.querySelector('#agy-marketplace-sources-entry-btn');
+    // 1. 市场页存在「来源」入口按钮
+    const entryBtn = shadow.querySelector('#agy-marketplace-sources-btn');
     assert.ok(entryBtn);
     entryBtn.click();
 
@@ -414,10 +414,8 @@ test('来源设置管理页：加载态 spinner、新增/预设/测试连接/保
     await flushAsync();
 
     shadow.querySelector('#agy-marketplace-sources-back-btn').click();
-    const preview = shadow.querySelector('#agy-plugin-marketplace-preview');
-    assert.ok(preview);
-    assert.match(preview.textContent, /当前未启用任何插件来源/);
-    assert.ok(preview.querySelector('#agy-marketplace-empty-manage-sources-btn'));
+    assert.match(shadow.querySelector('#agy-settings-body').textContent, /当前未启用任何插件来源/);
+    assert.ok(shadow.querySelector('#agy-marketplace-empty-manage-sources-btn'));
   } finally {
     await host.dispose();
   }
@@ -600,11 +598,6 @@ test('全屏市场：来源筛选、同 ID 冲突提示、部分失败降级横�
     const sharedCard = shadow.querySelector('[data-catalog-id="shared.plugin"]');
     assert.ok(sharedCard);
     assert.match(sharedCard.textContent, /另有 1 个来源包含同名插件/);
-    assert.equal(sharedCard.querySelector('[data-market-stat="private-source"]').textContent, 'npm · 私有源');
-    assert.equal(sharedCard.querySelector('[data-market-stat="stars"]'), null);
-
-    const gitCard = shadow.querySelector('[data-catalog-id="git.only"]');
-    assert.equal(gitCard.querySelector('[data-market-stat="private-source"]').textContent, 'Git · 自定义');
 
     // 3. 刷新目录立即渲染 spinner 并禁用
     shadow.querySelector('#agy-marketplace-refresh-btn').click();
@@ -640,9 +633,10 @@ test('全屏市场：来源筛选、同 ID 冲突提示、部分失败降级横�
     assert.equal(finalInstallCall.body.confirmCrossSourceReplace, true);
     assert.deepEqual(finalInstallCall.body.grantedPermissions, ['fs:user-files']);
 
-    // 5. 底座自动更新页包含跳转「来源设置」入口链接
+    // 5. 设置页高级折叠区包含跳转「来源设置」入口链接
     await host.openSettings({ tab: 'updates' });
     await flushAsync();
+    shadow.querySelector('#agy-advanced-settings-toggle').click();
     const jumpBtn = shadow.querySelector('#agy-jump-marketplace-sources-btn');
     assert.ok(jumpBtn);
     jumpBtn.click();

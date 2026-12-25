@@ -212,14 +212,14 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     uiHost.toggleSettingsPanel(true);
     const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
     await waitFor(
-      () => Boolean(shadow.querySelector('#agy-marketplace-more-btn') || shadow.querySelector('[data-catalog-install="agy-daddy.proxy"]')),
+      () => Boolean(shadow.querySelector('#agy-open-discover-btn') || shadow.querySelector('[data-catalog-install="agy-daddy.proxy"]')),
       8000,
       20,
       'marketplace view ready'
     );
 
     // 1. 首次从插件市场安装 agy-daddy.proxy（T0）：UI 层要求重启生效，并提示不重启将无法使用
-    const moreBtn = shadow.querySelector('#agy-marketplace-more-btn');
+    const moreBtn = shadow.querySelector('#agy-open-discover-btn');
     if (moreBtn) {
       moreBtn.click();
       await waitFor(
@@ -293,7 +293,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
         !daemon.activePlugins.has('agy-daddy.proxy') &&
         daemon.getSessionProxyFallbackStatus().active &&
         Boolean(shadow.querySelector('[data-proxy-fallback="true"]')) &&
-        /直连直到重启/.test(shadow.querySelector('#agy-manage-toast')?.textContent || '') &&
+        /当前直连/.test(shadow.querySelector('#agy-manage-toast')?.textContent || '') &&
         !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]')?.disabled
       ),
       8000,
@@ -304,7 +304,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     // UI 不应要求强制重启横幅，而应展示直连兜底提示与芯片
     assert.equal(shadow.querySelector('#agy-host-restart-banner'), null);
     assert.ok(shadow.querySelector('[data-proxy-fallback="true"]'));
-    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /直连直到重启/);
+    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /当前直连/);
     assert.equal(readInstalledIndex({ stateDir }).plugins['agy-daddy.proxy'].enabled, false);
 
     // 验证同一端口依然可通，且强制走直连（不走 upstream，不 ECONNREFUSED）
@@ -342,6 +342,13 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
 
     // 5. 卸载插件：UI 层要求重启生效，并提示不重启将无法使用
     shadow.querySelector('[data-plugin-detail="agy-daddy.proxy"]').click();
+    await waitFor(
+      () => Boolean(shadow.querySelector('#agy-detail-more-menu-btn')),
+      8000,
+      20,
+      'detail more menu ready'
+    );
+    shadow.querySelector('#agy-detail-more-menu-btn').click();
     await waitFor(
       () => Boolean(shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy"]') && !shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy"]').disabled),
       8000,

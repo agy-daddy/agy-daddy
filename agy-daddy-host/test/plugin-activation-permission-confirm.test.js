@@ -401,8 +401,8 @@ test('AGYD-249: UI 已安装列表与详情页弹出权限确认（含本地化�
       const confirmBox1 = shadow.querySelector('#agy-perm-confirm-box');
       assert.ok(confirmBox1);
       const boxTextZh = confirmBox1.textContent;
-      assert.ok(boxTextZh.includes('响应工具审批操作') && boxTextZh.includes('approvals:respond'), `Expected localized approvals:respond label in: ${boxTextZh}`);
-      assert.ok(boxTextZh.includes('修改对话与设置') && boxTextZh.includes('rpc:write'));
+      assert.ok(boxTextZh.includes('响应工具审批操作') && confirmBox1.querySelector('[title="approvals:respond"]'), `Expected localized approvals:respond label in: ${boxTextZh}`);
+      assert.ok(boxTextZh.includes('修改对话与设置') && confirmBox1.querySelector('[title="rpc:write"]'));
 
       // Click cancel -> dismisses without writing permissions
       const cancelBtn = shadow.querySelector('#agy-perm-cancel-btn');
@@ -416,15 +416,15 @@ test('AGYD-249: UI 已安装列表与详情页弹出权限确认（含本地化�
       const detailBtn = shadow.querySelector('[data-plugin-detail="community.telegram-notifier"]');
       assert.ok(detailBtn);
       detailBtn.click();
-      await waitFor(() => Boolean(shadow.querySelector('#agy-detail-activate-btn')));
+      await waitFor(() => Boolean(shadow.querySelector('[data-diag-activate="community.telegram-notifier"]')));
 
-      const detailActBtn = shadow.querySelector('#agy-detail-activate-btn');
+      const detailActBtn = shadow.querySelector('[data-diag-activate="community.telegram-notifier"]');
       detailActBtn.click();
       await waitFor(() => Boolean(shadow.querySelector('#agy-perm-confirm-box')));
 
       const confirmBtn = shadow.querySelector('#agy-perm-confirm-btn');
       assert.ok(confirmBtn);
-      assert.equal(confirmBtn.textContent, '授权并激活');
+      assert.equal(confirmBtn.textContent, '确认启用');
       confirmBtn.click();
       await waitFor(() => !shadow.querySelector('#agy-perm-confirm-box') && daemon.activePlugins.has('community.telegram-notifier'));
 

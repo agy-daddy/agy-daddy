@@ -207,9 +207,9 @@ test('Discover 视图渲染分类、信任等级、声明权限、可更新标�
     await flushAsync();
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
 
-    // 1. 验证 Discover 视图标题、顶栏导航收敛、操作按钮语义与卡片信息（渐进式权限披露 + 分类 + 信任等级 + 版本 + 可更新标记）
+    // 1. 验证 Discover 视图标题、顶栏导航收敛、操作按钮语义与精简卡片
     assert.ok(shadow.querySelector('#agy-marketplace-full-grid'));
-    assert.match(shadow.querySelector('#agy-marketplace-header').textContent, /Discover/);
+    assert.match(shadow.querySelector('#agy-marketplace-header').textContent, /发现插件/);
     const tabBar = shadow.querySelector('#agy-settings-tab-bar');
     assert.equal(Boolean(tabBar?.hidden || tabBar?.getAttribute?.('hidden') != null || tabBar?.style?.display === 'none'), true);
 
@@ -228,44 +228,29 @@ test('Discover 视图渲染分类、信任等级、声明权限、可更新标�
     assert.equal(proxyCard.querySelector('.ag-market-card-title').tagName.toLowerCase(), 'h3');
     assert.equal(proxyCard.querySelector('.ag-market-card-title').textContent, '免重启网络代理网关');
     assert.equal(proxyCard.querySelector('.ag-market-source-chip'), null, '官方源卡片不应重复显示来源徽章');
-    assert.equal(proxyCard.querySelector('.agy-trust-badge').textContent, 'T0 官方');
+    assert.equal(proxyCard.querySelector('.agy-trust-badge'), null, '官方 T0 卡片不显示冗余信任徽章');
     assert.equal(proxyCard.querySelector('[data-market-update-badge="agy-daddy.proxy"]').textContent, '可更新 v1.3.0');
     assert.ok(proxyCard.querySelector('[data-market-upgrade="agy-daddy.proxy"]'));
     assert.ok(proxyCard.querySelector('[data-market-toggle="agy-daddy.proxy"]').checked);
     assert.ok(proxyCard.querySelector('[data-market-uninstall="agy-daddy.proxy"]'));
+    assert.equal(proxyCard.querySelector('.ag-market-card-perms'), null);
+    assert.equal(proxyCard.querySelector('.ag-market-card-stats'), null);
 
-    // 权限渐进式披露：默认折叠为摘要按钮，点击展开后显示具体权限项，再次点击收起
-    const proxyPermToggle = proxyCard.querySelector('[data-market-perms="agy-daddy.proxy"]');
-    const proxyPermDrawer = proxyCard.querySelector('.ag-market-perm-drawer');
-    const isDrawerHidden = (el) => Boolean(el?.hidden || el?.getAttribute?.('hidden') != null || el?.style?.display === 'none');
-    assert.equal(proxyPermToggle.textContent, '需 5 项权限 · 查看');
-    assert.equal(proxyPermToggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(isDrawerHidden(proxyPermDrawer), true);
-    proxyPermToggle.click();
-    assert.equal(proxyPermToggle.getAttribute('aria-expanded'), 'true');
-    assert.equal(proxyPermToggle.textContent, '收起权限 (5)');
-    assert.equal(isDrawerHidden(proxyPermDrawer), false);
-    assert.match(proxyPermDrawer.textContent, /bridge:route/);
-    proxyPermToggle.click();
-    assert.equal(proxyPermToggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(isDrawerHidden(proxyPermDrawer), true);
-
-    // 官方源 T1 卡片也不应同时出现「官方」+「T1 社区」冲突标签
+    // 官方源 T1 卡片也不显示信任徽章
     const designCard = shadow.querySelector('[data-catalog-id="agy-daddy.design"]');
     assert.ok(designCard);
     assert.equal(designCard.querySelector('.ag-market-source-chip'), null);
-    assert.equal(designCard.querySelector('.agy-trust-badge').textContent, 'T1 社区');
+    assert.equal(designCard.querySelector('.agy-trust-badge'), null);
 
-    // 非官方来源卡片保留来源徽章 + 信任徽章
+    // 非官方 T2 卡片保留来源徽章 + 第三方徽章
     const t2Card = shadow.querySelector('[data-catalog-id="third.t2-helper"]');
     assert.ok(t2Card);
     assert.ok(t2Card.querySelector('.ag-market-source-chip'));
-    assert.equal(t2Card.querySelector('.agy-trust-badge').textContent, 'T2 未审核');
+    assert.equal(t2Card.querySelector('.agy-trust-badge').textContent, '第三方');
 
-    // 旧版条目（无 category/permissions）正常渲染且显示「无额外权限」
+    // 旧版条目（无 category/permissions）正常渲染
     const legacyCard = shadow.querySelector('[data-catalog-id="community.legacy-catalog"]');
     assert.ok(legacyCard);
-    assert.equal(legacyCard.querySelector('[data-market-perms="community.legacy-catalog"]').textContent, '无额外权限');
 
     // 2. 分类筛选
     shadow.querySelector('[data-category-filter="design"]').click();
@@ -273,8 +258,10 @@ test('Discover 视图渲染分类、信任等级、声明权限、可更新标�
     assert.equal(Boolean(shadow.querySelector('[data-market-installed-id="agy-daddy.proxy"]')), false);
     assert.equal(Boolean(shadow.querySelector('[data-catalog-id="third.t2-helper"]')), false);
 
-    // 3. 信任等级筛选（组合筛选命中空态 -> 一键重置筛选）
-    shadow.querySelector('[data-trust-filter="T2"]').click();
+    // 3. 分类 + 搜索词组合命中空态 -> 一键重置筛选
+    const searchInput = shadow.querySelector('#agy-settings-search');
+    searchInput.value = 'legacy-catalog';
+    searchInput.dispatchEvent({ type: 'input' });
     assert.equal(Boolean(shadow.querySelector('#agy-marketplace-full-grid')), false);
     const resetBtn = shadow.querySelector('#agy-marketplace-reset-filters-btn');
     assert.ok(resetBtn);
@@ -282,15 +269,10 @@ test('Discover 视图渲染分类、信任等级、声明权限、可更新标�
     assert.ok(shadow.querySelector('#agy-marketplace-full-grid'));
     assert.ok(shadow.querySelector('[data-catalog-id="third.t2-helper"]'));
 
-    // 4. 按信任等级 T2 + 搜索词筛选
-    shadow.querySelector('[data-trust-filter="T2"]').click();
-    assert.ok(shadow.querySelector('[data-catalog-id="third.t2-helper"]'));
-    assert.equal(Boolean(shadow.querySelector('[data-catalog-id="agy-daddy.design"]')), false);
-
-    shadow.querySelector('[data-trust-filter="all"]').click();
-    const searchInput = shadow.querySelector('#agy-settings-search');
-    searchInput.value = 'legacy-catalog';
-    searchInput.dispatchEvent({ type: 'input' });
+    // 4. 按搜索词筛选
+    const searchInput2 = shadow.querySelector('#agy-settings-search');
+    searchInput2.value = 'legacy-catalog';
+    searchInput2.dispatchEvent({ type: 'input' });
     assert.ok(shadow.querySelector('[data-catalog-id="community.legacy-catalog"]'));
     assert.equal(Boolean(shadow.querySelector('[data-catalog-id="agy-daddy.design"]')), false);
     assert.ok(calls.some((c) => c.path === '/host/plugins'));
@@ -470,8 +452,8 @@ test('Discover 内一站式生命周期：T1/T2 权限确认安装 -> 启用/停
     await flushAsync();
     const permBox = shadow.querySelector('#agy-perm-confirm-box');
     assert.ok(permBox);
-    assert.match(permBox.textContent, /fs:user-files/);
-    assert.match(permBox.textContent, /net:listen/);
+    assert.match(permBox.textContent, /读取工作区文件/);
+    assert.match(permBox.textContent, /监听本地网络端口/);
     assert.equal(plugins.some((p) => p.id === 'third.t2-plugin'), false);
 
     shadow.querySelector('#agy-perm-confirm-btn').click();
@@ -495,7 +477,7 @@ test('Discover 内一站式生命周期：T1/T2 权限确认安装 -> 启用/停
     shadow.querySelector('#agy-update-confirm-btn').click();
     await flushAsync();
     const upgradedCard = shadow.querySelector('[data-market-installed-id="third.native-tool"]');
-    assert.match(upgradedCard.textContent, /v1\.1\.0/);
+    assert.equal(upgradedCard.querySelector('[data-market-update-badge="third.native-tool"]'), null);
     assert.equal(Boolean(upgradedCard.querySelector('[data-market-upgrade="third.native-tool"]')), false);
 
     // 4. Discover 内卸载普通 T2 插件（二次点击确认）

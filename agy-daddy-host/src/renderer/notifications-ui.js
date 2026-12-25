@@ -45,6 +45,8 @@
       testingChannelId,
       testResults,
       drafts,
+      expandedChannelId,
+      logsOpen,
       searchQuery,
       locale,
       handlers
@@ -137,6 +139,15 @@
     globalHeader.appendChild(headerActions);
     globalCard.appendChild(globalHeader);
 
+    const isGlobalEnabled = stateData.enabled !== false;
+    const q = String(searchQuery || '').trim().toLowerCase();
+
+    if (!isGlobalEnabled && !q) {
+      wrap.appendChild(globalCard);
+      body.appendChild(wrap);
+      return;
+    }
+
     // 订阅事件选择
     const evRow = doc.createElement('div');
     evRow.className = 'settings-pref-row';
@@ -187,15 +198,15 @@
       return;
     }
 
-    // 2. 通道卡片列表
+    // 2. 通道卡片列表（手风琴折叠：默认单行，点击或开启时展开表单）
     const channels = Array.isArray(stateData.channels) ? stateData.channels : [];
-    const q = String(searchQuery || '').trim().toLowerCase();
     const filteredChannels = q
       ? channels.filter((ch) => {
           const hay = `${ch.id} ${ch.displayName || ''} ${ch.description || ''}`.toLowerCase();
           return hay.includes(q);
         })
       : channels;
+    const hasAccordionHandler = typeof handlers?.onToggleExpandChannel === 'function';
 
     if (filteredChannels.length === 0) {
       const emptyCard = doc.createElement('div');
@@ -217,6 +228,10 @@
         drafts.set(ch.id, draft);
       }
 
+      const isChannelExpanded = hasAccordionHandler
+        ? (expandedChannelId === ch.id || Boolean(q))
+        : true;
+
       const card = doc.createElement('div');
       card.id = `agy-notify-card-${ch.id}`;
       card.className = 'settings-card-box';
@@ -227,18 +242,24 @@
 
       const info = doc.createElement('div');
       info.className = 'ag-sv-row-info';
+      if (hasAccordionHandler) {
+        info.style.cursor = 'pointer';
+        info.addEventListener('click', () => handlers.onToggleExpandChannel(ch.id));
+      }
       const titleLine = doc.createElement('div');
       titleLine.className = 'ag-channels-row';
       const titleSpan = doc.createElement('span');
       titleSpan.className = 'ag-sv-row-title';
-      titleSpan.textContent = ch.displayName || ch.id;
+      titleSpan.textContent = `${hasAccordionHandler ? (isChannelExpanded ? '▾ ' : '▸ ') : ''}${ch.displayName || ch.id}`;
       titleLine.appendChild(titleSpan);
 
-      const kindChip = doc.createElement('span');
-      kindChip.className = 'ag-chip';
-      kindChip.setAttribute('data-tone', ch.builtIn ? 'accent' : 'muted');
-      kindChip.textContent = ch.builtIn ? T('notify.channel.builtIn') : `${T('notify.channel.plugin')} · ${ch.pluginId}`;
-      titleLine.appendChild(kindChip);
+      if (!ch.builtIn) {
+        const kindChip = doc.createElement('span');
+        kindChip.className = 'ag-chip';
+        kindChip.setAttribute('data-tone', 'muted');
+        kindChip.textContent = `${T('notify.channel.plugin')} · ${ch.pluginId}`;
+        titleLine.appendChild(kindChip);
+      }
 
       if (ch.lastStatus) {
         const stChip = doc.createElement('span');
@@ -251,12 +272,6 @@
       }
 
       info.appendChild(titleLine);
-      if (ch.description) {
-        const desc = doc.createElement('span');
-        desc.className = 'ag-sv-row-desc';
-        desc.textContent = ch.description;
-        info.appendChild(desc);
-      }
       topRow.appendChild(info);
 
       const enableLbl = doc.createElement('label');
@@ -268,6 +283,9 @@
       enableCb.checked = draft.enabled === true;
       enableCb.addEventListener('change', () => {
         draft.enabled = Boolean(enableCb.checked);
+        if (draft.enabled && hasAccordionHandler && expandedChannelId !== ch.id) {
+          handlers.onToggleExpandChannel(ch.id);
+        }
       });
       const enableTxt = doc.createElement('span');
       enableTxt.textContent = T('notify.channel.enableLabel');
@@ -276,6 +294,11 @@
       topRow.appendChild(enableLbl);
 
       card.appendChild(topRow);
+
+      if (!isChannelExpanded) {
+        wrap.appendChild(card);
+        continue;
+      }
 
       // 配置字段表单
       const fields = Array.isArray(ch.configSchema?.fields) ? ch.configSchema.fields : [];
@@ -525,50 +548,66 @@
       wrap.appendChild(card);
     }
 
-    // 3. 最近发送记录（脱敏）
+    // 3. 最近发送记录（脱敏，默认折叠）
     const logs = Array.isArray(stateData.recentLogs) ? stateData.recentLogs : [];
+    const hasLogsToggle = typeof handlers?.onToggleLogs === 'function';
+    const isLogsOpen = hasLogsToggle ? Boolean(logsOpen) : true;
     const logsCard = doc.createElement('div');
     logsCard.id = 'agy-notify-logs-card';
-    logsCard.className = 'settings-card-box';
+    logsCard.className = 'settings-card-box ag-disclosure';
 
-    const logsHeader = doc.createElement('div');
-    logsHeader.className = 'settings-pref-row';
-    const logsTitle = doc.createElement('span');
-    logsTitle.className = 'ag-sv-row-title';
-    logsTitle.textContent = T('notify.logsTitle', { count: logs.length });
-    logsHeader.appendChild(logsTitle);
-    logsCard.appendChild(logsHeader);
-
-    if (logs.length === 0) {
-      const emptyLog = doc.createElement('div');
-      emptyLog.className = 'ag-sv-row-desc';
-      emptyLog.textContent = T('notify.logsEmpty');
-      logsCard.appendChild(emptyLog);
+    if (hasLogsToggle) {
+      const logsTrigger = doc.createElement('button');
+      logsTrigger.type = 'button';
+      logsTrigger.id = 'agy-notify-logs-toggle';
+      logsTrigger.className = 'ag-disclosure-trigger';
+      logsTrigger.setAttribute('aria-expanded', isLogsOpen ? 'true' : 'false');
+      logsTrigger.textContent = `${isLogsOpen ? '▾' : '▸'} ${T('notify.logsTitle', { count: logs.length })}`;
+      logsTrigger.addEventListener('click', () => handlers.onToggleLogs());
+      logsCard.appendChild(logsTrigger);
     } else {
-      for (const item of logs.slice(0, 10)) {
-        const logRow = doc.createElement('div');
-        logRow.className = 'settings-pref-row';
-        const lInfo = doc.createElement('div');
-        lInfo.className = 'ag-sv-row-info';
-        const lTitle = doc.createElement('span');
-        lTitle.className = 'ag-sv-row-title';
-        lTitle.textContent = `${item.displayName || item.channelId} · ${item.eventType}`;
-        const lDesc = doc.createElement('span');
-        lDesc.className = 'ag-sv-row-desc';
-        lDesc.textContent = `${item.at || ''} ${item.summary ? `· ${item.summary}` : ''}${item.error ? ` · ${item.error}` : ''}`.trim();
-        lInfo.appendChild(lTitle);
-        lInfo.appendChild(lDesc);
-        logRow.appendChild(lInfo);
+      const logsHeader = doc.createElement('div');
+      logsHeader.className = 'settings-pref-row';
+      const logsTitle = doc.createElement('span');
+      logsTitle.className = 'ag-sv-row-title';
+      logsTitle.textContent = T('notify.logsTitle', { count: logs.length });
+      logsHeader.appendChild(logsTitle);
+      logsCard.appendChild(logsHeader);
+    }
 
-        const chip = doc.createElement('span');
-        chip.className = 'ag-chip';
-        chip.setAttribute('data-tone', item.ok ? 'accent' : 'danger');
-        chip.textContent = item.ok
-          ? T('notify.logOk', { code: item.statusCode || 200 })
-          : T('notify.logFailed');
-        logRow.appendChild(chip);
+    if (isLogsOpen) {
+      if (logs.length === 0) {
+        const emptyLog = doc.createElement('div');
+        emptyLog.className = 'ag-sv-row-desc';
+        emptyLog.style.padding = '8px 14px 12px';
+        emptyLog.textContent = T('notify.logsEmpty');
+        logsCard.appendChild(emptyLog);
+      } else {
+        for (const item of logs.slice(0, 10)) {
+          const logRow = doc.createElement('div');
+          logRow.className = 'settings-pref-row';
+          const lInfo = doc.createElement('div');
+          lInfo.className = 'ag-sv-row-info';
+          const lTitle = doc.createElement('span');
+          lTitle.className = 'ag-sv-row-title';
+          lTitle.textContent = `${item.displayName || item.channelId} · ${item.eventType}`;
+          const lDesc = doc.createElement('span');
+          lDesc.className = 'ag-sv-row-desc';
+          lDesc.textContent = `${item.at || ''} ${item.summary ? `· ${item.summary}` : ''}${item.error ? ` · ${item.error}` : ''}`.trim();
+          lInfo.appendChild(lTitle);
+          lInfo.appendChild(lDesc);
+          logRow.appendChild(lInfo);
 
-        logsCard.appendChild(logRow);
+          const chip = doc.createElement('span');
+          chip.className = 'ag-chip';
+          chip.setAttribute('data-tone', item.ok ? 'accent' : 'danger');
+          chip.textContent = item.ok
+            ? T('notify.logOk', { code: item.statusCode || 200 })
+            : T('notify.logFailed');
+          logRow.appendChild(chip);
+
+          logsCard.appendChild(logRow);
+        }
       }
     }
     wrap.appendChild(logsCard);

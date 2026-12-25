@@ -240,22 +240,15 @@ test('Host Item 1: auto-update only shows host status/history/checks and exclude
     }
   });
 
-  await hostApi.openSettings({ tab: 'plugins' });
+  await hostApi.openSettings({ tab: 'settings' });
   const sr = getModalShadow();
-  const chip = sr.querySelector('#agy-host-update-entry-card .ag-chip:not([data-tone])') || sr.querySelector('#agy-host-update-entry-card');
-  assert.ok(chip.textContent.includes('已是最新'), 'Host is up to date even when plugin updates exist');
-  assert.equal(chip.textContent.includes('插件'), false, 'Auto-update entry must not show plugin update count');
-
-  // Open auto-update detail view
-  const entryRow = sr.querySelector('#agy-host-update-entry-card .settings-pref-row');
-  entryRow.click();
-  await new Promise((r) => setTimeout(r, 20));
-
-  const detailSection = sr.querySelector('#agy-host-update-section');
-  assert.ok(detailSection, 'Host update detail section rendered');
-  assert.equal(detailSection.textContent.includes('plugin:agy-daddy.alpha'), false, 'Detail view must not include plugin target status');
-  assert.equal(detailSection.textContent.includes('Alpha update'), false, 'Detail history must exclude plugin update history');
-  assert.equal(sr.querySelector('#agy-update-all-btn'), null, 'Update All button must not exist in host update detail');
+  const updateCard = sr.querySelector('#agy-host-update-card');
+  assert.ok(updateCard, 'Host update card rendered in settings tab');
+  assert.ok(updateCard.textContent.includes('已是最新'), 'Host is up to date even when plugin updates exist');
+  assert.equal(updateCard.textContent.includes('插件'), false, 'Update card must not show plugin update count');
+  assert.equal(updateCard.textContent.includes('plugin:agy-daddy.alpha'), false, 'Update card must not include plugin target status');
+  assert.equal(updateCard.textContent.includes('Alpha update'), false, 'Update card must exclude plugin update history');
+  assert.equal(sr.querySelector('#agy-update-all-btn'), null, 'Update All button must not exist in host update card');
 
   // Click Check Updates -> targets must only request ['host'] and toast reports host state only
   const checkBtn = sr.querySelector('#agy-check-updates-btn');
@@ -498,7 +491,7 @@ test('Host Item 4: clicking top-right agy-daddy button (#agy-btn-settings) alway
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(sr.querySelector('#agy-settings-modal-backdrop').hidden, false, 'Modal stays open when returning to host home');
   assert.equal(stickySlot.querySelector('#agy-detail-back-btn'), null, 'Clicking top-right entry inside plugin detail returns to host home');
-  assert.ok(sr.querySelector('#agy-host-update-entry-card'), 'Host home view is visible');
+  assert.ok(sr.querySelector('#agy-manage-settings-card'), 'Host home view is visible');
 
   // Clicking #agy-btn-settings while already on host home closes the modal
   settingsBtn.click();
@@ -514,7 +507,7 @@ test('Host Item 4: clicking top-right agy-daddy button (#agy-btn-settings) alway
   settingsBtn.click();
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(sr.querySelector('#agy-settings-modal-backdrop').hidden, false, 'Re-opened settings via top-right entry');
-  assert.ok(sr.querySelector('#agy-host-update-entry-card'), 'Re-opening from top-right entry always resets to host plugins home tab');
+  assert.ok(sr.querySelector('#agy-manage-settings-card'), 'Re-opening from top-right entry always resets to host plugins home tab');
   assert.equal(stickySlot.querySelector('#agy-detail-back-btn'), null, 'Re-opening from top-right entry clears selected plugin');
 
   hostApi.dispose();

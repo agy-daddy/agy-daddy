@@ -387,6 +387,11 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: var(-
             // Check Notifications Telegram secret toggle
             await host.openSettings({ tab: 'notifications' });
             await new Promise((r) => setTimeout(r, 60));
+            const telegramHeader = shadow.querySelector('#agy-notify-card-telegram .ag-sv-row-info');
+            if (telegramHeader && !shadow.querySelector('[data-secret-toggle="botToken"]')) {
+              telegramHeader.click();
+              await new Promise((r) => setTimeout(r, 30));
+            }
             const notifSecretBtn = shadow.querySelector('[data-secret-toggle="botToken"]');
             const notifSwitch = shadow.querySelector('input[role="switch"]');
             const notifOverflow = scrollEl ? scrollEl.scrollWidth > scrollEl.clientWidth + 2 : false;

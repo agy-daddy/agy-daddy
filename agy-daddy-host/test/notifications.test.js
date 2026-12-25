@@ -647,9 +647,9 @@ test('设置界面：通知 Tab 渲染全局开关、事件选择、内置通道
   await new Promise((r) => setTimeout(r, 30));
 
   const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
-  const tabBtn = shadow.querySelector('#agy-tab-notifications');
-  assert.ok(tabBtn, 'Missing #agy-tab-notifications');
-  assert.equal(tabBtn.textContent, '通知');
+  const tabBtn = shadow.querySelector('#agy-tab-settings');
+  assert.ok(tabBtn, 'Missing #agy-tab-settings');
+  assert.equal(tabBtn.textContent, '设置');
   assert.equal(tabBtn.getAttribute('aria-selected'), 'true');
 
   assert.ok(shadow.querySelector('#agy-notify-global-toggle'));
@@ -658,14 +658,14 @@ test('设置界面：通知 Tab 渲染全局开关、事件选择、内置通道
   assert.ok(shadow.querySelector('#agy-notify-card-bark'));
   assert.ok(shadow.querySelector('#agy-notify-card-webhook'));
 
+  const barkEnableCb = shadow.querySelector('#agy-notify-enable-bark');
+  barkEnableCb.checked = true;
+  barkEnableCb.dispatchEvent({ type: 'change' });
+
   const barkSecretInp = shadow.querySelector('#agy-notify-field-bark-deviceKey');
   assert.equal(barkSecretInp.type, 'password');
   barkSecretInp.value = 'my-bark-key-1234';
   barkSecretInp.dispatchEvent({ type: 'input' });
-
-  const barkEnableCb = shadow.querySelector('#agy-notify-enable-bark');
-  barkEnableCb.checked = true;
-  barkEnableCb.dispatchEvent({ type: 'change' });
 
   shadow.querySelector('#agy-notify-test-bark').click();
   await new Promise((r) => setTimeout(r, 40));

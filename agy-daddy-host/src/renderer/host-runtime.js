@@ -97,8 +97,7 @@
 
   const SETTINGS_SEGMENTS = [
     { id: 'plugins' },
-    { id: 'appearance' },
-    { id: 'notifications' }
+    { id: 'settings' }
   ];
 
   const DISCOVER_CATEGORY_ORDER = Object.freeze([
@@ -146,7 +145,7 @@
     return pa.pre > pb.pre ? 1 : -1;
   }
 
-  const SETTINGS_TAB_IDS = new Set(['plugins', 'appearance', 'notifications']);
+  const SETTINGS_TAB_IDS = new Set(['plugins', 'settings']);
 
   const UI_SVG_ICONS = {
     search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
@@ -312,9 +311,8 @@
   function normalizeTabId(tab) {
     if (!tab) return 'plugins';
     const raw = String(tab).toLowerCase();
-    if (raw === 'plugins' || raw === 'manage' || raw === 'general' || raw === 'diagnostics' || raw === 'health' || raw === 'marketplace' || raw === 'discover') return 'plugins';
-    if (raw === 'appearance' || raw === 'theme') return 'appearance';
-    if (raw === 'notifications' || raw === 'notify') return 'notifications';
+    if (raw === 'plugins' || raw === 'manage' || raw === 'general' || raw === 'marketplace' || raw === 'discover' || raw === 'marketplace-sources' || raw === 'sources') return 'plugins';
+    if (raw === 'settings' || raw === 'appearance' || raw === 'theme' || raw === 'notifications' || raw === 'notify' || raw === 'diagnostics' || raw === 'health' || raw === 'updates' || raw === 'update') return 'settings';
     return 'plugins';
   }
 
@@ -793,6 +791,12 @@
       managePendingCrossSource: null,
       hostUpdateOpen: false,
       diagnosticsExpanded: false,
+      localInstallOpen: false,
+      detailMoreOpen: false,
+      detailMenuOpen: false,
+      advancedSettingsExpanded: false,
+      notificationsExpandedChannelId: null,
+      notificationsLogsOpen: false,
       notificationsState: null,
       notificationsLoading: false,
       notificationsLoaded: false,
@@ -6686,8 +6690,9 @@
       renderSettingsView();
       if (state.activeSettingsTab === 'plugins' && hasBridgeAvailable() && !state.manageLoading) {
         void fetchManagePlugins();
-      } else if (state.activeSettingsTab === 'notifications' && hasBridgeAvailable() && !state.notificationsLoading) {
-        void fetchNotificationsState();
+      } else if (state.activeSettingsTab === 'settings' && hasBridgeAvailable()) {
+        if (!state.notificationsLoading) void fetchNotificationsState();
+        if (!state.updatesStatusLoading) void fetchUpdateStatus();
       }
       return true;
     }
@@ -9135,6 +9140,7 @@
     }
 
     async function openMarketplaceSourcesView(returnView = 'plugins') {
+      state.activeSettingsTab = 'plugins';
       state.marketplaceReturnView = returnView;
       state.marketplaceSourcesOpen = true;
       state.marketplaceOpen = false;
@@ -9718,7 +9724,7 @@
       pageSubtitle.id = 'agy-settings-page-subtitle';
       pageSubtitle.className = 'ag-sv-page-subtitle';
       const activeTabId = SETTINGS_TAB_IDS.has(state.activeSettingsTab) ? state.activeSettingsTab : 'plugins';
-      pageSubtitle.textContent = t(`host.tabs.${activeTabId}.subtitle`);
+      setHidden(pageSubtitle, true);
       hero.appendChild(pageTitle);
       hero.appendChild(pageSubtitle);
       shell.appendChild(hero);
@@ -9760,8 +9766,9 @@
           renderSettingsBody();
           if (seg.id === 'plugins' && hasBridgeAvailable()) {
             void fetchManagePlugins();
-          } else if (seg.id === 'notifications' && hasBridgeAvailable()) {
+          } else if (seg.id === 'settings' && hasBridgeAvailable()) {
             void fetchNotificationsState();
+            void fetchUpdateStatus();
           }
         });
         segWrap.appendChild(btn);
@@ -9884,9 +9891,9 @@
       const activeTabId = SETTINGS_TAB_IDS.has(state.activeSettingsTab) ? state.activeSettingsTab : 'plugins';
       const subtitleEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-page-subtitle') : null;
       if (subtitleEl) {
-        subtitleEl.textContent = state.safeModeViewOpen && state.activeSettingsTab === 'plugins'
-          ? t('host.settings.safeModeSubtitle')
-          : t(`host.tabs.${activeTabId}.subtitle`);
+        const showSafeSub = Boolean(state.safeModeViewOpen && state.activeSettingsTab === 'plugins');
+        subtitleEl.textContent = showSafeSub ? t('host.settings.safeModeSubtitle') : '';
+        setHidden(subtitleEl, !showSafeSub);
       }
       const searchEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-search') : null;
       if (searchEl) {
@@ -10266,8 +10273,9 @@
         const chip = doc.createElement('span');
         chip.className = 'ag-chip';
         chip.setAttribute('data-tone', 'warn');
-        const label = win?.__AGYPluginPermissionsUI?.formatPermissionLabel?.(perm, state.locale);
-        chip.textContent = label && label !== perm ? `${label} (${perm})` : perm;
+        const label = win?.__AGYPluginPermissionsUI?.formatPermissionLabel?.(perm, state.locale)
+          || (typeof require === 'function' ? (() => { try { return require('./plugin-permissions-ui').formatPermissionLabel(perm, state.locale); } catch { return null; } })() : null);
+        chip.textContent = label || perm;
         chip.setAttribute('title', perm);
         permTags.appendChild(chip);
       }
@@ -10782,14 +10790,6 @@
 
       const badgeWrap = doc.createElement('div');
       badgeWrap.className = 'ag-market-card-meta-row';
-      if (entry.category) {
-        const catChip = doc.createElement('span');
-        catChip.className = 'ag-chip ag-market-category-chip';
-        catChip.setAttribute('data-category', entry.category);
-        catChip.setAttribute('data-tone', 'muted');
-        catChip.textContent = getCategoryLabel(entry.category, state.locale);
-        badgeWrap.appendChild(catChip);
-      }
       const isOfficialSource = entry.sourceType === 'official' || (!entry.sourceType && entry.sourceName === '官方源');
       if (!isOfficialSource && (entry.sourceType || entry.sourceName)) {
         const srcChip = doc.createElement('span');
@@ -10804,66 +10804,24 @@
         badgeWrap.appendChild(srcChip);
       }
 
-      const badge = doc.createElement('span');
-      badge.className = 'agy-trust-badge';
-      badge.setAttribute('data-trust', entry.trustLevel || 'T0');
-      badge.textContent = entry.trustLevel === 'T1'
-        ? t('host.market.trust.T1')
-        : (entry.trustLevel === 'T0' ? t('host.market.trust.T0') : t('host.market.trust.T2'));
-      if (entry.sourceName) {
-        badge.setAttribute('title', t('host.market.sourceTip', { name: entry.sourceName }));
+      if ((entry.trustLevel || 'T0') === 'T2') {
+        const badge = doc.createElement('span');
+        badge.className = 'agy-trust-badge';
+        badge.setAttribute('data-trust', 'T2');
+        badge.textContent = t('host.market.trust.T2');
+        if (entry.sourceName) {
+          badge.setAttribute('title', t('host.market.sourceTip', { name: entry.sourceName }));
+        }
+        badgeWrap.appendChild(badge);
       }
-      badgeWrap.appendChild(badge);
-      head.appendChild(badgeWrap);
+      if (badgeWrap.children.length > 0) {
+        head.appendChild(badgeWrap);
+      }
 
       const desc = doc.createElement('div');
       desc.className = 'ag-market-card-desc';
       desc.textContent = entry.description || entry.id;
       head.appendChild(desc);
-
-      const perms = Array.isArray(entry.permissions) ? entry.permissions : [];
-      const permsRow = doc.createElement('div');
-      permsRow.className = 'ag-market-card-perms';
-      if (perms.length === 0) {
-        const noPerm = doc.createElement('span');
-        noPerm.className = 'ag-market-perm-summary';
-        noPerm.setAttribute('data-market-perms', entry.id);
-        noPerm.textContent = t('host.market.noPerms');
-        permsRow.appendChild(noPerm);
-      } else {
-        const permToggle = doc.createElement('button');
-        permToggle.type = 'button';
-        permToggle.className = 'ag-market-perm-toggle';
-        permToggle.setAttribute('data-market-perms', entry.id);
-        permToggle.setAttribute('aria-expanded', 'false');
-        permToggle.setAttribute('title', perms.join(', '));
-        permToggle.textContent = t('host.market.permsSummary', { count: perms.length });
-
-        const permDrawer = doc.createElement('div');
-        permDrawer.className = 'ag-market-perm-drawer';
-        setHidden(permDrawer, true);
-        for (const perm of perms) {
-          const pChip = doc.createElement('span');
-          pChip.className = 'ag-chip ag-market-perm-chip';
-          pChip.setAttribute('data-tone', 'muted');
-          pChip.textContent = perm;
-          permDrawer.appendChild(pChip);
-        }
-
-        permToggle.addEventListener('click', () => {
-          const expanded = permToggle.getAttribute('aria-expanded') === 'true';
-          const next = !expanded;
-          permToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
-          permToggle.textContent = next
-            ? t('host.market.permsCollapse', { count: perms.length })
-            : t('host.market.permsSummary', { count: perms.length });
-          setHidden(permDrawer, !next);
-        });
-
-        permsRow.appendChild(permToggle);
-        permsRow.appendChild(permDrawer);
-      }
-      head.appendChild(permsRow);
 
       if (state.marketplaceFilterSourceId === 'all' && Number(entry.shadowedCount) > 0) {
         const conflictHint = doc.createElement('div');
@@ -10874,93 +10832,11 @@
       }
       card.appendChild(head);
 
-      const stats = entry.marketStats || null;
-      const hasGitHub = Boolean(
-        stats?.githubRepo ||
-        isGitHubSpec(entry.repo) ||
-        isGitHubSpec(entry.sourceSpec) ||
-        isGitHubSpec(entry.recommendedSpec)
-      );
-      const hasNpm = Boolean(
-        stats?.npmPackage ||
-        entry.npmPackage ||
-        isNpmSpec(entry.sourceSpec) ||
-        isNpmSpec(entry.recommendedSpec)
-      );
-      const hasAnyNumericStats = typeof stats?.githubStars === 'number' || typeof stats?.downloads === 'number';
-      const isPrivateRemote = Boolean(
-        stats?.privateSource ||
-        entry.privateSource ||
-        (stats?.eligible === false && (entry.sourceType === 'npm' || entry.sourceType === 'git' || entry.sourceType === 'github'))
-      );
-      const isLocalOnly = !isPrivateRemote && (stats?.eligible === false || (!hasGitHub && !hasNpm && !hasAnyNumericStats));
-
-      const statsRow = doc.createElement('div');
-      statsRow.className = 'ag-market-card-stats';
-      statsRow.setAttribute('data-market-stats', entry.id);
-
-      if (isPrivateRemote) {
-        const privSpan = doc.createElement('span');
-        privSpan.className = 'ag-market-stat ag-market-stat-local';
-        privSpan.setAttribute('data-market-stat', 'private-source');
-        privSpan.setAttribute('title', t('host.market.privateStatsTip'));
-        privSpan.textContent = entry.sourceType === 'npm'
-          ? t('host.market.privateNpm')
-          : (entry.sourceType === 'git'
-              ? t('host.market.customGit')
-              : (entry.sourceType === 'github' ? t('host.market.customGithub') : t('host.market.privateSource')));
-        statsRow.appendChild(privSpan);
-      } else if (isLocalOnly) {
-        const localSpan = doc.createElement('span');
-        localSpan.className = 'ag-market-stat ag-market-stat-local';
-        localSpan.setAttribute('data-market-stat', 'local');
-        localSpan.setAttribute('title', t('host.market.localStatsTip'));
-        localSpan.textContent = t('host.market.localOnly');
-        statsRow.appendChild(localSpan);
-      } else {
-        if (hasGitHub || typeof stats?.githubStars === 'number') {
-          const starSpan = doc.createElement('span');
-          starSpan.className = 'ag-market-stat';
-          starSpan.setAttribute('data-market-stat', 'stars');
-          const repoSuffix = stats?.githubRepo ? ` (${stats.githubRepo})` : '';
-          const starTip = typeof stats?.githubStars === 'number'
-            ? t('host.market.starsTipCount', { count: stats.githubStars, repo: repoSuffix })
-            : t('host.market.starsTip', { repo: repoSuffix });
-          starSpan.setAttribute('title', starTip);
-          starSpan.appendChild(createIconEl('star'));
-          const starVal = doc.createElement('span');
-          starVal.textContent = formatCompactCount(stats?.githubStars);
-          starSpan.appendChild(starVal);
-          statsRow.appendChild(starSpan);
-        }
-
-        const dlSpan = doc.createElement('span');
-        dlSpan.className = 'ag-market-stat';
-        dlSpan.setAttribute('data-market-stat', 'downloads');
-        const dlParts = [];
-        if (typeof stats?.githubDownloads === 'number') dlParts.push(`GitHub ${stats.githubDownloads}`);
-        if (typeof stats?.npmDownloads === 'number') dlParts.push(`npm ${stats.npmDownloads}`);
-        const dlTip = dlParts.length > 0
-          ? t('host.market.downloadsTipDetail', { parts: dlParts.join(' + ') })
-          : t('host.market.downloadsTipDefault');
-        dlSpan.setAttribute('title', dlTip);
-        dlSpan.appendChild(createIconEl('download'));
-        const dlVal = doc.createElement('span');
-        dlVal.textContent = formatCompactCount(stats?.downloads);
-        dlSpan.appendChild(dlVal);
-        statsRow.appendChild(dlSpan);
-      }
-      card.appendChild(statsRow);
-
       const foot = doc.createElement('div');
       foot.className = 'ag-market-card-foot';
 
       const verWrap = doc.createElement('div');
       verWrap.className = 'ag-market-card-ver-wrap';
-      const idSpan = doc.createElement('span');
-      idSpan.className = 'ag-market-card-id';
-      idSpan.textContent = `v${entry.installedVersion || entry.version || '1.0.0'}`;
-      verWrap.appendChild(idSpan);
       if (entry.installed && entry.hasAvailableUpdate && entry.latestVersion) {
         const updBadge = doc.createElement('span');
         updBadge.className = 'ag-chip ag-market-update-badge';
@@ -11281,15 +11157,11 @@
       }
 
       const activeCategory = state.marketplaceFilterCategory || 'all';
-      const activeTrust = state.marketplaceFilterTrust || 'all';
       const filtered = marketEntries.filter((e) => {
         if (activeCategory !== 'all' && e.category !== activeCategory) return false;
-        if (activeTrust !== 'all' && (e.trustLevel || 'T2') !== activeTrust) return false;
         if (queryLower && !matchesMarketplaceEntryQuery(e, queryLower)) return false;
         return true;
       });
-      const uninstalledCount = marketEntries.filter((e) => !e.installed).length;
-      const updatableCount = marketEntries.filter((e) => e.installed && e.hasAvailableUpdate).length;
       const allSourcesDisabled = state.marketplaceSources.length > 0
         && state.marketplaceSources.every((s) => s.enabled === false);
 
@@ -11305,6 +11177,7 @@
       backBtn.appendChild(backLbl);
       backBtn.addEventListener('click', () => {
         state.marketplaceOpen = false;
+        state.localInstallOpen = false;
         state.manageConfirmUninstallId = null;
         state.managePendingNativeUninstall = null;
         renderSettingsBody();
@@ -11327,16 +11200,28 @@
       const titleEl = doc.createElement('h1');
       titleEl.className = 'ag-sv-detail-title';
       titleEl.textContent = t('host.discover.title');
-      const descEl = doc.createElement('div');
-      descEl.className = 'ag-plugin-meta';
-      const updatablePart = updatableCount > 0 ? t('host.discover.summaryUpdatable', { count: updatableCount }) : '';
-      descEl.textContent = t('host.discover.summary', { total: marketEntries.length, uninstalled: uninstalledCount, updatable: updatablePart });
       identity.appendChild(titleEl);
-      identity.appendChild(descEl);
       headRow.appendChild(identity);
 
       const marketActions = doc.createElement('div');
       marketActions.className = 'ag-plugin-actions';
+
+      if (hasBridge) {
+        const localInstallBtn = doc.createElement('button');
+        localInstallBtn.type = 'button';
+        localInstallBtn.id = 'agy-marketplace-local-install-btn';
+        localInstallBtn.className = state.localInstallOpen ? 'ag-btn ag-btn-primary' : 'ag-btn';
+        localInstallBtn.setAttribute('aria-expanded', state.localInstallOpen ? 'true' : 'false');
+        localInstallBtn.appendChild(createIconEl('plus'));
+        const liLbl = doc.createElement('span');
+        liLbl.textContent = t('host.discover.localInstallBtn');
+        localInstallBtn.appendChild(liLbl);
+        localInstallBtn.addEventListener('click', () => {
+          state.localInstallOpen = !state.localInstallOpen;
+          renderSettingsBody();
+        });
+        marketActions.appendChild(localInstallBtn);
+      }
 
       const sourcesBtn = doc.createElement('button');
       sourcesBtn.type = 'button';
@@ -11403,119 +11288,78 @@
       heroWrap.appendChild(headRow);
       body.appendChild(heroWrap);
 
-      const filtersShell = doc.createElement('div');
-      filtersShell.className = 'ag-discover-filters-shell';
+      if (state.localInstallOpen) {
+        renderInstallBar(body, hasBridge, triggerInstall);
+      }
 
-      const topFilterRow = doc.createElement('div');
-      topFilterRow.className = 'ag-discover-filter-row';
-
-      // 来源筛选栏
       const enabledSources = state.marketplaceSources.filter((s) => s.enabled !== false);
-      if (enabledSources.length > 0) {
-        const filterBar = doc.createElement('div');
-        filterBar.id = 'agy-marketplace-source-filter-bar';
-        filterBar.className = 'ag-source-filter-bar';
-        filterBar.setAttribute('role', 'group');
-        filterBar.setAttribute('aria-label', t('host.discover.filterSourceAria'));
-        const srcFilterLbl = doc.createElement('span');
-        srcFilterLbl.className = 'ag-discover-filter-label';
-        srcFilterLbl.textContent = t('host.discover.filterSourceLabel');
-        filterBar.appendChild(srcFilterLbl);
-        const seg = doc.createElement('div');
-        seg.className = 'ag-segmented ag-discover-filter-pills';
-        const pills = [{ id: 'all', label: t('host.discover.allSources') }, ...enabledSources.map((s) => ({
-          id: s.id,
-          label: s.name || (s.id === 'official' ? t('host.market.officialSourceName') : s.id)
-        }))];
-        for (const p of pills) {
-          const pillBtn = doc.createElement('button');
-          pillBtn.type = 'button';
-          const active = state.marketplaceFilterSourceId === p.id;
-          pillBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
-          pillBtn.setAttribute('data-source-filter', p.id);
-          pillBtn.setAttribute('data-active', active ? 'true' : 'false');
-          pillBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-          pillBtn.textContent = p.label;
-          pillBtn.addEventListener('click', () => {
-            state.marketplaceFilterSourceId = p.id;
-            renderSettingsBody();
-          });
-          seg.appendChild(pillBtn);
+      if (enabledSources.length > 1 || categories.length > 0) {
+        const filtersShell = doc.createElement('div');
+        filtersShell.className = 'ag-discover-filters-shell';
+
+        if (enabledSources.length > 1) {
+          const filterBar = doc.createElement('div');
+          filterBar.id = 'agy-marketplace-source-filter-bar';
+          filterBar.className = 'ag-source-filter-bar';
+          filterBar.setAttribute('role', 'group');
+          filterBar.setAttribute('aria-label', t('host.discover.filterSourceAria'));
+          const srcFilterLbl = doc.createElement('span');
+          srcFilterLbl.className = 'ag-discover-filter-label';
+          srcFilterLbl.textContent = t('host.discover.filterSourceLabel');
+          filterBar.appendChild(srcFilterLbl);
+          const seg = doc.createElement('div');
+          seg.className = 'ag-segmented ag-discover-filter-pills';
+          const pills = [{ id: 'all', label: t('host.discover.allSources') }, ...enabledSources.map((s) => ({
+            id: s.id,
+            label: s.name || (s.id === 'official' ? t('host.market.officialSourceName') : s.id)
+          }))];
+          for (const p of pills) {
+            const pillBtn = doc.createElement('button');
+            pillBtn.type = 'button';
+            const active = state.marketplaceFilterSourceId === p.id;
+            pillBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
+            pillBtn.setAttribute('data-source-filter', p.id);
+            pillBtn.setAttribute('data-active', active ? 'true' : 'false');
+            pillBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            pillBtn.textContent = p.label;
+            pillBtn.addEventListener('click', () => {
+              state.marketplaceFilterSourceId = p.id;
+              renderSettingsBody();
+            });
+            seg.appendChild(pillBtn);
+          }
+          filterBar.appendChild(seg);
+          filtersShell.appendChild(filterBar);
         }
-        filterBar.appendChild(seg);
-        topFilterRow.appendChild(filterBar);
-      }
 
-      // 信任等级筛选栏
-      const trustBar = doc.createElement('div');
-      trustBar.id = 'agy-marketplace-trust-filter-bar';
-      trustBar.className = 'ag-discover-filter-bar';
-      trustBar.setAttribute('role', 'group');
-      trustBar.setAttribute('aria-label', t('host.discover.filterTrustAria'));
-      const trustLbl = doc.createElement('span');
-      trustLbl.className = 'ag-discover-filter-label';
-      trustLbl.textContent = t('host.discover.filterTrustLabel');
-      trustBar.appendChild(trustLbl);
-
-      const trustSeg = doc.createElement('div');
-      trustSeg.className = 'ag-segmented ag-discover-filter-pills';
-      for (const tp of [
-        { id: 'all', label: t('host.discover.allTrust') },
-        { id: 'T0', label: t('host.market.trust.T0') },
-        { id: 'T1', label: t('host.market.trust.T1') },
-        { id: 'T2', label: t('host.market.trust.T2') }
-      ]) {
-        const tBtn = doc.createElement('button');
-        tBtn.type = 'button';
-        const active = activeTrust === tp.id;
-        tBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
-        tBtn.setAttribute('data-trust-filter', tp.id);
-        tBtn.setAttribute('data-active', active ? 'true' : 'false');
-        tBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        tBtn.textContent = tp.label;
-        tBtn.addEventListener('click', () => {
-          state.marketplaceFilterTrust = tp.id;
-          renderSettingsBody();
-        });
-        trustSeg.appendChild(tBtn);
-      }
-      trustBar.appendChild(trustSeg);
-      topFilterRow.appendChild(trustBar);
-      filtersShell.appendChild(topFilterRow);
-
-      // 分类筛选栏（仅在存在分类元数据时显示）
-      if (categories.length > 0) {
-        const catBar = doc.createElement('div');
-        catBar.id = 'agy-marketplace-category-filter-bar';
-        catBar.className = 'ag-discover-filter-bar';
-        catBar.setAttribute('role', 'group');
-        catBar.setAttribute('aria-label', t('host.discover.filterCatAria'));
-        const catLbl = doc.createElement('span');
-        catLbl.className = 'ag-discover-filter-label';
-        catLbl.textContent = t('host.discover.filterCatLabel');
-        catBar.appendChild(catLbl);
-
-        const catSeg = doc.createElement('div');
-        catSeg.className = 'ag-segmented ag-discover-filter-pills';
-        for (const catId of ['all', ...categories]) {
-          const cBtn = doc.createElement('button');
-          cBtn.type = 'button';
-          const active = activeCategory === catId;
-          cBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
-          cBtn.setAttribute('data-category-filter', catId);
-          cBtn.setAttribute('data-active', active ? 'true' : 'false');
-          cBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-          cBtn.textContent = getCategoryLabel(catId, state.locale);
-          cBtn.addEventListener('click', () => {
-            state.marketplaceFilterCategory = catId;
-            renderSettingsBody();
-          });
-          catSeg.appendChild(cBtn);
+        if (categories.length > 0) {
+          const catBar = doc.createElement('div');
+          catBar.id = 'agy-marketplace-category-filter-bar';
+          catBar.className = 'ag-discover-filter-bar';
+          catBar.setAttribute('role', 'group');
+          catBar.setAttribute('aria-label', t('host.discover.filterCatAria'));
+          const catSeg = doc.createElement('div');
+          catSeg.className = 'ag-segmented ag-discover-filter-pills';
+          for (const catId of ['all', ...categories]) {
+            const cBtn = doc.createElement('button');
+            cBtn.type = 'button';
+            const active = activeCategory === catId;
+            cBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
+            cBtn.setAttribute('data-category-filter', catId);
+            cBtn.setAttribute('data-active', active ? 'true' : 'false');
+            cBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            cBtn.textContent = getCategoryLabel(catId, state.locale);
+            cBtn.addEventListener('click', () => {
+              state.marketplaceFilterCategory = catId;
+              renderSettingsBody();
+            });
+            catSeg.appendChild(cBtn);
+          }
+          catBar.appendChild(catSeg);
+          filtersShell.appendChild(catBar);
         }
-        catBar.appendChild(catSeg);
-        filtersShell.appendChild(catBar);
+        body.appendChild(filtersShell);
       }
-      body.appendChild(filtersShell);
 
       // 部分来源同步失败降级提示（统一浮动 toast 展示）
       if (Array.isArray(state.marketplacePartialErrors) && state.marketplacePartialErrors.length > 0) {
@@ -11543,11 +11387,13 @@
       }
 
       renderCrossSourceConfirmBox(body, triggerInstall);
-      renderPermissionConfirmBox(body, triggerInstall, { mode: 'install' });
+      if (!state.localInstallOpen) {
+        renderPermissionConfirmBox(body, triggerInstall, { mode: 'install' });
+      }
       renderUpdateConfirmBox(body);
       renderNativeUninstallConfirmBox(body);
 
-      const hasActiveFilters = activeCategory !== 'all' || activeTrust !== 'all' || Boolean(queryLower);
+      const hasActiveFilters = activeCategory !== 'all' || Boolean(queryLower);
       if (filtered.length === 0) {
         const emptyCard = doc.createElement('div');
         emptyCard.className = 'settings-card-box';
@@ -11774,773 +11620,41 @@
       return chip;
     }
 
-    function renderHostUpdateEntry(body, queryLower) {
-      if (queryLower) {
-        const hay = '自动更新 底座 检查更新 更新通道 镜像 npm host update github token 限流 auto update channel mirror'.toLowerCase();
-        if (!hay.includes(queryLower)) return;
-      }
-      const vm = getHostUpdateViewModel();
-      const modeMap = {
-        notify: t('host.updateCenter.modeNotify'),
-        'auto-safe': t('host.updateCenter.modeAutoSafe'),
-        manual: t('host.updateCenter.modeManual')
-      };
-      const modeLabel = modeMap[state.hostSettings.autoUpdateMode || 'notify'] || t('host.updateCenter.modeNotify');
-      const channelLabel = (state.hostSettings.updateChannel || 'stable') === 'next' ? t('host.updateCenter.channelNext') : t('host.updateCenter.channelStable');
-
-      const card = doc.createElement('div');
-      card.className = 'settings-card-box';
-      card.id = 'agy-host-update-entry-card';
-
-      const row = doc.createElement('div');
-      row.className = 'settings-pref-row';
-      row.style.cursor = 'pointer';
-
-      const info = doc.createElement('div');
-      info.className = 'ag-sv-row-info';
-      const titleRow = doc.createElement('div');
-      titleRow.className = 'ag-plugin-info';
-
-      const titleSpan = doc.createElement('span');
-      titleSpan.className = 'ag-sv-row-title';
-      titleSpan.textContent = t('host.updateCenter.title');
-      titleRow.appendChild(titleSpan);
-
-      const verChip = doc.createElement('span');
-      verChip.className = 'ag-chip';
-      verChip.setAttribute('data-tone', 'muted');
-      verChip.textContent = `v${vm.hostVersion}`;
-      titleRow.appendChild(verChip);
-
-      titleRow.appendChild(createHostUpdateStatusChip(vm));
-      info.appendChild(titleRow);
-
-      const desc = doc.createElement('span');
-      desc.className = 'ag-sv-row-desc';
-      const parts = [t('host.updateCenter.entryPolicy', { mode: modeLabel }), t('host.updateCenter.entryChannel', { channel: channelLabel })];
-      parts.push(vm.lastCheckedAt ? t('host.updateCenter.lastChecked', { time: vm.lastCheckedAt }) : t('host.updateCenter.neverChecked'));
-      parts.push(vm.latestPublishedAt ? t('host.updateCenter.latestPublished', { time: vm.latestPublishedAt }) : t('host.updateCenter.noPublishedAt'));
-      desc.textContent = parts.join(' · ');
-      info.appendChild(desc);
-      row.appendChild(info);
-
-      const actions = doc.createElement('div');
-      actions.className = 'ag-plugin-actions';
-      const openBtn = doc.createElement('button');
-      openBtn.type = 'button';
-      openBtn.id = 'agy-host-update-entry-btn';
-      openBtn.className = 'ag-btn';
-      const lbl = doc.createElement('span');
-      lbl.textContent = t('host.updateCenter.configureBtn');
-      openBtn.appendChild(lbl);
-      openBtn.appendChild(createIconEl('chevronRight'));
-
-      const openDetail = () => {
-        state.hostUpdateOpen = true;
-        renderSettingsBody();
-      };
-      openBtn.addEventListener('click', (e) => {
-        e?.stopPropagation?.();
-        openDetail();
-      });
-      row.addEventListener('click', openDetail);
-
-      actions.appendChild(openBtn);
-      row.appendChild(actions);
-      card.appendChild(row);
-      body.appendChild(card);
-    }
-
-    function renderHostUpdateDetailView(body, opts = {}) {
-      const hasBridge = hasBridgeAvailable();
-      const vm = getHostUpdateViewModel();
-      const {
-        status,
-        hostTarget,
-        registryTarget,
-        installModeLabel,
-        hostVersion,
-        anchorsVersion,
-        lastCheckedAt,
-        latestPublishedAt
-      } = vm;
-
-      const isChecking = state.manageBusyId === '__check_updates__' && state.manageBusyAction === 'check';
-      const isHostUpdating = state.manageBusyId === '__host_update__' && state.manageBusyAction === 'update';
-      const isHostRollingBack = state.manageBusyId === '__host_rollback__' && state.manageBusyAction === 'rollback';
-
-      const crumb = doc.createElement('div');
-      crumb.className = 'ag-sv-breadcrumb';
-      const backBtn = doc.createElement('button');
-      backBtn.type = 'button';
-      backBtn.id = 'agy-host-update-back-btn';
-      backBtn.className = 'ag-btn ag-btn-ghost';
-      backBtn.appendChild(createIconEl('chevronLeft'));
-      const backLbl = doc.createElement('span');
-      backLbl.textContent = t('host.common.backGeneral');
-      backBtn.appendChild(backLbl);
-      backBtn.addEventListener('click', () => {
-        state.hostUpdateOpen = false;
-        renderSettingsBody();
-      });
-      crumb.appendChild(backBtn);
-      if (typeof opts.mountStickyBreadcrumb === 'function') {
-        opts.mountStickyBreadcrumb(crumb);
-      } else {
-        body.appendChild(crumb);
-      }
-
-      const heroWrap = doc.createElement('div');
-      heroWrap.className = 'ag-sv-detail-hero';
-      heroWrap.id = 'agy-host-update-detail-header';
-
-      const headRow = doc.createElement('div');
-      headRow.className = 'ag-sv-detail-head-row';
-      const identity = doc.createElement('div');
-      identity.className = 'ag-sv-detail-identity';
-      const titleEl = doc.createElement('h1');
-      titleEl.className = 'ag-sv-detail-title';
-      titleEl.textContent = t('host.updateCenter.title');
-      const descEl = doc.createElement('div');
-      descEl.className = 'ag-plugin-meta';
-      descEl.textContent = t('host.updateCenter.detailDesc');
-      identity.appendChild(titleEl);
-      identity.appendChild(descEl);
-      headRow.appendChild(identity);
-
-      const headerActions = doc.createElement('div');
-      headerActions.className = 'ag-plugin-actions';
-      if (hasBridge) {
-        const checkBtn = doc.createElement('button');
-        checkBtn.type = 'button';
-        checkBtn.id = 'agy-check-updates-btn';
-        checkBtn.className = 'ag-btn';
-        checkBtn.disabled = Boolean(state.manageBusyId);
-        if (isChecking) {
-          const sp = doc.createElement('span');
-          sp.className = 'ag-spinner';
-          checkBtn.appendChild(sp);
-        } else {
-          checkBtn.appendChild(createIconEl('refresh'));
-        }
-        const chkLbl = doc.createElement('span');
-        chkLbl.textContent = isChecking ? t('host.common.checking') : t('host.common.checkUpdates');
-        checkBtn.appendChild(chkLbl);
-        checkBtn.addEventListener('click', () => {
-          checkUpdatesFromUi(['host'], '__check_updates__');
-        });
-        headerActions.appendChild(checkBtn);
-      }
-      if (headerActions.children.length > 0) {
-        headRow.appendChild(headerActions);
-      }
-      heroWrap.appendChild(headRow);
-      body.appendChild(heroWrap);
-
-      const section = doc.createElement('div');
-      section.className = 'ag-sv-section';
-      section.id = 'agy-host-update-section';
-
-      const card = doc.createElement('div');
-      card.className = 'settings-card-box';
-      card.id = 'agy-host-update-card';
-
-      // 状态总览行
-      const statusRow = doc.createElement('div');
-      statusRow.className = 'settings-pref-row';
-      const statusInfo = doc.createElement('div');
-      statusInfo.className = 'ag-sv-row-info';
-      const statusTitleRow = doc.createElement('div');
-      statusTitleRow.className = 'ag-plugin-info';
-      const titleSpan = doc.createElement('span');
-      titleSpan.className = 'ag-sv-row-title';
-      titleSpan.textContent = t('host.updateCenter.hostTitle', { ver: hostVersion });
-      statusTitleRow.appendChild(titleSpan);
-      if (installModeLabel) {
-        const modeChip = doc.createElement('span');
-        modeChip.className = 'ag-chip';
-        modeChip.id = 'agy-host-install-mode-chip';
-        modeChip.textContent = installModeLabel;
-        statusTitleRow.appendChild(modeChip);
-      }
-      statusTitleRow.appendChild(createHostUpdateStatusChip(vm));
-      statusInfo.appendChild(statusTitleRow);
-
-      const statusDesc = doc.createElement('span');
-      statusDesc.className = 'ag-sv-row-desc';
-      statusDesc.id = 'agy-host-update-summary-desc';
-      const descParts = [`Antigravity v${state.antigravityVersion}`];
-      if (anchorsVersion) descParts.push(t('host.updateCenter.anchorsVersion', { ver: anchorsVersion }));
-      if (registryTarget?.status === 'available' && registryTarget.latestVersion) {
-        descParts.push(t('host.updateCenter.anchorsUpdatable', { ver: registryTarget.latestVersion }));
-      }
-      descParts.push(lastCheckedAt ? t('host.updateCenter.lastChecked', { time: lastCheckedAt }) : t('host.updateCenter.notCheckedYet'));
-      descParts.push(latestPublishedAt ? t('host.updateCenter.latestPublished', { time: latestPublishedAt }) : t('host.updateCenter.noPublishedAt'));
-      statusDesc.textContent = descParts.join(' · ');
-      statusInfo.appendChild(statusDesc);
-      statusRow.appendChild(statusInfo);
-
-      const hostActions = doc.createElement('div');
-      hostActions.className = 'ag-plugin-actions';
-      if (hasBridge && (hostTarget?.status === 'available' || hostTarget?.status === 'blocked')) {
-        const updHostBtn = doc.createElement('button');
-        updHostBtn.type = 'button';
-        updHostBtn.id = 'agy-host-update-btn';
-        updHostBtn.className = 'ag-btn ag-btn-primary';
-        updHostBtn.disabled = Boolean(state.manageBusyId);
-        if (isHostUpdating) {
-          const sp = doc.createElement('span');
-          sp.className = 'ag-spinner';
-          updHostBtn.appendChild(sp);
-        }
-        const uhLbl = doc.createElement('span');
-        uhLbl.textContent = isHostUpdating ? t('host.market.updating') : t('host.updateCenter.updateNow');
-        updHostBtn.appendChild(uhLbl);
-        updHostBtn.addEventListener('click', () => {
-          applyUpdatesFromUi(['host'], { busyId: '__host_update__' });
-        });
-        hostActions.appendChild(updHostBtn);
-      }
-      if (hasBridge && hostTarget?.hasRollback) {
-        const rbHostBtn = doc.createElement('button');
-        rbHostBtn.type = 'button';
-        rbHostBtn.id = 'agy-host-rollback-btn';
-        rbHostBtn.className = 'ag-btn';
-        rbHostBtn.disabled = Boolean(state.manageBusyId);
-        if (isHostRollingBack) {
-          const sp = doc.createElement('span');
-          sp.className = 'ag-spinner';
-          rbHostBtn.appendChild(sp);
-        }
-        const rbhLbl = doc.createElement('span');
-        rbhLbl.textContent = isHostRollingBack ? t('host.updateCenter.rollingBack') : t('host.updateCenter.rollbackHost');
-        rbHostBtn.appendChild(rbhLbl);
-        rbHostBtn.addEventListener('click', () => {
-          rollbackUpdateFromUi('host');
-        });
-        hostActions.appendChild(rbHostBtn);
-      }
-      if (isSafeExternalUrl(hostTarget?.releaseNotesUrl)) {
-        const notesLink = doc.createElement('a');
-        notesLink.className = 'ag-update-link';
-        notesLink.href = hostTarget.releaseNotesUrl;
-        notesLink.target = '_blank';
-        notesLink.rel = 'noopener noreferrer';
-        notesLink.textContent = t('host.updateCenter.releaseNotes');
-        hostActions.appendChild(notesLink);
-      }
-      if (hostActions.children.length > 0) {
-        statusRow.appendChild(hostActions);
-      }
-      card.appendChild(statusRow);
-
-      if (hostTarget?.wrapperUpdateRecommended) {
-        const actionEls = [];
-        if (isSafeExternalUrl(hostTarget.releaseNotesUrl)) {
-          const lnk = doc.createElement('a');
-          lnk.className = 'ag-update-link';
-          lnk.href = hostTarget.releaseNotesUrl;
-          lnk.target = '_blank';
-          lnk.rel = 'noopener noreferrer';
-          lnk.textContent = t('host.updateCenter.downloadWrapper');
-          actionEls.push(lnk);
-        }
-        appendNotificationToast(opts.toastLayer || body, {
-          id: 'agy-wrapper-update-notice',
-          tone: 'warn',
-          text: t('host.updateCenter.wrapperNotice', { ver: hostTarget.wrapperMinVersion || '?' }),
-          actionEls,
-          toastKey: 'wrapper-update-notice'
-        });
-      }
-
-      if (hostTarget?.blockReason || hostTarget?.errorCode) {
-        appendNotificationToast(opts.toastLayer || body, {
-          id: 'agy-host-update-error-banner',
-          tone: 'danger',
-          text: formatUpdateErrorText(hostTarget.errorCode || hostTarget.blockReason, hostTarget.errorMessage || ''),
-          toastKey: 'host-update-error'
-        });
-      }
-
-      // 更新配置行：更新通道
-      const channelRow = doc.createElement('div');
-      channelRow.className = 'settings-pref-row';
-      const channelInfo = doc.createElement('div');
-      channelInfo.className = 'ag-sv-row-info';
-      const channelTitle = doc.createElement('span');
-      channelTitle.className = 'ag-sv-row-title';
-      channelTitle.textContent = t('host.updateCenter.channelTitle');
-      const channelDesc = doc.createElement('span');
-      channelDesc.className = 'ag-sv-row-desc';
-      channelDesc.textContent = t('host.updateCenter.channelDesc');
-      channelInfo.appendChild(channelTitle);
-      channelInfo.appendChild(channelDesc);
-      const channelSel = doc.createElement('select');
-      channelSel.id = 'agy-update-channel-select';
-      channelSel.className = 'settings-input ag-update-select';
-      channelSel.setAttribute('aria-label', t('host.updateCenter.channelTitle'));
-      for (const opt of [
-        { value: 'stable', label: t('host.updateCenter.channelStable') },
-        { value: 'next', label: t('host.updateCenter.channelNext') }
-      ]) {
-        const o = doc.createElement('option');
-        o.value = opt.value;
-        o.textContent = opt.label;
-        channelSel.appendChild(o);
-      }
-      channelSel.value = state.hostSettings.updateChannel || 'stable';
-      channelSel.addEventListener('change', () => {
-        const val = VALID_UPDATE_CHANNELS.has(channelSel.value) ? channelSel.value : 'stable';
-        void persistHostSettings({ updateChannel: val });
-        renderSettingsBody();
-      });
-      channelRow.appendChild(channelInfo);
-      channelRow.appendChild(channelSel);
-      card.appendChild(channelRow);
-
-      // 自动更新策略
-      const modeRow = doc.createElement('div');
-      modeRow.className = 'settings-pref-row';
-      const modeInfo = doc.createElement('div');
-      modeInfo.className = 'ag-sv-row-info';
-      const modeTitle = doc.createElement('span');
-      modeTitle.className = 'ag-sv-row-title';
-      modeTitle.textContent = t('host.updateCenter.modeTitle');
-      const modeDesc = doc.createElement('span');
-      modeDesc.className = 'ag-sv-row-desc';
-      modeDesc.textContent = t('host.updateCenter.modeDesc');
-      modeInfo.appendChild(modeTitle);
-      modeInfo.appendChild(modeDesc);
-      const modeSel = doc.createElement('select');
-      modeSel.id = 'agy-auto-update-mode-select';
-      modeSel.className = 'settings-input ag-update-select';
-      modeSel.setAttribute('aria-label', t('host.updateCenter.modeTitle'));
-      for (const opt of [
-        { value: 'notify', label: t('host.updateCenter.modeNotifyRec') },
-        { value: 'auto-safe', label: t('host.updateCenter.modeAutoSafeOpt') },
-        { value: 'manual', label: t('host.updateCenter.modeManualOpt') }
-      ]) {
-        const o = doc.createElement('option');
-        o.value = opt.value;
-        o.textContent = opt.label;
-        modeSel.appendChild(o);
-      }
-      modeSel.value = state.hostSettings.autoUpdateMode || 'notify';
-      modeSel.addEventListener('change', () => {
-        const val = VALID_AUTO_UPDATE_MODES.has(modeSel.value) ? modeSel.value : 'notify';
-        void persistHostSettings({ autoUpdateMode: val });
-        renderSettingsBody();
-      });
-      modeRow.appendChild(modeInfo);
-      modeRow.appendChild(modeSel);
-      card.appendChild(modeRow);
-
-      // 检查频率
-      const intervalRow = doc.createElement('div');
-      intervalRow.className = 'settings-pref-row';
-      const intervalInfo = doc.createElement('div');
-      intervalInfo.className = 'ag-sv-row-info';
-      const intervalTitle = doc.createElement('span');
-      intervalTitle.className = 'ag-sv-row-title';
-      intervalTitle.textContent = t('host.updateCenter.intervalTitle');
-      const intervalDesc = doc.createElement('span');
-      intervalDesc.className = 'ag-sv-row-desc';
-      intervalDesc.textContent = state.hostSettings.autoUpdateMode === 'manual'
-        ? t('host.updateCenter.intervalManualDesc')
-        : t('host.updateCenter.intervalAutoDesc');
-      intervalInfo.appendChild(intervalTitle);
-      intervalInfo.appendChild(intervalDesc);
-      const intervalSel = doc.createElement('select');
-      intervalSel.id = 'agy-update-interval-select';
-      intervalSel.className = 'settings-input ag-update-select';
-      intervalSel.setAttribute('aria-label', t('host.updateCenter.intervalTitle'));
-      intervalSel.disabled = state.hostSettings.autoUpdateMode === 'manual';
-      for (const opt of [
-        { value: '1h', label: t('host.updateCenter.interval1h') },
-        { value: '6h', label: t('host.updateCenter.interval6h') },
-        { value: '12h', label: t('host.updateCenter.interval12h') },
-        { value: '24h', label: t('host.updateCenter.interval24h') }
-      ]) {
-        const o = doc.createElement('option');
-        o.value = opt.value;
-        o.textContent = opt.label;
-        intervalSel.appendChild(o);
-      }
-      intervalSel.value = state.hostSettings.updateCheckInterval || '6h';
-      intervalSel.addEventListener('change', () => {
-        const val = VALID_UPDATE_INTERVALS.has(intervalSel.value) ? intervalSel.value : '6h';
-        void persistHostSettings({ updateCheckInterval: val });
-        renderSettingsBody();
-      });
-      intervalRow.appendChild(intervalInfo);
-      intervalRow.appendChild(intervalSel);
-      card.appendChild(intervalRow);
-
-      // 更新源偏好 + 自定义 npm 镜像
-      const sourceRow = doc.createElement('div');
-      sourceRow.className = 'settings-pref-row';
-      const sourceInfo = doc.createElement('div');
-      sourceInfo.className = 'ag-sv-row-info';
-      const sourceTitle = doc.createElement('span');
-      sourceTitle.className = 'ag-sv-row-title';
-      sourceTitle.textContent = t('host.updateCenter.sourcePrefTitle');
-      const sourceDesc = doc.createElement('span');
-      sourceDesc.className = 'ag-sv-row-desc';
-      sourceDesc.textContent = t('host.updateCenter.sourcePrefDesc');
-      sourceInfo.appendChild(sourceTitle);
-      sourceInfo.appendChild(sourceDesc);
-      const sourceSel = doc.createElement('select');
-      sourceSel.id = 'agy-update-source-select';
-      sourceSel.className = 'settings-input ag-update-select';
-      sourceSel.setAttribute('aria-label', t('host.updateCenter.sourcePrefTitle'));
-      for (const opt of [
-        { value: 'auto', label: t('host.updateCenter.sourceAuto') },
-        { value: 'npm', label: 'npm registry' },
-        { value: 'github', label: 'GitHub' }
-      ]) {
-        const o = doc.createElement('option');
-        o.value = opt.value;
-        o.textContent = opt.label;
-        sourceSel.appendChild(o);
-      }
-      sourceSel.value = state.hostSettings.updateSourcePreference || 'auto';
-      sourceSel.addEventListener('change', () => {
-        const val = VALID_UPDATE_SOURCES.has(sourceSel.value) ? sourceSel.value : 'auto';
-        void persistHostSettings({ updateSourcePreference: val });
-        renderSettingsBody();
-      });
-      sourceRow.appendChild(sourceInfo);
-      sourceRow.appendChild(sourceSel);
-      card.appendChild(sourceRow);
-
-      const registryRow = doc.createElement('div');
-      registryRow.className = 'settings-pref-row';
-      const registryInfo = doc.createElement('div');
-      registryInfo.className = 'ag-sv-row-info';
-      const registryTitle = doc.createElement('span');
-      registryTitle.className = 'ag-sv-row-title';
-      registryTitle.textContent = t('host.updateCenter.registryTitle');
-      const registryDesc = doc.createElement('span');
-      registryDesc.className = 'ag-sv-row-desc';
-      registryDesc.textContent = t('host.updateCenter.registryDesc');
-      const jumpSourcesBtn = doc.createElement('button');
-      jumpSourcesBtn.type = 'button';
-      jumpSourcesBtn.id = 'agy-jump-marketplace-sources-btn';
-      jumpSourcesBtn.className = 'ag-btn ag-host-update-sources-link';
-      jumpSourcesBtn.textContent = t('host.updateCenter.manageSourcesLink');
-      jumpSourcesBtn.addEventListener('click', () => {
-        state.hostUpdateOpen = false;
-        void openMarketplaceSourcesView('plugins');
-      });
-      registryInfo.appendChild(registryTitle);
-      registryInfo.appendChild(registryDesc);
-      registryInfo.appendChild(jumpSourcesBtn);
-
-      const registryCtrl = doc.createElement('div');
-      registryCtrl.className = 'ag-update-registry-row';
-      const registryInput = doc.createElement('input');
-      registryInput.type = 'text';
-      registryInput.id = 'agy-npm-registry-input';
-      registryInput.className = 'settings-input';
-      registryInput.placeholder = 'https://registry.npmmirror.com';
-      registryInput.setAttribute('aria-label', t('host.updateCenter.registryTitle'));
-      registryInput.value = state.npmRegistryDraft !== null
-        ? state.npmRegistryDraft
-        : (state.hostSettings.npmRegistryUrl || '');
-      registryInput.addEventListener('input', () => {
-        state.npmRegistryDraft = registryInput.value;
-      });
-      const saveRegistryUrl = () => {
-        const raw = registryInput.value;
-        if (!isValidHttpUrlOrEmpty(raw)) {
-          state.manageToast = { tone: 'warn', spinning: false, text: t('host.updateCenter.registryInvalidToast') };
-          renderSettingsBody();
-          return;
-        }
-        const normalized = normalizeNpmRegistryUrlInput(raw);
-        state.npmRegistryDraft = null;
-        void persistHostSettings({ npmRegistryUrl: normalized });
-        state.manageToast = {
-          tone: 'info',
-          spinning: false,
-          text: normalized ? t('host.updateCenter.registrySavedToast', { url: normalized }) : t('host.updateCenter.registryResetToast')
-        };
-        renderSettingsBody();
-      };
-      registryInput.addEventListener('keydown', (e) => {
-        if (e?.key === 'Enter') saveRegistryUrl();
-      });
-      const saveRegBtn = doc.createElement('button');
-      saveRegBtn.type = 'button';
-      saveRegBtn.id = 'agy-npm-registry-save-btn';
-      saveRegBtn.className = 'ag-btn';
-      saveRegBtn.textContent = t('host.common.save');
-      saveRegBtn.addEventListener('click', saveRegistryUrl);
-      registryCtrl.appendChild(registryInput);
-      registryCtrl.appendChild(saveRegBtn);
-      registryRow.appendChild(registryInfo);
-      registryRow.appendChild(registryCtrl);
-      card.appendChild(registryRow);
-
-      // GitHub 访问令牌 (GITHUB_TOKEN)
-      const tokenRow = doc.createElement('div');
-      tokenRow.className = 'settings-pref-row';
-      const tokenInfo = doc.createElement('div');
-      tokenInfo.className = 'ag-sv-row-info';
-      const tokenTitleRow = doc.createElement('div');
-      tokenTitleRow.className = 'ag-plugin-info';
-      const tokenTitle = doc.createElement('span');
-      tokenTitle.className = 'ag-sv-row-title';
-      tokenTitle.textContent = t('host.updateCenter.githubTokenTitle');
-      const tokenSource = state.hostSettings.githubTokenSource || (state.hostSettings.githubTokenConfigured ? 'settings' : 'none');
-      const tokenConfigured = Boolean(state.hostSettings.githubTokenConfigured || tokenSource === 'settings' || tokenSource === 'env');
-      const tokenChip = doc.createElement('span');
-      tokenChip.id = 'agy-github-token-status-chip';
-      tokenChip.className = 'ag-chip';
-      tokenChip.setAttribute('data-tone', tokenConfigured ? 'ok' : 'muted');
-      tokenChip.textContent = tokenSource === 'settings'
-        ? t('host.updateCenter.tokenConfiguredLocal')
-        : (tokenSource === 'env' ? t('host.updateCenter.tokenConfiguredEnv') : t('host.updateCenter.tokenUnconfigured'));
-      const getTokenLink = doc.createElement('a');
-      getTokenLink.id = 'agy-github-token-get-link';
-      getTokenLink.className = 'ag-update-link';
-      getTokenLink.href = 'https://github.com/settings/personal-access-tokens/new';
-      getTokenLink.target = '_blank';
-      getTokenLink.rel = 'noopener noreferrer';
-      getTokenLink.textContent = t('host.updateCenter.getToken');
-      tokenTitleRow.appendChild(tokenTitle);
-      tokenTitleRow.appendChild(tokenChip);
-      tokenTitleRow.appendChild(getTokenLink);
-      const tokenDesc = doc.createElement('span');
-      tokenDesc.className = 'ag-sv-row-desc';
-      tokenDesc.textContent = t('host.updateCenter.githubTokenDesc');
-      tokenInfo.appendChild(tokenTitleRow);
-      tokenInfo.appendChild(tokenDesc);
-
-      const tokenCtrl = doc.createElement('div');
-      tokenCtrl.className = 'ag-update-registry-row';
-      const tokenInput = doc.createElement('input');
-      tokenInput.type = 'password';
-      tokenInput.autocomplete = 'off';
-      tokenInput.id = 'agy-github-token-input';
-      tokenInput.className = 'settings-input';
-      tokenInput.placeholder = tokenConfigured ? t('host.updateCenter.tokenSavedPlaceholder') : t('host.updateCenter.tokenInputPlaceholder');
-      tokenInput.setAttribute('aria-label', t('host.updateCenter.githubTokenAria'));
-      tokenInput.value = state.githubTokenDraft || '';
-      tokenInput.addEventListener('input', () => {
-        state.githubTokenDraft = tokenInput.value;
-      });
-      const saveGithubToken = async () => {
-        const trimmed = String(tokenInput.value || '').trim();
-        if (!trimmed || /\s/.test(trimmed)) {
-          state.manageToast = { tone: 'warn', spinning: false, text: t('host.updateCenter.tokenInvalidToast') };
-          renderSettingsBody();
-          return;
-        }
-        const saveRes = await persistHostSettings({ githubToken: trimmed });
-        if (saveRes?.ok === false) {
-          state.manageToast = { tone: 'error', spinning: false, text: t('host.updateCenter.tokenSaveFailedToast', { error: saveRes.error || t('host.common.unknownError') }) };
-          if (state.settingsMode !== 'closed') renderSettingsBody();
-          return;
-        }
-        state.githubTokenDraft = '';
-        state.manageToast = {
-          tone: 'info',
-          spinning: false,
-          text: t('host.updateCenter.tokenSavedToast')
-        };
-        if (state.settingsMode !== 'closed') renderSettingsBody();
-      };
-      tokenInput.addEventListener('keydown', (e) => {
-        if (e?.key === 'Enter') void saveGithubToken();
-      });
-      const saveTokenBtn = doc.createElement('button');
-      saveTokenBtn.type = 'button';
-      saveTokenBtn.id = 'agy-github-token-save-btn';
-      saveTokenBtn.className = 'ag-btn';
-      saveTokenBtn.textContent = t('host.common.save');
-      saveTokenBtn.addEventListener('click', () => { void saveGithubToken(); });
-      tokenCtrl.appendChild(tokenInput);
-      tokenCtrl.appendChild(saveTokenBtn);
-      if (tokenSource === 'settings') {
-        const clearTokenBtn = doc.createElement('button');
-        clearTokenBtn.type = 'button';
-        clearTokenBtn.id = 'agy-github-token-clear-btn';
-        clearTokenBtn.className = 'ag-btn';
-        clearTokenBtn.textContent = t('host.common.clear');
-        clearTokenBtn.addEventListener('click', async () => {
-          const clrRes = await persistHostSettings({ githubToken: '' });
-          if (clrRes?.ok === false) {
-            state.manageToast = { tone: 'error', spinning: false, text: t('host.updateCenter.tokenClearFailedToast', { error: clrRes.error || t('host.common.unknownError') }) };
-            if (state.settingsMode !== 'closed') renderSettingsBody();
-            return;
-          }
-          state.githubTokenDraft = '';
-          state.manageToast = {
-            tone: 'info',
-            spinning: false,
-            text: t('host.updateCenter.tokenClearedToast')
-          };
-          if (state.settingsMode !== 'closed') renderSettingsBody();
-        });
-        tokenCtrl.appendChild(clearTokenBtn);
-      }
-      tokenRow.appendChild(tokenInfo);
-      tokenRow.appendChild(tokenCtrl);
-      card.appendChild(tokenRow);
-
-      if (
-        state.managePendingUpdateConfirm
-        && !state.selectedPluginId
-        && Array.isArray(state.managePendingUpdateConfirm.targets)
-        && state.managePendingUpdateConfirm.targets.includes('host')
-      ) {
-        renderUpdateConfirmBox(card);
-      }
-
-      const recentHistory = Array.isArray(status?.recentHistory)
-        ? status.recentHistory.filter((h) => h && h.targetId === 'host').slice(0, 5)
-        : [];
-      if (recentHistory.length > 0) {
-        const histWrap = doc.createElement('div');
-        histWrap.className = 'ag-update-history-list';
-        histWrap.id = 'agy-update-history-list';
-        const histTitle = doc.createElement('div');
-        histTitle.className = 'ag-sv-row-title';
-        histTitle.textContent = t('host.updateCenter.recentHistoryTitle');
-        histWrap.appendChild(histTitle);
-        for (const h of recentHistory) {
-          const hRow = doc.createElement('div');
-          hRow.className = 'ag-update-history-item';
-          const left = doc.createElement('span');
-          left.textContent = `${h.targetId || 'unknown'} · ${h.fromVersion || '?'} → ${h.toVersion || '?'}`;
-          const right = doc.createElement('span');
-          right.className = 'ag-chip';
-          const tone = h.outcome === 'failed' || h.outcome === 'rolled_back'
-            ? 'danger'
-            : (h.outcome === 'blocked' ? 'warn' : 'muted');
-          right.setAttribute('data-tone', tone);
-          const outcomeText = formatUpdateOutcomeLabel(h.outcome, t('host.outcome.done'));
-          right.textContent = h.errorCode ? `${outcomeText} (${h.errorCode})` : outcomeText;
-          hRow.appendChild(left);
-          hRow.appendChild(right);
-          histWrap.appendChild(hRow);
-        }
-        card.appendChild(histWrap);
-      }
-
-      section.appendChild(card);
-      body.appendChild(section);
-    }
-
     function renderPluginsListView(body, opts = {}) {
       const hasBridge = hasBridgeAvailable();
       const queryLower = state.settingsSearchQuery.trim().toLowerCase();
-      const triggerInstall = createInstallTrigger();
-
-      // 1. 顶部常驻紧凑安装栏
-      renderInstallBar(body, hasBridge, triggerInstall);
-
-      // 2. 插件市场预览（默认展示 3 张卡片 + 来源设置 + 更多按钮）
       const allItems = getCombinedPlugins();
-      const marketEntries = getMarketplaceEntries(allItems);
-      const filteredMarket = queryLower
-        ? marketEntries.filter((e) => matchesMarketplaceEntryQuery(e, queryLower))
-        : marketEntries;
-      const allSourcesDisabled = state.marketplaceSources.length > 0
-        && state.marketplaceSources.every((s) => s.enabled === false);
-      if (filteredMarket.length > 0 || (allSourcesDisabled && !queryLower)) {
-        const previewActions = doc.createElement('div');
-        previewActions.className = 'ag-plugin-actions';
 
-        const sourcesEntryBtn = doc.createElement('button');
-        sourcesEntryBtn.type = 'button';
-        sourcesEntryBtn.id = 'agy-marketplace-sources-entry-btn';
-        sourcesEntryBtn.className = 'ag-btn';
-        sourcesEntryBtn.appendChild(createIconEl('settings'));
-        const srcEntryLbl = doc.createElement('span');
-        srcEntryLbl.textContent = t('host.discover.sourcesSettings');
-        sourcesEntryBtn.appendChild(srcEntryLbl);
-        sourcesEntryBtn.addEventListener('click', () => {
-          void openMarketplaceSourcesView('plugins');
-        });
-        previewActions.appendChild(sourcesEntryBtn);
-
-        const moreBtn = doc.createElement('button');
-        moreBtn.type = 'button';
-        moreBtn.id = 'agy-marketplace-more-btn';
-        moreBtn.className = 'ag-btn';
-        const moreLbl = doc.createElement('span');
-        moreLbl.textContent = t('host.common.more');
-        moreBtn.appendChild(moreLbl);
-        moreBtn.appendChild(createIconEl('chevronRight'));
-        moreBtn.addEventListener('click', () => {
-          state.marketplaceOpen = true;
-          renderSettingsBody();
-        });
-        previewActions.appendChild(moreBtn);
-
-        const uninstalledCount = marketEntries.filter((e) => !e.installed).length;
-        const marketSection = createSectionBlock(
-          t('host.pluginsList.marketSectionTitle'),
-          allSourcesDisabled
-            ? t('host.discover.noSourcesEnabled')
-            : (uninstalledCount > 0 ? t('host.pluginsList.marketNewCount', { count: uninstalledCount }) : t('host.pluginsList.marketSubtitle')),
-          previewActions
-        );
-        marketSection.id = 'agy-plugin-marketplace-preview';
-        renderCrossSourceConfirmBox(marketSection, triggerInstall);
-        if (filteredMarket.length === 0) {
-          const emptyCard = doc.createElement('div');
-          emptyCard.className = 'settings-card-box';
-          const empty = doc.createElement('div');
-          empty.className = 'ag-sv-empty';
-          empty.textContent = t('host.discover.noSourcesEnabled');
-          emptyCard.appendChild(empty);
-          const actWrap = doc.createElement('div');
-          actWrap.className = 'ag-source-empty-actions';
-          const manageBtn = doc.createElement('button');
-          manageBtn.type = 'button';
-          manageBtn.id = 'agy-marketplace-empty-manage-sources-btn';
-          manageBtn.className = 'ag-btn ag-btn-primary';
-          manageBtn.textContent = t('host.discover.manageSourcesBtn');
-          manageBtn.addEventListener('click', () => { void openMarketplaceSourcesView('plugins'); });
-          actWrap.appendChild(manageBtn);
-          emptyCard.appendChild(actWrap);
-          marketSection.appendChild(emptyCard);
-        } else {
-          const grid = doc.createElement('div');
-          grid.className = 'ag-market-grid';
-          for (const entry of filteredMarket.slice(0, 3)) {
-            grid.appendChild(renderMarketplaceCard(entry, hasBridge, triggerInstall, { compact: true }));
-          }
-          marketSection.appendChild(grid);
-        }
-        body.appendChild(marketSection);
-      }
-
-      // 3. 已安装插件列表
+      // 已安装插件列表（极简首页）
       const filtered = [];
       for (const p of allItems) {
         const res = filterPluginByQuery(p, queryLower);
         if (res.matched) filtered.push({ plugin: p, matchedFields: res.matchedFields });
       }
 
-      const enabledCount = allItems.filter((p) => p.enabled !== false).length;
       const unusableList = allItems.filter((p) => Boolean(getPluginDiagnosticIssue(p)));
       const activatableList = unusableList.filter((p) => !getPluginDiagnosticIssue(p)?.isMissingPath);
       const updatablePlugins = allItems.filter((p) => isPluginBulkUpdatable(p, getPluginUpdateInfo(p)));
-      const blockedOnlyPlugins = allItems.filter((p) => {
-        const u = getPluginUpdateInfo(p);
-        return u && u.status === 'blocked' && !isPluginBulkUpdatable(p, u);
-      });
       const isCheckingList = state.manageBusyId === '__check_plugins__' && state.manageBusyAction === 'check';
       const isApplyingList = state.manageBusyId === '__apply_plugins_all__' && state.manageBusyAction === 'update';
-      let listHeaderActions = null;
+      const listHeaderActions = doc.createElement('div');
+      listHeaderActions.className = 'ag-plugin-actions';
+
+      const discoverBtn = doc.createElement('button');
+      discoverBtn.type = 'button';
+      discoverBtn.id = 'agy-open-discover-btn';
+      discoverBtn.className = 'ag-btn ag-btn-primary';
+      discoverBtn.appendChild(createIconEl('plus'));
+      const dLbl = doc.createElement('span');
+      dLbl.textContent = t('host.pluginsList.discoverBtn');
+      discoverBtn.appendChild(dLbl);
+      discoverBtn.addEventListener('click', () => {
+        state.marketplaceOpen = true;
+        renderSettingsBody();
+      });
+      listHeaderActions.appendChild(discoverBtn);
+
       if (hasBridge) {
-        listHeaderActions = doc.createElement('div');
-        listHeaderActions.className = 'ag-plugin-actions';
         if (updatablePlugins.length > 0) {
           const updAllBtn = doc.createElement('button');
           updAllBtn.type = 'button';
@@ -12594,51 +11708,17 @@
           actAllBtn.addEventListener('click', () => { activateAllInactiveFromUi(); });
           listHeaderActions.appendChild(actAllBtn);
         }
-        const refreshListBtn = doc.createElement('button');
-        refreshListBtn.type = 'button';
-        refreshListBtn.id = 'agy-manage-refresh-btn';
-        refreshListBtn.className = 'ag-btn';
-        refreshListBtn.disabled = Boolean(state.manageLoading || state.manageBusyId);
-        refreshListBtn.appendChild(createIconEl('refresh'));
-        const rLbl = doc.createElement('span');
-        rLbl.textContent = t('host.common.refresh');
-        refreshListBtn.appendChild(rLbl);
-        refreshListBtn.addEventListener('click', () => { void fetchManagePlugins(); });
-        listHeaderActions.appendChild(refreshListBtn);
       }
 
       const installedSection = createSectionBlock(
-        queryLower ? t('host.pluginsList.matchedTitle') : t('host.pluginsList.installedTitle'),
-        queryLower
-          ? t('host.pluginsList.matchedCount', { matched: filtered.length, total: allItems.length })
-          : t('host.pluginsList.installedSummary', {
-              total: allItems.length,
-              enabled: enabledCount,
-              updatable: updatablePlugins.length > 0 ? t('host.pluginsList.summaryUpdatable', { count: updatablePlugins.length }) : '',
-              blocked: blockedOnlyPlugins.length > 0 ? t('host.pluginsList.summaryBlocked', { count: blockedOnlyPlugins.length }) : '',
-              unusable: unusableList.length > 0 ? t('host.pluginsList.summaryUnusable', { count: unusableList.length }) : ''
-            }),
+        queryLower ? t('host.pluginsList.matchedTitle') : t('host.pluginsList.installedWithCount', { count: allItems.length }),
+        '',
         listHeaderActions
       );
 
       const card = doc.createElement('div');
       card.className = 'settings-card-box';
       card.id = 'agy-manage-settings-card';
-
-      if (updatablePlugins.length > 0 && !queryLower) {
-        const previewNames = updatablePlugins
-          .slice(0, 3)
-          .map((p) => p.displayName || p.id)
-          .join(t('host.common.listSep'))
-          + (updatablePlugins.length > 3 ? t('host.pluginsList.updatableBannerMore', { count: updatablePlugins.length }) : '');
-        appendNotificationToast(opts.toastLayer || body, {
-          id: 'agy-plugins-update-summary-banner',
-          tone: 'warn',
-          title: t('host.pluginsList.updatableBannerTitle', { count: updatablePlugins.length }),
-          text: t('host.pluginsList.updatableBannerText', { names: previewNames }),
-          toastKey: 'plugins-update-summary'
-        });
-      }
 
       if (filtered.length === 0) {
         const empty = doc.createElement('div');
@@ -12660,6 +11740,8 @@
 
         const openDetail = () => {
           state.selectedPluginId = p.id;
+          state.detailMoreOpen = false;
+          state.detailMenuOpen = false;
           state.focusPluginDiagnostics = null;
           state.manageConfirmUninstallId = null;
           state.managePendingNativeUninstall = null;
@@ -12684,41 +11766,16 @@
         const nameSpan = doc.createElement('span');
         nameSpan.className = 'ag-plugin-name';
         nameSpan.textContent = p.displayName || p.id;
-        const verSpan = doc.createElement('span');
-        verSpan.className = 'ag-plugin-ver';
-        verSpan.textContent = `v${p.version || '1.0.0'}`;
-        const badge = doc.createElement('span');
-        badge.className = 'agy-trust-badge';
-        const tLevel = p.trustLevel || (p.id.startsWith('agy-daddy.') ? 'T0' : (p.id.startsWith('community.') ? 'T1' : 'T2'));
-        badge.setAttribute('data-trust', tLevel);
-        badge.textContent = tLevel === 'T0' ? t('host.market.trust.T0') : (tLevel === 'T1' ? t('host.market.trust.T1') : 'T2');
         info.appendChild(nameSpan);
-        info.appendChild(verSpan);
-        info.appendChild(badge);
-        if (isLocalSourcePlugin(p)) {
-          info.appendChild(createLocalSourceChip(p));
-        }
-        if (p.hasNative) {
-          const nChip = doc.createElement('span');
-          nChip.className = 'ag-chip';
-          nChip.textContent = t('host.pluginsList.nativeChip');
-          info.appendChild(nChip);
-        }
-        if (p.pinned) {
-          const pinChip = doc.createElement('span');
-          pinChip.className = 'ag-chip';
-          pinChip.setAttribute('data-tone', 'muted');
-          pinChip.setAttribute('data-plugin-pinned-badge', p.id);
-          pinChip.textContent = t('host.pluginsList.pinnedChip');
-          info.appendChild(pinChip);
-        }
+
+        const tLevel = p.trustLevel || (p.id.startsWith('agy-daddy.') ? 'T0' : (p.id.startsWith('community.') ? 'T1' : 'T2'));
         const pUpd = getPluginUpdateInfo(p);
         if (pUpd && (pUpd.status === 'available' || pUpd.status === 'blocked')) {
           const uChip = doc.createElement('span');
           uChip.className = 'ag-chip';
           uChip.setAttribute('data-tone', pUpd.status === 'blocked' ? 'danger' : 'warn');
           uChip.setAttribute('data-plugin-update-chip', p.id);
-          uChip.textContent = formatUpdateTargetTransition(pUpd);
+          uChip.textContent = pUpd.status === 'blocked' ? t('host.updateCenter.blockedChip') : t('host.pluginsList.updatableChip');
           info.appendChild(uChip);
         }
         const issue = getPluginDiagnosticIssue(p);
@@ -12728,20 +11785,7 @@
           missChip.setAttribute('data-tone', 'danger');
           missChip.textContent = issue.statusLabel;
           info.appendChild(missChip);
-        } else if (p.enabled === false) {
-          const offChip = doc.createElement('span');
-          offChip.className = 'ag-chip';
-          offChip.textContent = t('host.pluginsList.disabledChip');
-          info.appendChild(offChip);
-          if (state.proxyFallback?.active && state.proxyFallback?.pluginId === p.id) {
-            const fbChip = doc.createElement('span');
-            fbChip.className = 'ag-chip';
-            fbChip.setAttribute('data-tone', 'warn');
-            fbChip.setAttribute('data-proxy-fallback', 'true');
-            fbChip.textContent = t('host.pluginsList.proxyFallbackChip', { port: state.proxyFallback.port || 18766 });
-            info.appendChild(fbChip);
-          }
-        } else if (isPluginHubSkipped(p)) {
+        } else if (p.enabled !== false && isPluginHubSkipped(p)) {
           const hubChip = doc.createElement('span');
           hubChip.className = 'ag-chip';
           hubChip.setAttribute('data-tone', 'warn');
@@ -12754,6 +11798,13 @@
           warnChip.setAttribute('data-tone', issue.tone);
           warnChip.textContent = issue.statusLabel;
           info.appendChild(warnChip);
+        } else if (p.enabled === false && state.proxyFallback?.active && state.proxyFallback?.pluginId === p.id) {
+          const fbChip = doc.createElement('span');
+          fbChip.className = 'ag-chip';
+          fbChip.setAttribute('data-tone', 'warn');
+          fbChip.setAttribute('data-proxy-fallback', 'true');
+          fbChip.textContent = t('host.pluginsList.proxyFallbackChip', { port: state.proxyFallback.port || 18766 });
+          info.appendChild(fbChip);
         }
         mainArea.appendChild(info);
 
@@ -12786,25 +11837,6 @@
           const sp = doc.createElement('span');
           sp.className = 'ag-spinner';
           actions.appendChild(sp);
-        }
-
-        if (p.hasTopbarUnits) {
-          const pinned = isPluginPinned(p.id);
-          const pinBtn = doc.createElement('button');
-          pinBtn.type = 'button';
-          pinBtn.className = 'ag-pin-btn';
-          pinBtn.setAttribute('data-plugin-pin', p.id);
-          pinBtn.setAttribute('data-pinned', pinned ? 'true' : 'false');
-          const pinTip = pinned ? t('host.pluginsList.pinTipPinned') : t('host.pluginsList.pinTipUnpinned');
-          pinBtn.setAttribute('title', pinTip);
-          pinBtn.setAttribute('aria-label', pinTip);
-          pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
-          pinBtn.appendChild(createIconEl(pinned ? 'pinFilled' : 'pin'));
-          pinBtn.addEventListener('click', (ev) => {
-            ev?.stopPropagation?.();
-            setPluginPinned(p.id, !pinned);
-          });
-          actions.appendChild(pinBtn);
         }
 
         if (issue?.isMissingPath && hasBridge) {
@@ -12926,12 +11958,6 @@
       renderPermissionConfirmBox(installedSection, null, { modes: ['activate', 'toggle', 'repair'] });
       installedSection.appendChild(card);
       body.appendChild(installedSection);
-
-      // 3.5 自动更新紧凑入口（位于已安装插件与运行与诊断之间）
-      renderHostUpdateEntry(body, queryLower);
-
-      // 4. 运行与诊断（摘要 + 可折叠明细）
-      renderDiagnosticsSection(body);
     }
 
     function renderPluginDetailView(body, pluginId, opts = {}) {
@@ -12957,8 +11983,12 @@
       };
 
       const issue = getPluginDiagnosticIssue(p);
+      const tLevel = p.trustLevel || 'T2';
+      const pUpd = getPluginUpdateInfo(p);
+      const metric = getMetric(p.id);
+      const crashes = Math.max(metric.crashes, Number(p.health?.crashesInWindow || 0));
 
-      // 1. 详情页头部：吸顶返回栏 + Antigravity 风格页头 + 生命周期操作
+      // 1. 详情页头部：吸顶返回栏 + 主开关 + ⋯ 更多菜单
       const crumb = doc.createElement('div');
       crumb.className = 'ag-sv-breadcrumb';
       const backBtn = doc.createElement('button');
@@ -12971,6 +12001,8 @@
       backBtn.appendChild(backLbl);
       backBtn.addEventListener('click', () => {
         state.selectedPluginId = null;
+        state.detailMoreOpen = false;
+        state.detailMenuOpen = false;
         state.focusPluginDiagnostics = null;
         state.manageConfirmUninstallId = null;
         state.managePendingNativeUninstall = null;
@@ -12979,6 +12011,163 @@
         renderSettingsBody();
       });
       crumb.appendChild(backBtn);
+
+      const crumbRight = doc.createElement('div');
+      crumbRight.className = 'ag-sv-detail-toolbar ag-more-menu-wrap';
+
+      const toggleWrap = doc.createElement('label');
+      toggleWrap.className = 'ag-toggle-label';
+      toggleWrap.setAttribute('title', p.enabled !== false ? t('host.market.disableTitle') : t('host.market.enableTitle'));
+      const toggleInput = doc.createElement('input');
+      toggleInput.type = 'checkbox';
+      toggleInput.checked = p.enabled !== false;
+      toggleInput.disabled = Boolean(state.manageBusyId) || !hasBridge;
+      toggleInput.setAttribute('data-plugin-toggle', p.id);
+      toggleInput.setAttribute('aria-label', t('host.pluginsList.toggleAria', { name: p.displayName || p.id }));
+      toggleInput.addEventListener('change', () => {
+        togglePluginFromUi(p.id, Boolean(toggleInput.checked));
+      });
+      toggleWrap.appendChild(toggleInput);
+      crumbRight.appendChild(toggleWrap);
+
+      if (hasBridge) {
+        const moreBtn = doc.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.id = 'agy-detail-more-menu-btn';
+        moreBtn.className = 'ag-btn';
+        moreBtn.setAttribute('aria-expanded', state.detailMenuOpen ? 'true' : 'false');
+        moreBtn.setAttribute('aria-label', t('host.common.more'));
+        moreBtn.textContent = '⋯';
+        moreBtn.addEventListener('click', (ev) => {
+          ev?.stopPropagation?.();
+          state.detailMenuOpen = !state.detailMenuOpen;
+          renderSettingsBody();
+        });
+        crumbRight.appendChild(moreBtn);
+
+        if (state.detailMenuOpen) {
+          const menu = doc.createElement('div');
+          menu.id = 'agy-detail-more-menu';
+          menu.className = 'ag-more-menu';
+
+          const reloadItem = doc.createElement('button');
+          reloadItem.type = 'button';
+          reloadItem.className = 'ag-more-menu-item';
+          reloadItem.setAttribute('data-plugin-reload', p.id);
+          reloadItem.disabled = Boolean(state.manageBusyId) || p.enabled === false;
+          reloadItem.textContent = t('host.detail.reload');
+          reloadItem.addEventListener('click', () => {
+            state.detailMenuOpen = false;
+            state.manageConfirmUninstallId = null;
+            state.managePendingNativeUninstall = null;
+            void runManageAction(p.id, t('host.detail.reloading', { id: p.id }), async () => {
+              const res = await hostBridgePost('/host/reload', { pluginId: p.id });
+              applyManagePayload(res);
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.reloaded', { id: p.id }) };
+            });
+          });
+          menu.appendChild(reloadItem);
+
+          const chkItem = doc.createElement('button');
+          chkItem.type = 'button';
+          chkItem.className = 'ag-more-menu-item';
+          chkItem.setAttribute('data-plugin-check-update', p.id);
+          chkItem.disabled = Boolean(state.manageBusyId);
+          chkItem.textContent = t('host.common.checkUpdates');
+          chkItem.addEventListener('click', () => {
+            state.detailMenuOpen = false;
+            checkUpdatesFromUi([p.id], `__check_${p.id}__`);
+          });
+          menu.appendChild(chkItem);
+
+          if (p.sourceKind !== 'memory') {
+            const pinItem = doc.createElement('button');
+            pinItem.type = 'button';
+            pinItem.className = 'ag-more-menu-item';
+            pinItem.textContent = p.pinned ? t('host.detail.unpinVersionShort') : t('host.detail.pinVersionShort');
+            pinItem.addEventListener('click', () => {
+              state.detailMenuOpen = false;
+              togglePluginPinFromUi(p.id, !p.pinned);
+            });
+            menu.appendChild(pinItem);
+          }
+
+          if (p.hasRollback) {
+            const rbItem = doc.createElement('button');
+            rbItem.type = 'button';
+            rbItem.className = 'ag-more-menu-item';
+            rbItem.setAttribute('data-plugin-rollback', p.id);
+            rbItem.disabled = Boolean(state.manageBusyId);
+            rbItem.textContent = t('host.detail.rollback');
+            rbItem.addEventListener('click', () => {
+              state.detailMenuOpen = false;
+              state.manageConfirmUninstallId = null;
+              state.managePendingNativeUninstall = null;
+              rollbackUpdateFromUi(p.id);
+            });
+            menu.appendChild(rbItem);
+          }
+
+          if (p.sourceKind !== 'memory') {
+            const confirming = !p.hasNative && state.manageConfirmUninstallId === p.id;
+            const unItem = doc.createElement('button');
+            unItem.type = 'button';
+            unItem.className = 'ag-more-menu-item ag-more-menu-danger';
+            unItem.setAttribute('data-plugin-uninstall', p.id);
+            unItem.disabled = Boolean(state.manageBusyId);
+            unItem.textContent = confirming ? t('host.market.confirmUninstall') : t('host.market.uninstall');
+            unItem.addEventListener('click', () => {
+              if (p.hasNative) {
+                state.detailMenuOpen = false;
+                state.manageConfirmUninstallId = null;
+                state.managePendingNativeUninstall = {
+                  pluginId: p.id,
+                  displayName: p.displayName || p.id,
+                  nativeInfo: p.nativeInfo || null
+                };
+                state.manageToast = {
+                  tone: 'warn',
+                  spinning: false,
+                  text: t('host.market.nativeUninstallToast', { name: p.displayName || p.id })
+                };
+                renderSettingsBody();
+                return;
+              }
+              if (!confirming) {
+                state.manageConfirmUninstallId = p.id;
+                state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: p.id }) };
+                renderSettingsBody();
+                return;
+              }
+              state.detailMenuOpen = false;
+              state.manageConfirmUninstallId = null;
+              state.managePendingNativeUninstall = null;
+              void runManageAction(p.id, t('host.market.uninstalling', { id: p.id }), async () => {
+                const res = await hostBridgePost('/host/plugins/uninstall', { pluginId: p.id });
+                if (res?.needsNativeUninstallConfirm) {
+                  state.managePendingNativeUninstall = {
+                    pluginId: p.id,
+                    displayName: p.displayName || p.id,
+                    nativeInfo: res.nativeInfo || p.nativeInfo || null
+                  };
+                  state.manageToast = { tone: 'warn', spinning: false, text: res.error || t('host.market.confirmNativeDeleteToast') };
+                  return;
+                }
+                if (res?.ok !== false && !state.pluginInstances.has(p.id)) {
+                  state.pluginMeta.delete(p.id);
+                }
+                applyManagePayload(res);
+                state.selectedPluginId = null;
+                applyUninstallSuccessToast(p.id, res);
+              });
+            });
+            menu.appendChild(unItem);
+          }
+
+          crumbRight.appendChild(menu);
+        }
+      }
+      crumb.appendChild(crumbRight);
       if (typeof opts.mountStickyBreadcrumb === 'function') {
         opts.mountStickyBreadcrumb(crumb);
       } else {
@@ -12990,50 +12179,19 @@
       heroWrap.id = 'agy-plugin-detail-header';
       heroWrap.setAttribute('data-detail-plugin-id', p.id);
 
-      const headRow = doc.createElement('div');
-      headRow.className = 'ag-sv-detail-head-row';
-
       const identity = doc.createElement('div');
       identity.className = 'ag-sv-detail-identity';
-      const titleRow = doc.createElement('div');
-      titleRow.className = 'ag-sv-detail-title-row';
       const titleEl = doc.createElement('h1');
       titleEl.className = 'ag-sv-detail-title';
       titleEl.textContent = p.displayName || p.id;
-      const verEl = doc.createElement('span');
-      verEl.className = 'ag-plugin-ver';
-      verEl.textContent = `v${p.version || '1.0.0'}`;
-      const badge = doc.createElement('span');
-      badge.className = 'agy-trust-badge';
-      const tLevel = p.trustLevel || 'T2';
-      badge.setAttribute('data-trust', tLevel);
-      badge.textContent = tLevel === 'T0' ? t('host.market.trust.T0') : (tLevel === 'T1' ? t('host.market.trust.T1') : 'T2');
-      titleRow.appendChild(titleEl);
-      titleRow.appendChild(verEl);
-      titleRow.appendChild(badge);
-      if (isLocalSourcePlugin(p)) {
-        titleRow.appendChild(createLocalSourceChip(p));
-      }
-      if (p.hasNative) {
-        const nChip = doc.createElement('span');
-        nChip.className = 'ag-chip';
-        nChip.textContent = t('host.pluginsList.nativeChip');
-        titleRow.appendChild(nChip);
-      }
-      if (isPluginHubSkipped(p)) {
-        const hubChip = doc.createElement('span');
-        hubChip.className = 'ag-chip';
-        hubChip.setAttribute('data-tone', 'warn');
-        hubChip.setAttribute('data-hub-skipped', 'true');
-        hubChip.textContent = t('host.pluginsList.hubSkippedChip');
-        titleRow.appendChild(hubChip);
-      }
-      identity.appendChild(titleRow);
+      identity.appendChild(titleEl);
 
-      const descEl = doc.createElement('div');
-      descEl.className = 'ag-plugin-meta';
-      descEl.textContent = p.description ? `${p.description} · ${p.id}` : p.id;
-      identity.appendChild(descEl);
+      if (p.description) {
+        const descEl = doc.createElement('div');
+        descEl.className = 'ag-plugin-meta';
+        descEl.textContent = p.description;
+        identity.appendChild(descEl);
+      }
       if (isPluginHubSkipped(p)) {
         const skipNoticeEl = doc.createElement('div');
         skipNoticeEl.className = 'ag-sv-row-desc';
@@ -13041,146 +12199,10 @@
         skipNoticeEl.textContent = t('host.pluginsList.hubSkippedReason', { level: tLevel });
         identity.appendChild(skipNoticeEl);
       }
-      headRow.appendChild(identity);
-
-      const rightCtrl = doc.createElement('div');
-      rightCtrl.className = 'ag-sv-detail-toolbar';
-      if (hasBridge) {
-        if (issue?.isMissingPath) {
-          if (issue.bestRepair) {
-            const repBtn = doc.createElement('button');
-            repBtn.type = 'button';
-            repBtn.className = 'ag-btn ag-btn-primary';
-            repBtn.setAttribute('data-plugin-repair', p.id);
-            repBtn.disabled = Boolean(state.manageBusyId);
-            repBtn.appendChild(createIconEl('play'));
-            const repLbl = doc.createElement('span');
-            repLbl.textContent = t('host.pluginsList.oneClickRepair');
-            repBtn.appendChild(repLbl);
-            repBtn.addEventListener('click', () => {
-              repairPluginFromUi(p.id, { mode: 'auto' });
-            });
-            rightCtrl.appendChild(repBtn);
-          }
-        } else if (p.enabled !== false && (!p.active || issue)) {
-          const actBtn = doc.createElement('button');
-          actBtn.type = 'button';
-          actBtn.className = 'ag-btn ag-btn-primary';
-          actBtn.setAttribute('data-plugin-activate', p.id);
-          actBtn.disabled = Boolean(state.manageBusyId);
-          actBtn.appendChild(createIconEl('play'));
-          const actLbl = doc.createElement('span');
-          actLbl.textContent = issue?.circuitOpen ? t('host.detail.resetBreakerActivate') : t('host.detail.activateNow');
-          actBtn.appendChild(actLbl);
-          actBtn.addEventListener('click', () => {
-            activatePluginFromUi(p.id, { resetCircuit: true });
-          });
-          rightCtrl.appendChild(actBtn);
-        }
-
-        const reloadBtn = doc.createElement('button');
-        reloadBtn.type = 'button';
-        reloadBtn.className = 'ag-btn';
-        reloadBtn.setAttribute('data-plugin-reload', p.id);
-        reloadBtn.disabled = Boolean(state.manageBusyId) || p.enabled === false;
-        reloadBtn.appendChild(createIconEl('refresh'));
-        const rlLbl = doc.createElement('span');
-        rlLbl.textContent = t('host.detail.reload');
-        reloadBtn.appendChild(rlLbl);
-        reloadBtn.addEventListener('click', () => {
-          state.manageConfirmUninstallId = null;
-          state.managePendingNativeUninstall = null;
-          void runManageAction(p.id, t('host.detail.reloading', { id: p.id }), async () => {
-            const res = await hostBridgePost('/host/reload', { pluginId: p.id });
-            applyManagePayload(res);
-            state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.reloaded', { id: p.id }) };
-          });
-        });
-        rightCtrl.appendChild(reloadBtn);
-
-        if (p.hasRollback) {
-          const isRollingBack = state.manageBusyId === p.id && state.manageBusyAction === 'rollback';
-          const rbBtn = doc.createElement('button');
-          rbBtn.type = 'button';
-          rbBtn.className = 'ag-btn';
-          rbBtn.setAttribute('data-plugin-rollback', p.id);
-          rbBtn.disabled = Boolean(state.manageBusyId);
-          if (isRollingBack) {
-            const sp = doc.createElement('span');
-            sp.className = 'ag-spinner';
-            rbBtn.appendChild(sp);
-          }
-          const rbLbl = doc.createElement('span');
-          rbLbl.textContent = isRollingBack ? t('host.updateCenter.rollingBack') : t('host.detail.rollback');
-          rbBtn.appendChild(rbLbl);
-          rbBtn.addEventListener('click', () => {
-            state.manageConfirmUninstallId = null;
-            state.managePendingNativeUninstall = null;
-            rollbackUpdateFromUi(p.id);
-          });
-          rightCtrl.appendChild(rbBtn);
-        }
-
-        if (p.sourceKind !== 'memory') {
-          const confirming = !p.hasNative && state.manageConfirmUninstallId === p.id;
-          const unBtn = doc.createElement('button');
-          unBtn.type = 'button';
-          unBtn.className = 'ag-btn ag-btn-danger';
-          unBtn.textContent = confirming ? t('host.market.confirmUninstall') : t('host.market.uninstall');
-          unBtn.setAttribute('data-plugin-uninstall', p.id);
-          unBtn.disabled = Boolean(state.manageBusyId);
-          unBtn.addEventListener('click', () => {
-            if (p.hasNative) {
-              state.manageConfirmUninstallId = null;
-              state.managePendingNativeUninstall = {
-                pluginId: p.id,
-                displayName: p.displayName || p.id,
-                nativeInfo: p.nativeInfo || null
-              };
-              state.manageToast = {
-                tone: 'warn',
-                spinning: false,
-                text: t('host.market.nativeUninstallToast', { name: p.displayName || p.id })
-              };
-              renderSettingsBody();
-              return;
-            }
-            if (!confirming) {
-              state.manageConfirmUninstallId = p.id;
-              state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: p.id }) };
-              renderSettingsBody();
-              return;
-            }
-            state.manageConfirmUninstallId = null;
-            state.managePendingNativeUninstall = null;
-            void runManageAction(p.id, t('host.market.uninstalling', { id: p.id }), async () => {
-              const res = await hostBridgePost('/host/plugins/uninstall', { pluginId: p.id });
-              if (res?.needsNativeUninstallConfirm) {
-                state.managePendingNativeUninstall = {
-                  pluginId: p.id,
-                  displayName: p.displayName || p.id,
-                  nativeInfo: res.nativeInfo || p.nativeInfo || null
-                };
-                state.manageToast = { tone: 'warn', spinning: false, text: res.error || t('host.market.confirmNativeDeleteToast') };
-                return;
-              }
-              if (res?.ok !== false && !state.pluginInstances.has(p.id)) {
-                state.pluginMeta.delete(p.id);
-              }
-              applyManagePayload(res);
-              state.selectedPluginId = null;
-              applyUninstallSuccessToast(p.id, res);
-            });
-          });
-          rightCtrl.appendChild(unBtn);
-        }
-      }
-      if (rightCtrl.children.length > 0) {
-        headRow.appendChild(rightCtrl);
-      }
-      heroWrap.appendChild(headRow);
+      heroWrap.appendChild(identity);
       body.appendChild(heroWrap);
 
+      renderPermissionConfirmBox(body, null, { pluginId: p.id, modes: ['activate', 'toggle', 'repair'] });
       renderNativeUninstallConfirmBox(body, {
         pluginId: p.id,
         fallbackNativeInfo: p.nativeInfo || null,
@@ -13189,401 +12211,46 @@
         }
       });
 
-      // 2. 运行状态与权限分组卡片
-      const statusSection = createSectionBlock(t('host.detail.statusSectionTitle'));
-      renderPermissionConfirmBox(statusSection, null, { pluginId: p.id, modes: ['activate', 'toggle', 'repair'] });
-      const statusCard = doc.createElement('div');
-      statusCard.className = 'settings-card-box';
-
-      const enableRow = doc.createElement('div');
-      enableRow.className = 'settings-pref-row';
-      const enableInfo = doc.createElement('div');
-      enableInfo.className = 'ag-sv-row-info';
-      const enableTitle = doc.createElement('span');
-      enableTitle.className = 'ag-sv-row-title';
-      enableTitle.textContent = t('host.detail.enablePlugin');
-      const enableDesc = doc.createElement('span');
-      enableDesc.className = 'ag-sv-row-desc';
-      if (issue?.isMissingPath) {
-        enableDesc.textContent = t('host.detail.enableDescMissingPath');
-      } else if (p.enabled === false) {
-        enableDesc.textContent = state.proxyFallback?.active && state.proxyFallback?.pluginId === p.id
-          ? t('host.detail.enableDescProxyFallback', { port: state.proxyFallback.port })
-          : t('host.detail.enableDescDisabled');
-      } else if (issue) {
-        enableDesc.textContent = issue.circuitOpen
-          ? t('host.detail.enableDescCircuit')
-          : (issue.statusKind === 'renderer_error'
-              ? t('host.detail.enableDescRendererErr')
-              : t('host.detail.enableDescInactive'));
-      } else {
-        enableDesc.textContent = t('host.detail.enableDescRunning');
-      }
-      enableInfo.appendChild(enableTitle);
-      enableInfo.appendChild(enableDesc);
-
-      const enableActions = doc.createElement('div');
-      enableActions.className = 'ag-plugin-actions';
-      if (hasBridge && issue?.isMissingPath && issue.bestRepair) {
-        const inlineRepBtn = doc.createElement('button');
-        inlineRepBtn.type = 'button';
-        inlineRepBtn.id = 'agy-detail-repair-btn';
-        inlineRepBtn.className = 'ag-btn ag-btn-primary';
-        inlineRepBtn.setAttribute('data-plugin-repair', p.id);
-        inlineRepBtn.disabled = Boolean(state.manageBusyId);
-        inlineRepBtn.textContent = t('host.pluginsList.oneClickRepair');
-        inlineRepBtn.addEventListener('click', () => {
-          repairPluginFromUi(p.id, { mode: 'auto' });
-        });
-        enableActions.appendChild(inlineRepBtn);
-      } else if (hasBridge && p.enabled !== false && (!p.active || issue)) {
-        const inlineActBtn = doc.createElement('button');
-        inlineActBtn.type = 'button';
-        inlineActBtn.id = 'agy-detail-activate-btn';
-        inlineActBtn.className = 'ag-btn ag-btn-primary';
-        inlineActBtn.setAttribute('data-plugin-activate', p.id);
-        inlineActBtn.disabled = Boolean(state.manageBusyId);
-        inlineActBtn.textContent = issue?.circuitOpen ? t('host.detail.resetBreakerActivate') : t('host.detail.activateNow');
-        inlineActBtn.addEventListener('click', () => {
-          activatePluginFromUi(p.id, { resetCircuit: true });
-        });
-        enableActions.appendChild(inlineActBtn);
-      }
-
-      const toggleWrap = doc.createElement('label');
-      toggleWrap.className = 'ag-toggle-label';
-      const toggleInput = doc.createElement('input');
-      toggleInput.type = 'checkbox';
-      toggleInput.checked = p.enabled !== false;
-      toggleInput.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      toggleInput.setAttribute('data-plugin-toggle', p.id);
-      toggleInput.setAttribute('aria-label', t('host.pluginsList.toggleAria', { name: p.displayName || p.id }));
-      toggleInput.addEventListener('change', () => {
-        togglePluginFromUi(p.id, Boolean(toggleInput.checked));
-      });
-      toggleWrap.appendChild(toggleInput);
-      enableActions.appendChild(toggleWrap);
-      enableRow.appendChild(enableInfo);
-      enableRow.appendChild(enableActions);
-      statusCard.appendChild(enableRow);
-
-      if (p.hasTopbarUnits) {
-        const pinRow = doc.createElement('div');
-        pinRow.className = 'settings-pref-row';
-        const pinInfo = doc.createElement('div');
-        pinInfo.className = 'ag-sv-row-info';
-        const pinTitle = doc.createElement('span');
-        pinTitle.className = 'ag-sv-row-title';
-        pinTitle.textContent = t('host.detail.pinTopbarTitle');
-        const pinDesc = doc.createElement('span');
-        pinDesc.className = 'ag-sv-row-desc';
-        pinDesc.textContent = t('host.detail.pinTopbarDesc');
-        pinInfo.appendChild(pinTitle);
-        pinInfo.appendChild(pinDesc);
-
-        const pinned = isPluginPinned(p.id);
-        const pinBtn = doc.createElement('button');
-        pinBtn.type = 'button';
-        pinBtn.className = 'ag-btn';
-        pinBtn.setAttribute('data-plugin-pin', p.id);
-        pinBtn.setAttribute('data-pinned', pinned ? 'true' : 'false');
-        pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
-        pinBtn.appendChild(createIconEl(pinned ? 'pinFilled' : 'pin'));
-        const pinLbl = doc.createElement('span');
-        pinLbl.textContent = pinned ? t('host.detail.pinnedLabel') : t('host.detail.inMenuLabel');
-        pinBtn.appendChild(pinLbl);
-        pinBtn.addEventListener('click', () => {
-          setPluginPinned(p.id, !pinned);
-        });
-        pinRow.appendChild(pinInfo);
-        pinRow.appendChild(pinBtn);
-        statusCard.appendChild(pinRow);
-      }
-
-      if (Array.isArray(p.permissions) && p.permissions.length > 0) {
-        const permRowWrap = doc.createElement('div');
-        permRowWrap.className = 'settings-pref-row';
-        const permInfo = doc.createElement('div');
-        permInfo.className = 'ag-sv-row-info';
-        const permTitle = doc.createElement('span');
-        permTitle.className = 'ag-sv-row-title';
-        permTitle.textContent = t('host.detail.declaredPermsTitle');
-        const permTags = doc.createElement('div');
-        permTags.className = 'ag-channels-row';
-        for (const perm of p.permissions) {
-          const chip = doc.createElement('span');
-          chip.className = 'ag-chip';
-          chip.setAttribute('data-tone', 'muted');
-          chip.textContent = perm;
-          permTags.appendChild(chip);
-        }
-        permInfo.appendChild(permTitle);
-        permInfo.appendChild(permTags);
-        permRowWrap.appendChild(permInfo);
-        statusCard.appendChild(permRowWrap);
-      }
-
-      const metric = getMetric(p.id);
-      const crashes = Math.max(metric.crashes, Number(p.health?.crashesInWindow || 0));
-      const healthRow = doc.createElement('div');
-      healthRow.className = 'settings-pref-row';
-      const healthInfo = doc.createElement('div');
-      healthInfo.className = 'ag-sv-row-info';
-      const healthTitle = doc.createElement('span');
-      healthTitle.className = 'ag-sv-row-title';
-      healthTitle.textContent = t('host.detail.metricsTitle');
-      const healthEl = doc.createElement('span');
-      healthEl.id = 'agy-detail-health-summary';
-      healthEl.className = 'ag-sv-row-desc';
-      healthEl.textContent = `${p.enabled === false ? t('host.detail.stateDisabled') : (p.active ? t('host.detail.stateRunning') : t('host.detail.stateInactive'))} · mount=${metric.mountMs}ms · obs=${metric.observerMs}ms · timers=${metric.timersCount} · crashes=${crashes}`;
-      healthInfo.appendChild(healthTitle);
-      healthInfo.appendChild(healthEl);
-      healthRow.appendChild(healthInfo);
-      statusCard.appendChild(healthRow);
-
-      statusSection.appendChild(statusCard);
-      body.appendChild(statusSection);
-
-      // 2.1 版本与更新卡片
-      const pUpd = getPluginUpdateInfo(p);
-      const updSection = createSectionBlock(
-        t('host.detail.versionSectionTitle'),
-        t('host.detail.versionSectionDesc')
-      );
-      updSection.id = 'agy-plugin-update-section';
-      const updCard = doc.createElement('div');
-      updCard.className = 'settings-card-box';
-      updCard.id = 'agy-plugin-update-card';
-
-      const srcRow = doc.createElement('div');
-      srcRow.className = 'settings-pref-row';
-      const srcInfo = doc.createElement('div');
-      srcInfo.className = 'ag-sv-row-info';
-      const srcTitle = doc.createElement('span');
-      srcTitle.className = 'ag-sv-row-title';
-      srcTitle.textContent = t('host.detail.currentVersion', { ver: p.version || '1.0.0' });
-      const srcDesc = doc.createElement('span');
-      srcDesc.className = 'ag-sv-row-desc';
-      const sourceLabel = p.sourceKind === 'npm'
-        ? 'npm'
-        : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? t('host.detail.sourceKindLocal') : (p.sourceKind === 'bundled' ? t('host.detail.sourceKindBundled') : (p.sourceKind || t('host.detail.sourceKindUnknown'))))));
-      const trustHint = tLevel === 'T2'
-        ? t('host.detail.trustHintT2')
-        : (p.sourceKind === 'local' ? t('host.detail.trustHintLocal') : t('host.detail.trustHintAffinity'));
-      srcDesc.textContent = t('host.detail.sourceLine', { source: sourceLabel, spec: p.sourceSpec ? ` (${p.sourceSpec})` : '', hint: trustHint });
-      srcInfo.appendChild(srcTitle);
-      srcInfo.appendChild(srcDesc);
-
-      const updActions = doc.createElement('div');
-      updActions.className = 'ag-plugin-actions';
-      if (hasBridge) {
-        const isChk = state.manageBusyId === `__check_${p.id}__` && state.manageBusyAction === 'check';
-        const chkBtn = doc.createElement('button');
-        chkBtn.type = 'button';
-        chkBtn.className = 'ag-btn';
-        chkBtn.setAttribute('data-plugin-check-update', p.id);
-        chkBtn.disabled = Boolean(state.manageBusyId);
-        if (isChk) {
-          const sp = doc.createElement('span');
-          sp.className = 'ag-spinner';
-          chkBtn.appendChild(sp);
-        } else {
-          chkBtn.appendChild(createIconEl('refresh'));
-        }
-        const cLbl = doc.createElement('span');
-        cLbl.textContent = isChk ? t('host.common.checking') : t('host.common.checkUpdates');
-        chkBtn.appendChild(cLbl);
-        chkBtn.addEventListener('click', () => {
-          checkUpdatesFromUi([p.id], `__check_${p.id}__`);
-        });
-        updActions.appendChild(chkBtn);
-
-        if (pUpd && (pUpd.status === 'available' || pUpd.status === 'blocked')) {
-          const isUpd = state.manageBusyId === p.id && state.manageBusyAction === 'update';
-          const applyBtn = doc.createElement('button');
-          applyBtn.type = 'button';
-          applyBtn.className = 'ag-btn ag-btn-primary';
-          applyBtn.setAttribute('data-plugin-apply-update', p.id);
-          applyBtn.disabled = Boolean(state.manageBusyId);
-          if (isUpd) {
-            const sp = doc.createElement('span');
-            sp.className = 'ag-spinner';
-            applyBtn.appendChild(sp);
-          }
-          const aLbl = doc.createElement('span');
-          aLbl.textContent = isUpd ? t('host.market.updating') : t('host.updateCenter.updateNow');
-          applyBtn.appendChild(aLbl);
-          applyBtn.addEventListener('click', () => {
-            applyUpdatesFromUi([p.id]);
-          });
-          updActions.appendChild(applyBtn);
-        }
-      }
-      srcRow.appendChild(srcInfo);
-      srcRow.appendChild(updActions);
-      updCard.appendChild(srcRow);
-
-      if (pUpd && (pUpd.status === 'available' || pUpd.status === 'blocked' || pUpd.majorUpdateAvailable)) {
-        const diffBanner = doc.createElement('div');
-        diffBanner.className = 'ag-update-banner';
-        diffBanner.setAttribute('data-tone', pUpd.status === 'blocked' ? 'danger' : 'warn');
-        const diffInfo = doc.createElement('div');
-        diffInfo.className = 'ag-sv-row-info';
-        const diffTitle = doc.createElement('span');
-        diffTitle.className = 'ag-sv-row-title';
-        diffTitle.textContent = t('host.detail.availableUpdateBanner', { transition: formatUpdateTargetTransition(pUpd) });
-        diffInfo.appendChild(diffTitle);
-        if (pUpd.blockReason || pUpd.errorCode) {
-          const blkDesc = doc.createElement('span');
-          blkDesc.className = 'ag-sv-row-desc';
-          blkDesc.textContent = formatUpdateErrorText(pUpd.errorCode || pUpd.blockReason, pUpd.errorMessage || '');
-          diffInfo.appendChild(blkDesc);
-        }
-        if (Array.isArray(pUpd.addedPermissions) && pUpd.addedPermissions.length > 0) {
-          const pRow = doc.createElement('div');
-          pRow.className = 'ag-channels-row';
-          const highSet = new Set(Array.isArray(pUpd.addedHighRiskPermissions) ? pUpd.addedHighRiskPermissions : []);
-          for (const perm of pUpd.addedPermissions) {
-            const chip = doc.createElement('span');
-            chip.className = 'ag-chip';
-            chip.setAttribute('data-tone', highSet.has(perm) ? 'danger' : 'warn');
-            chip.textContent = highSet.has(perm) ? t('host.detail.addedPermHighRiskChip', { perm }) : t('host.detail.addedPermChip', { perm });
-            pRow.appendChild(chip);
-          }
-          diffInfo.appendChild(pRow);
-        }
-        diffBanner.appendChild(diffInfo);
-        if (isSafeExternalUrl(pUpd.releaseNotesUrl)) {
-          const rLink = doc.createElement('a');
-          rLink.className = 'ag-update-link';
-          rLink.href = pUpd.releaseNotesUrl;
-          rLink.target = '_blank';
-          rLink.rel = 'noopener noreferrer';
-          rLink.textContent = t('host.detail.viewChangelog');
-          diffBanner.appendChild(rLink);
-        }
-        updCard.appendChild(diffBanner);
-      }
-
-      if (hasBridge && p.sourceKind !== 'memory') {
-        const pinUpdRow = doc.createElement('div');
-        pinUpdRow.className = 'settings-pref-row';
-        const pinUpdInfo = doc.createElement('div');
-        pinUpdInfo.className = 'ag-sv-row-info';
-        const pinUpdTitle = doc.createElement('span');
-        pinUpdTitle.className = 'ag-sv-row-title';
-        pinUpdTitle.textContent = t('host.detail.pinVersionTitle');
-        const pinUpdDesc = doc.createElement('span');
-        pinUpdDesc.className = 'ag-sv-row-desc';
-        pinUpdDesc.textContent = t('host.detail.pinVersionDesc');
-        pinUpdInfo.appendChild(pinUpdTitle);
-        pinUpdInfo.appendChild(pinUpdDesc);
-        const pinToggleWrap = doc.createElement('label');
-        pinToggleWrap.className = 'ag-toggle-label';
-        const pinToggle = doc.createElement('input');
-        pinToggle.type = 'checkbox';
-        pinToggle.checked = Boolean(p.pinned);
-        pinToggle.disabled = Boolean(state.manageBusyId);
-        pinToggle.setAttribute('data-plugin-pin-update', p.id);
-        pinToggle.setAttribute('aria-label', t('host.detail.pinVersionAria', { name: p.displayName || p.id }));
-        pinToggle.addEventListener('change', () => {
-          togglePluginPinFromUi(p.id, Boolean(pinToggle.checked));
-        });
-        pinToggleWrap.appendChild(pinToggle);
-        pinUpdRow.appendChild(pinUpdInfo);
-        pinUpdRow.appendChild(pinToggleWrap);
-        updCard.appendChild(pinUpdRow);
-      }
-
-      if (state.managePendingUpdateConfirm && (
-        state.managePendingUpdateConfirm.targets.includes(p.id)
-        || (state.managePendingUpdateConfirm.confirmations || []).some((c) => c.pluginId === p.id)
-      )) {
-        renderUpdateConfirmBox(updCard);
-      }
-
-      updSection.appendChild(updCard);
-      body.appendChild(updSection);
-
-      // 2.2 插件诊断（针对当前插件的激活异常、熔断、注入故障与修复入口）
+      // 2. 条件异常提示（仅异常或聚焦诊断时显示，正常态 0 像素）
       const diagFocused = state.focusPluginDiagnostics === p.id;
-      const diagSection = createSectionBlock(
-        t('host.detail.diagSectionTitle'),
-        issue
-          ? t('host.detail.diagSectionDescErr')
-          : t('host.detail.diagSectionDescOk')
-      );
-      diagSection.id = 'agy-plugin-diagnostics-section';
-      const diagCard = doc.createElement('div');
-      diagCard.id = 'agy-plugin-diagnostics-card';
-      diagCard.className = 'settings-card-box';
-      diagCard.setAttribute('data-diag-status', issue ? issue.tone : 'ok');
-      diagCard.setAttribute('data-diag-focused', diagFocused ? 'true' : 'false');
+      if (issue || diagFocused) {
+        const diagSection = createSectionBlock(t('host.detail.diagSectionTitle'));
+        diagSection.id = 'agy-plugin-diagnostics-section';
+        const diagCard = doc.createElement('div');
+        diagCard.id = 'agy-plugin-diagnostics-card';
+        diagCard.className = 'settings-card-box';
+        diagCard.setAttribute('data-diag-status', issue ? issue.tone : 'ok');
+        diagCard.setAttribute('data-diag-focused', diagFocused ? 'true' : 'false');
 
-      const diagStatusRow = doc.createElement('div');
-      diagStatusRow.className = 'settings-pref-row';
-      const diagStatusInfo = doc.createElement('div');
-      diagStatusInfo.className = 'ag-sv-row-info';
-      const diagStatusTitle = doc.createElement('span');
-      diagStatusTitle.className = 'ag-sv-row-title';
-      diagStatusTitle.textContent = issue ? t('host.detail.diagStatusTitleErr') : t('host.detail.diagStatusTitleOk');
-      const diagStatusDesc = doc.createElement('span');
-      diagStatusDesc.className = 'ag-sv-row-desc';
-      if (issue) {
-        const stageLabel = issue.errorStage === 'renderer'
-          ? t('host.detail.diagStageRenderer')
-          : (issue.errorStage === 'load' ? t('host.detail.diagStageLoad') : t('host.detail.diagStageActivate'));
-        diagStatusDesc.textContent = t('host.detail.diagStatusErrDesc', { stage: stageLabel, code: issue.errorCode, crashes });
-      } else {
-        diagStatusDesc.textContent = p.enabled === false
-          ? t('host.detail.diagStatusDisabledDesc')
-          : t('host.detail.diagStatusOkDesc', {
-              world: p.world === 'isolated' || !p.world ? t('host.detail.diagWorldIsolated') : p.world,
-              isolation: p.nodeIsolation === 'in-process' || !p.nodeIsolation ? t('host.detail.diagProcInProcess') : p.nodeIsolation,
-              mountMs: metric.mountMs,
-              crashes
-            });
-      }
-      diagStatusInfo.appendChild(diagStatusTitle);
-      diagStatusInfo.appendChild(diagStatusDesc);
+        const diagStatusRow = doc.createElement('div');
+        diagStatusRow.className = 'settings-pref-row';
+        const diagStatusInfo = doc.createElement('div');
+        diagStatusInfo.className = 'ag-sv-row-info';
+        const diagStatusTitle = doc.createElement('span');
+        diagStatusTitle.className = 'ag-sv-row-title';
+        diagStatusTitle.textContent = issue ? t('host.detail.diagStatusTitleErr') : t('host.detail.diagStatusTitleOk');
+        const diagStatusDesc = doc.createElement('span');
+        diagStatusDesc.className = 'ag-sv-row-desc';
+        if (issue) {
+          diagStatusDesc.id = 'agy-plugin-diag-error';
+          diagStatusDesc.textContent = issue.error;
+        } else {
+          diagStatusDesc.textContent = t('host.detail.diagHealthyShort', { ms: metric.mountMs });
+        }
+        diagStatusInfo.appendChild(diagStatusTitle);
+        diagStatusInfo.appendChild(diagStatusDesc);
+        if (issue?.suggestion) {
+          const diagSuggestion = doc.createElement('span');
+          diagSuggestion.id = 'agy-plugin-diag-suggestion';
+          diagSuggestion.className = 'ag-sv-row-desc';
+          diagSuggestion.textContent = issue.suggestion;
+          diagStatusInfo.appendChild(diagSuggestion);
+        }
+        diagStatusRow.appendChild(diagStatusInfo);
 
-      const diagStatusChip = doc.createElement('span');
-      diagStatusChip.className = 'ag-chip';
-      diagStatusChip.setAttribute('data-tone', issue ? issue.tone : (p.enabled === false ? 'muted' : 'accent'));
-      diagStatusChip.textContent = issue ? issue.statusLabel : (p.enabled === false ? t('host.detail.stateDisabled') : t('host.detail.diagHealthyChip'));
-      diagStatusRow.appendChild(diagStatusInfo);
-      diagStatusRow.appendChild(diagStatusChip);
-      diagCard.appendChild(diagStatusRow);
-
-      if (issue) {
-        const errBox = doc.createElement('div');
-        errBox.id = 'agy-plugin-diag-error';
-        errBox.className = 'ag-diag-error-box';
-        errBox.textContent = issue.error;
-        diagCard.appendChild(errBox);
-
-        const sugEl = doc.createElement('div');
-        sugEl.id = 'agy-plugin-diag-suggestion';
-        sugEl.className = 'ag-diag-suggestion';
-        sugEl.textContent = t('host.detail.diagSuggestion', { suggestion: issue.suggestion });
-        diagCard.appendChild(sugEl);
-
-        const diagActRow = doc.createElement('div');
-        diagActRow.className = 'settings-pref-row';
-        const diagActInfo = doc.createElement('div');
-        diagActInfo.className = 'ag-sv-row-info';
-        const diagActTitle = doc.createElement('span');
-        diagActTitle.className = 'ag-sv-row-title';
-        diagActTitle.textContent = t('host.detail.diagActionsTitle');
-        const diagActDesc = doc.createElement('span');
-        diagActDesc.className = 'ag-sv-row-desc';
-        diagActDesc.textContent = t('host.detail.diagActionsDesc');
-        diagActInfo.appendChild(diagActTitle);
-        diagActInfo.appendChild(diagActDesc);
-
-        const diagActBtns = doc.createElement('div');
-        diagActBtns.className = 'ag-plugin-actions';
-        if (hasBridge) {
+        if (issue && hasBridge) {
+          const diagActBtns = doc.createElement('div');
+          diagActBtns.className = 'ag-plugin-actions';
           if (issue.isMissingPath) {
             if (issue.bestRepair) {
               const bestBtn = doc.createElement('button');
@@ -13592,7 +12259,7 @@
               bestBtn.setAttribute('data-diag-repair', p.id);
               bestBtn.setAttribute('title', issue.bestRepair.target || '');
               bestBtn.disabled = Boolean(state.manageBusyId);
-              bestBtn.textContent = t('host.detail.diagRepairBestBtn', { label: issue.bestRepair.label });
+              bestBtn.textContent = t('host.pluginsList.oneClickRepair');
               bestBtn.addEventListener('click', () => {
                 repairPluginFromUi(p.id, {
                   mode: issue.bestRepair.kind === 'rollback' ? 'rollback' : 'relink',
@@ -13600,22 +12267,6 @@
                 });
               });
               diagActBtns.appendChild(bestBtn);
-            }
-            for (const cand of issue.repairCandidates.slice(1, 3)) {
-              const altBtn = doc.createElement('button');
-              altBtn.type = 'button';
-              altBtn.className = 'ag-btn';
-              altBtn.setAttribute('data-diag-repair-spec', cand.spec);
-              altBtn.setAttribute('title', cand.target || '');
-              altBtn.disabled = Boolean(state.manageBusyId);
-              altBtn.textContent = cand.label;
-              altBtn.addEventListener('click', () => {
-                repairPluginFromUi(p.id, {
-                  mode: cand.kind === 'rollback' ? 'rollback' : 'relink',
-                  spec: cand.spec
-                });
-              });
-              diagActBtns.appendChild(altBtn);
             }
             const rmConfirming = state.manageConfirmUninstallId === p.id;
             const rmBrokenBtn = doc.createElement('button');
@@ -13640,40 +12291,11 @@
             });
             diagActBtns.appendChild(fixActBtn);
           }
-
-          const diagExpBtn = doc.createElement('button');
-          diagExpBtn.type = 'button';
-          diagExpBtn.className = 'ag-btn';
-          diagExpBtn.setAttribute('data-diag-export-plugin', p.id);
-          diagExpBtn.disabled = Boolean(state.manageBusyId);
-          diagExpBtn.textContent = t('host.detail.diagExportBtn');
-          diagExpBtn.addEventListener('click', () => {
-            void runManageAction('__diag_export__', t('host.detail.diagExportingToast'), async () => {
-              const res = await hostBridgePost('/host/diagnostics/export', {});
-              const outPath = res?.path || 'agy-daddy-diagnostic-bundle.json';
-              state.diagnosticsExportInfo = { path: outPath, timestamp: Date.now() };
-              state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.diagExportedToast', { path: outPath }) };
-            });
-          });
-          diagActBtns.appendChild(diagExpBtn);
-        } else {
-          const resetLocalBtn = doc.createElement('button');
-          resetLocalBtn.type = 'button';
-          resetLocalBtn.className = 'ag-btn';
-          resetLocalBtn.setAttribute('data-diag-reset-local', p.id);
-          resetLocalBtn.textContent = t('host.detail.diagResetLocalBtn');
-          resetLocalBtn.addEventListener('click', () => {
-            api.reEnablePlugin(p.id);
-            state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.diagResetLocalToast', { id: p.id }) };
-            renderSettingsBody();
-          });
-          diagActBtns.appendChild(resetLocalBtn);
+          diagStatusRow.appendChild(diagActBtns);
         }
-        diagActRow.appendChild(diagActInfo);
-        diagActRow.appendChild(diagActBtns);
-        diagCard.appendChild(diagActRow);
+        diagCard.appendChild(diagStatusRow);
 
-        if (issue.isMissingPath && hasBridge) {
+        if (issue?.isMissingPath && hasBridge) {
           const relinkRow = doc.createElement('div');
           relinkRow.className = 'ag-diag-repair-row';
           const pathInput = doc.createElement('input');
@@ -13710,186 +12332,113 @@
           relinkRow.appendChild(relinkBtn);
           diagCard.appendChild(relinkRow);
         }
-      }
 
-      diagSection.appendChild(diagCard);
-      body.appendChild(diagSection);
-      if (diagFocused && typeof diagSection.scrollIntoView === 'function') {
-        try { diagSection.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {}
-      }
-
-      // 2.5 原生扩展注入控制区（按需开关 Rules / Skills / MCP Server / Hooks + Rules 备份撤回）
-      if (p.hasNative || p.nativeInfo?.hasNative) {
-        const nativeInfo = p.nativeInfo || {};
-        const declared = nativeInfo.declared || {};
-        const nativeCfg = nativeInfo.config || {};
-        const rulesBackups = Array.isArray(nativeInfo.rulesBackups) ? nativeInfo.rulesBackups : [];
-        const nativeSection = createSectionBlock(
-          t('host.native.sectionTitle'),
-          nativeInfo.targetDir
-            ? t('host.native.sectionDescDir', { dir: nativeInfo.targetDir })
-            : t('host.native.sectionDescDefault')
-        );
-        const nativeCard = doc.createElement('div');
-        nativeCard.className = 'settings-card-box';
-        nativeCard.id = 'agy-native-injection-card';
-
-        const statusRow = doc.createElement('div');
-        statusRow.className = 'settings-pref-row';
-        const statusInfo = doc.createElement('div');
-        statusInfo.className = 'ag-sv-row-info';
-        const statusTitle = doc.createElement('span');
-        statusTitle.className = 'ag-sv-row-title';
-        statusTitle.textContent = t('host.native.statusTitle');
-        const statusDesc = doc.createElement('span');
-        statusDesc.className = 'ag-sv-row-desc';
-        const enabledKinds = ['rules', 'skills', 'mcp', 'hooks'].filter((k) => Boolean(nativeCfg[k]));
-        const declaredKinds = ['rules', 'skills', 'mcp', 'hooks'].filter((k) => Array.isArray(declared[k]) && declared[k].length > 0);
-        statusDesc.textContent = nativeInfo.synced
-          ? t('host.native.statusSynced', { enabled: enabledKinds.length, total: declaredKinds.length || enabledKinds.length })
-          : t('host.native.statusUnsynced');
-        statusInfo.appendChild(statusTitle);
-        statusInfo.appendChild(statusDesc);
-
-        const statusChip = doc.createElement('span');
-        statusChip.className = 'ag-chip';
-        statusChip.setAttribute('data-tone', nativeInfo.synced ? (enabledKinds.length < declaredKinds.length ? 'warn' : 'accent') : 'muted');
-        statusChip.textContent = nativeInfo.synced
-          ? (enabledKinds.length < declaredKinds.length ? t('host.native.chipPartial') : t('host.native.chipSynced'))
-          : t('host.native.chipUnsynced');
-        statusRow.appendChild(statusInfo);
-        statusRow.appendChild(statusChip);
-        nativeCard.appendChild(statusRow);
-
-        const kindDefs = [
-          {
-            key: 'rules',
-            title: t('host.native.rulesTitle'),
-            desc: (items) => t('host.native.rulesDesc', { items: items.join(', ') })
-          },
-          {
-            key: 'skills',
-            title: t('host.native.skillsTitle'),
-            desc: (items) => t('host.native.skillsDesc', { items: items.join(', ') })
-          },
-          {
-            key: 'mcp',
-            title: t('host.native.mcpTitle'),
-            desc: (items) => t('host.native.mcpDesc', { items: items.join(', ') })
-          },
-          {
-            key: 'hooks',
-            title: t('host.native.hooksTitle'),
-            desc: (items) => t('host.native.hooksDesc', { items: items.join(', ') })
-          }
-        ];
-
-        for (const def of kindDefs) {
-          const items = Array.isArray(declared[def.key]) ? declared[def.key] : [];
-          if (items.length === 0) continue;
-
-          const kRow = doc.createElement('div');
-          kRow.className = 'settings-pref-row';
-          const kInfo = doc.createElement('div');
-          kInfo.className = 'ag-sv-row-info';
-          const kTitle = doc.createElement('span');
-          kTitle.className = 'ag-sv-row-title';
-          kTitle.textContent = def.title;
-          const kDesc = doc.createElement('span');
-          kDesc.className = 'ag-sv-row-desc';
-          kDesc.textContent = def.desc(items);
-          kInfo.appendChild(kTitle);
-          kInfo.appendChild(kDesc);
-
-          const kToggleWrap = doc.createElement('label');
-          kToggleWrap.className = 'ag-toggle-label';
-          const kToggle = doc.createElement('input');
-          kToggle.type = 'checkbox';
-          kToggle.checked = Boolean(nativeCfg[def.key]);
-          kToggle.disabled = Boolean(state.manageBusyId) || !hasBridge;
-          kToggle.setAttribute('data-native-toggle', `${p.id}:${def.key}`);
-          kToggle.setAttribute('aria-label', `${def.title} (${p.displayName || p.id})`);
-          kToggle.addEventListener('change', () => {
-            const want = Boolean(kToggle.checked);
-            void runManageAction(p.id, want ? t('host.native.enablingKind', { title: def.title }) : t('host.native.disablingKind', { title: def.title }), async () => {
-              const res = await hostBridgePost('/host/plugins/native/config', {
-                pluginId: p.id,
-                config: { [def.key]: want }
-              });
-              applyManagePayload(res);
-              const backupTip = (def.key === 'rules' && want && res?.nativeSync?.rulesBackup?.created)
-                ? t('host.native.backupCreated')
-                : '';
-              state.manageToast = {
-                tone: 'info',
-                spinning: false,
-                text: want ? t('host.native.enabledKind', { title: def.title, backup: backupTip }) : t('host.native.disabledKind', { title: def.title })
-              };
-            });
-          });
-          kToggleWrap.appendChild(kToggle);
-          kRow.appendChild(kInfo);
-          kRow.appendChild(kToggleWrap);
-          nativeCard.appendChild(kRow);
-
-          if (def.key === 'rules') {
-            const rbRow = doc.createElement('div');
-            rbRow.className = 'settings-pref-row';
-            const rbInfo = doc.createElement('div');
-            rbInfo.className = 'ag-sv-row-info';
-            const rbTitle = doc.createElement('span');
-            rbTitle.className = 'ag-sv-row-title';
-            rbTitle.textContent = t('host.native.rulesBackupTitle');
-            const rbDesc = doc.createElement('span');
-            rbDesc.className = 'ag-sv-row-desc';
-            rbDesc.id = 'agy-native-rules-backup-summary';
-            if (rulesBackups.length > 0) {
-              const latest = rulesBackups[0];
-              const preText = latest.existedBefore
-                ? t('host.native.rulesBackupPreCount', { count: latest.fileCount })
-                : t('host.native.rulesBackupPreEmpty');
-              rbDesc.textContent = t('host.native.rulesBackupSummary', { count: rulesBackups.length, latest: latest.createdAt || latest.backupId, pre: preText });
-            } else {
-              rbDesc.textContent = t('host.native.rulesBackupEmpty');
-            }
-            rbInfo.appendChild(rbTitle);
-            rbInfo.appendChild(rbDesc);
-
-            const rbActions = doc.createElement('div');
-            rbActions.className = 'ag-native-row-actions';
-            const rbBtn = doc.createElement('button');
-            rbBtn.type = 'button';
-            rbBtn.className = 'ag-btn';
-            rbBtn.textContent = t('host.native.rollbackRulesBtn');
-            rbBtn.setAttribute('data-native-rules-rollback', p.id);
-            rbBtn.disabled = rulesBackups.length === 0 || Boolean(state.manageBusyId) || !hasBridge;
-            rbBtn.addEventListener('click', () => {
-              void runManageAction(p.id, t('host.native.rollingBackRules'), async () => {
-                const res = await hostBridgePost('/host/plugins/native/rules/rollback', { pluginId: p.id });
-                applyManagePayload(res);
-                state.manageToast = {
-                  tone: res?.ok ? 'info' : 'warn',
-                  spinning: false,
-                  text: res?.ok
-                    ? (res.existedBefore
-                        ? t('host.native.rulesRestored')
-                        : t('host.native.rulesRemoved'))
-                    : (res?.error || t('host.native.noRulesBackup'))
-                };
-              });
-            });
-            rbActions.appendChild(rbBtn);
-            rbRow.appendChild(rbInfo);
-            rbRow.appendChild(rbActions);
-            nativeCard.appendChild(rbRow);
-          }
+        diagSection.appendChild(diagCard);
+        body.appendChild(diagSection);
+        if (diagFocused && typeof diagSection.scrollIntoView === 'function') {
+          try { diagSection.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {}
         }
-
-        nativeSection.appendChild(nativeCard);
-        body.appendChild(nativeSection);
       }
 
-      // 3. 声明式配置表单区（严格按 settingsSchema.fields 渲染，支持 group / placeholder / unit）
+      // 3. 条件更新提示（仅在有可用/受阻更新或待确认更新时显示）
+      const hasPendingUpdConfirm = Boolean(state.managePendingUpdateConfirm && (
+        state.managePendingUpdateConfirm.targets.includes(p.id)
+        || (state.managePendingUpdateConfirm.confirmations || []).some((c) => c.pluginId === p.id)
+      ));
+      if ((pUpd && (pUpd.status === 'available' || pUpd.status === 'blocked' || pUpd.majorUpdateAvailable)) || hasPendingUpdConfirm) {
+        const updSection = createSectionBlock(t('host.detail.versionSectionTitle'));
+        updSection.id = 'agy-plugin-update-section';
+        const updCard = doc.createElement('div');
+        updCard.className = 'settings-card-box';
+        updCard.id = 'agy-plugin-update-card';
+        if (pUpd && (pUpd.status === 'available' || pUpd.status === 'blocked' || pUpd.majorUpdateAvailable)) {
+          const diffBanner = doc.createElement('div');
+          diffBanner.className = 'ag-update-banner';
+          diffBanner.setAttribute('data-tone', pUpd.status === 'blocked' ? 'danger' : 'warn');
+          const diffInfo = doc.createElement('div');
+          diffInfo.className = 'ag-sv-row-info';
+          const diffTitle = doc.createElement('span');
+          diffTitle.className = 'ag-sv-row-title';
+          diffTitle.textContent = t('host.detail.availableUpdateBanner', { transition: formatUpdateTargetTransition(pUpd) });
+          diffInfo.appendChild(diffTitle);
+          if (pUpd.blockReason || pUpd.errorCode) {
+            const blkDesc = doc.createElement('span');
+            blkDesc.className = 'ag-sv-row-desc';
+            blkDesc.textContent = formatUpdateErrorText(pUpd.errorCode || pUpd.blockReason, pUpd.errorMessage || '');
+            diffInfo.appendChild(blkDesc);
+          }
+          if (Array.isArray(pUpd.addedPermissions) && pUpd.addedPermissions.length > 0) {
+            const pRow = doc.createElement('div');
+            pRow.className = 'ag-channels-row';
+            const highSet = new Set(Array.isArray(pUpd.addedHighRiskPermissions) ? pUpd.addedHighRiskPermissions : []);
+            for (const perm of pUpd.addedPermissions) {
+              const chip = doc.createElement('span');
+              chip.className = 'ag-chip';
+              chip.setAttribute('data-tone', highSet.has(perm) ? 'danger' : 'warn');
+              const permText = win?.__AGYPluginPermissionsUI?.formatPermissionLabel?.(perm, state.locale)
+                || (typeof require === 'function' ? (() => { try { return require('./plugin-permissions-ui').formatPermissionLabel(perm, state.locale); } catch { return perm; } })() : perm);
+              chip.textContent = highSet.has(perm) ? t('host.detail.addedPermHighRiskChip', { perm: permText }) : t('host.detail.addedPermChip', { perm: permText });
+              pRow.appendChild(chip);
+            }
+            diffInfo.appendChild(pRow);
+          }
+          diffBanner.appendChild(diffInfo);
+
+          const updBtnWrap = doc.createElement('div');
+          updBtnWrap.className = 'ag-plugin-actions';
+          if (hasBridge) {
+            const isUpd = state.manageBusyId === p.id && state.manageBusyAction === 'update';
+            const applyBtn = doc.createElement('button');
+            applyBtn.type = 'button';
+            applyBtn.className = 'ag-btn ag-btn-primary';
+            applyBtn.setAttribute('data-plugin-apply-update', p.id);
+            applyBtn.disabled = Boolean(state.manageBusyId);
+            const aLbl = doc.createElement('span');
+            aLbl.textContent = isUpd ? t('host.market.updating') : t('host.updateCenter.updateNow');
+            applyBtn.appendChild(aLbl);
+            applyBtn.addEventListener('click', () => applyUpdatesFromUi([p.id]));
+            updBtnWrap.appendChild(applyBtn);
+          }
+          diffBanner.appendChild(updBtnWrap);
+          updCard.appendChild(diffBanner);
+        }
+        if (hasPendingUpdConfirm) {
+          renderUpdateConfirmBox(updCard);
+        }
+        updSection.appendChild(updCard);
+        body.appendChild(updSection);
+      }
+
+      // 4. 第一屏核心：声明式配置表单区（如果有顶栏图标，先放「固定到顶栏」开关）
+      if (p.hasTopbarUnits) {
+        const pinCard = doc.createElement('div');
+        pinCard.className = 'settings-card-box';
+        const pinRow = doc.createElement('div');
+        pinRow.className = 'settings-pref-row';
+        const pinInfo = doc.createElement('div');
+        pinInfo.className = 'ag-sv-row-info';
+        const pinTitle = doc.createElement('span');
+        pinTitle.className = 'ag-sv-row-title';
+        pinTitle.textContent = t('host.detail.pinTopbarTitle');
+        pinInfo.appendChild(pinTitle);
+        const pinned = isPluginPinned(p.id);
+        const pinBtn = doc.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.className = 'ag-btn';
+        pinBtn.setAttribute('data-plugin-pin', p.id);
+        pinBtn.setAttribute('data-pinned', pinned ? 'true' : 'false');
+        pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+        pinBtn.appendChild(createIconEl(pinned ? 'pinFilled' : 'pin'));
+        const pinLbl = doc.createElement('span');
+        pinLbl.textContent = pinned ? t('host.detail.pinnedLabel') : t('host.detail.inMenuLabel');
+        pinBtn.appendChild(pinLbl);
+        pinBtn.addEventListener('click', () => setPluginPinned(p.id, !pinned));
+        pinRow.appendChild(pinInfo);
+        pinRow.appendChild(pinBtn);
+        pinCard.appendChild(pinRow);
+        body.appendChild(pinCard);
+      }
+
       const schema = p.settingsSchema;
       const formSection = createSectionBlock(
         schema?.title ? pickLocaleText(schema.title, t('host.settings.pluginConfig')) : t('host.settings.pluginConfig')
@@ -13940,14 +12489,16 @@
       };
 
       if (fields.length === 0) {
-        const formCard = doc.createElement('div');
-        formCard.className = 'settings-card-box';
-        formCard.id = 'agy-plugin-detail-form';
-        const emptyMsg = doc.createElement('div');
-        emptyMsg.className = 'ag-sv-empty';
-        emptyMsg.textContent = t('host.settings.noDeclaredFields');
-        formCard.appendChild(emptyMsg);
-        formSection.appendChild(formCard);
+        if (!p.hasNative && !p.nativeInfo?.hasNative) {
+          const formCard = doc.createElement('div');
+          formCard.className = 'settings-card-box';
+          formCard.id = 'agy-plugin-detail-form';
+          const emptyMsg = doc.createElement('div');
+          emptyMsg.className = 'ag-sv-empty';
+          emptyMsg.textContent = t('host.settings.noDeclaredFields');
+          formCard.appendChild(emptyMsg);
+          formSection.appendChild(formCard);
+        }
       } else if (visibleFields.length === 0) {
         const formCard = doc.createElement('div');
         formCard.className = 'settings-card-box';
@@ -17462,7 +16013,9 @@
           formSection.appendChild(formGroups);
         }
       }
-      body.appendChild(formSection);
+      if (formSection.children.length > 1) {
+        body.appendChild(formSection);
+      }
 
       // 4. 声明式 Action 按钮区
       const schemaActions = (Array.isArray(schema?.actions) ? schema.actions : [])
@@ -17544,12 +16097,248 @@
         actSection.appendChild(actCard);
         body.appendChild(actSection);
       }
+
+      // 5. 按需：原生能力紧凑开关区
+      if (p.hasNative || p.nativeInfo?.hasNative) {
+        const nativeInfo = p.nativeInfo || {};
+        const declared = nativeInfo.declared || {};
+        const nativeCfg = nativeInfo.config || {};
+        const rulesBackups = Array.isArray(nativeInfo.rulesBackups) ? nativeInfo.rulesBackups : [];
+        const nativeSection = createSectionBlock(t('host.native.sectionTitle'));
+        const nativeCard = doc.createElement('div');
+        nativeCard.className = 'settings-card-box';
+        nativeCard.id = 'agy-native-injection-card';
+
+        const kindDefs = [
+          { key: 'rules', title: t('host.native.rulesTitle') },
+          { key: 'skills', title: t('host.native.skillsTitle') },
+          { key: 'mcp', title: t('host.native.mcpTitle') },
+          { key: 'hooks', title: t('host.native.hooksTitle') }
+        ];
+
+        for (const def of kindDefs) {
+          const items = Array.isArray(declared[def.key]) ? declared[def.key] : [];
+          if (items.length === 0) continue;
+
+          const kRow = doc.createElement('div');
+          kRow.className = 'settings-pref-row';
+          const kInfo = doc.createElement('div');
+          kInfo.className = 'ag-sv-row-info';
+          const kTitle = doc.createElement('span');
+          kTitle.className = 'ag-sv-row-title';
+          kTitle.textContent = def.title;
+          const kDesc = doc.createElement('span');
+          kDesc.className = 'ag-sv-row-desc';
+          kDesc.textContent = items.join(', ');
+          kInfo.appendChild(kTitle);
+          kInfo.appendChild(kDesc);
+
+          const kActions = doc.createElement('div');
+          kActions.className = 'ag-plugin-actions';
+          if (def.key === 'rules' && rulesBackups.length > 0) {
+            const rbBtn = doc.createElement('button');
+            rbBtn.type = 'button';
+            rbBtn.className = 'ag-btn';
+            rbBtn.textContent = t('host.native.rollbackRulesBtn');
+            rbBtn.setAttribute('data-native-rules-rollback', p.id);
+            rbBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
+            rbBtn.addEventListener('click', () => {
+              void runManageAction(p.id, t('host.native.rollingBackRules'), async () => {
+                const res = await hostBridgePost('/host/plugins/native/rules/rollback', { pluginId: p.id });
+                applyManagePayload(res);
+                state.manageToast = {
+                  tone: res?.ok ? 'info' : 'warn',
+                  spinning: false,
+                  text: res?.ok
+                    ? (res.existedBefore ? t('host.native.rulesRestored') : t('host.native.rulesRemoved'))
+                    : (res?.error || t('host.native.noRulesBackup'))
+                };
+              });
+            });
+            kActions.appendChild(rbBtn);
+          }
+
+          const kToggleWrap = doc.createElement('label');
+          kToggleWrap.className = 'ag-toggle-label';
+          const kToggle = doc.createElement('input');
+          kToggle.type = 'checkbox';
+          kToggle.checked = Boolean(nativeCfg[def.key]);
+          kToggle.disabled = Boolean(state.manageBusyId) || !hasBridge;
+          kToggle.setAttribute('data-native-toggle', `${p.id}:${def.key}`);
+          kToggle.setAttribute('aria-label', `${def.title} (${p.displayName || p.id})`);
+          kToggle.addEventListener('change', () => {
+            const want = Boolean(kToggle.checked);
+            void runManageAction(p.id, want ? t('host.native.enablingKind', { title: def.title }) : t('host.native.disablingKind', { title: def.title }), async () => {
+              const res = await hostBridgePost('/host/plugins/native/config', {
+                pluginId: p.id,
+                config: { [def.key]: want }
+              });
+              applyManagePayload(res);
+              const backupTip = (def.key === 'rules' && want && res?.nativeSync?.rulesBackup?.created)
+                ? t('host.native.backupCreated')
+                : '';
+              state.manageToast = {
+                tone: 'info',
+                spinning: false,
+                text: want ? t('host.native.enabledKind', { title: def.title, backup: backupTip }) : t('host.native.disabledKind', { title: def.title })
+              };
+            });
+          });
+          kToggleWrap.appendChild(kToggle);
+          kActions.appendChild(kToggleWrap);
+          kRow.appendChild(kInfo);
+          kRow.appendChild(kActions);
+          nativeCard.appendChild(kRow);
+        }
+
+        if (nativeCard.children.length > 0) {
+          nativeSection.appendChild(nativeCard);
+          body.appendChild(nativeSection);
+        }
+      }
+
+      // 6. 底部默认折叠区：详情与权限
+      const permCount = Array.isArray(p.permissions) ? p.permissions.length : 0;
+      const trustShort = tLevel === 'T0'
+        ? t('host.market.trust.T0')
+        : (tLevel === 'T1' ? t('host.market.trust.T1') : t('host.market.trust.T2'));
+      const metaCard = doc.createElement('div');
+      metaCard.className = 'settings-card-box ag-disclosure';
+      metaCard.id = 'agy-detail-meta-card';
+
+      const metaTrigger = doc.createElement('button');
+      metaTrigger.type = 'button';
+      metaTrigger.id = 'agy-detail-meta-toggle';
+      metaTrigger.className = 'ag-disclosure-trigger';
+      metaTrigger.setAttribute('aria-expanded', state.detailMoreOpen ? 'true' : 'false');
+      const permSummaryPart = permCount > 0 ? ` · ${t('host.detail.permCountSummary', { count: permCount })}` : '';
+      metaTrigger.textContent = `${state.detailMoreOpen ? '▾' : '▸'} ${t('host.detail.moreTitle')} · v${p.version || '1.0.0'} · ${trustShort}${permSummaryPart}`;
+      metaTrigger.addEventListener('click', () => {
+        state.detailMoreOpen = !state.detailMoreOpen;
+        renderSettingsBody();
+      });
+      metaCard.appendChild(metaTrigger);
+
+      if (state.detailMoreOpen) {
+        const metaBody = doc.createElement('div');
+        metaBody.id = 'agy-detail-meta-body';
+        metaBody.className = 'ag-disclosure-body';
+
+        const sourceLabel = p.sourceKind === 'npm'
+          ? 'npm'
+          : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? t('host.detail.sourceKindLocal') : (p.sourceKind === 'bundled' ? t('host.detail.sourceKindBundled') : (p.sourceKind || t('host.detail.sourceKindUnknown'))))));
+
+        const srcRow = doc.createElement('div');
+        srcRow.className = 'settings-pref-row';
+        const srcTitle = doc.createElement('span');
+        srcTitle.className = 'ag-sv-row-title';
+        srcTitle.textContent = t('host.detail.sourceLabel');
+        const srcVal = doc.createElement('span');
+        srcVal.className = 'ag-sv-row-desc';
+        srcVal.textContent = p.sourceSpec ? `${sourceLabel} (${p.sourceSpec})` : sourceLabel;
+        srcRow.appendChild(srcTitle);
+        srcRow.appendChild(srcVal);
+        metaBody.appendChild(srcRow);
+
+        const healthRow = doc.createElement('div');
+        healthRow.className = 'settings-pref-row';
+        const healthTitle = doc.createElement('span');
+        healthTitle.className = 'ag-sv-row-title';
+        healthTitle.textContent = t('host.detail.statusLabel');
+        const healthVal = doc.createElement('span');
+        healthVal.id = 'agy-detail-health-summary';
+        healthVal.className = 'ag-sv-row-desc';
+        healthVal.textContent = p.enabled === false
+          ? t('host.detail.stateDisabled')
+          : (issue ? issue.statusLabel : t('host.detail.diagHealthyShort', { ms: metric.mountMs }));
+        healthRow.appendChild(healthTitle);
+        healthRow.appendChild(healthVal);
+        metaBody.appendChild(healthRow);
+
+        if (hasBridge && p.sourceKind !== 'memory') {
+          const pinUpdRow = doc.createElement('div');
+          pinUpdRow.className = 'settings-pref-row';
+          const pinUpdTitle = doc.createElement('span');
+          pinUpdTitle.className = 'ag-sv-row-title';
+          pinUpdTitle.textContent = t('host.detail.pinVersionShort');
+          const pinToggleWrap = doc.createElement('label');
+          pinToggleWrap.className = 'ag-toggle-label';
+          const pinToggle = doc.createElement('input');
+          pinToggle.type = 'checkbox';
+          pinToggle.checked = Boolean(p.pinned);
+          pinToggle.disabled = Boolean(state.manageBusyId);
+          pinToggle.setAttribute('data-plugin-pin-update', p.id);
+          pinToggle.setAttribute('aria-label', t('host.detail.pinVersionAria', { name: p.displayName || p.id }));
+          pinToggle.addEventListener('change', () => {
+            togglePluginPinFromUi(p.id, Boolean(pinToggle.checked));
+          });
+          pinToggleWrap.appendChild(pinToggle);
+          pinUpdRow.appendChild(pinUpdTitle);
+          pinUpdRow.appendChild(pinToggleWrap);
+          metaBody.appendChild(pinUpdRow);
+        }
+
+        if (permCount > 0) {
+          const permRow = doc.createElement('div');
+          permRow.className = 'settings-pref-row';
+          const permInfo = doc.createElement('div');
+          permInfo.className = 'ag-sv-row-info';
+          const permTitle = doc.createElement('span');
+          permTitle.className = 'ag-sv-row-title';
+          permTitle.textContent = t('host.detail.declaredPermsTitle');
+          const permTags = doc.createElement('div');
+          permTags.className = 'ag-channels-row';
+          for (const perm of p.permissions) {
+            const chip = doc.createElement('span');
+            chip.className = 'ag-chip';
+            chip.setAttribute('data-tone', 'muted');
+            const humanPerm = win?.__AGYPluginPermissionsUI?.formatPermissionLabel?.(perm, state.locale)
+              || (typeof require === 'function' ? (() => { try { return require('./plugin-permissions-ui').formatPermissionLabel(perm, state.locale); } catch { return perm; } })() : perm);
+            chip.textContent = humanPerm || perm;
+            chip.setAttribute('title', perm);
+            permTags.appendChild(chip);
+          }
+          permInfo.appendChild(permTitle);
+          permInfo.appendChild(permTags);
+          permRow.appendChild(permInfo);
+          metaBody.appendChild(permRow);
+        }
+
+        if (hasBridge) {
+          const expRow = doc.createElement('div');
+          expRow.className = 'settings-pref-row';
+          const expTitle = doc.createElement('span');
+          expTitle.className = 'ag-sv-row-title';
+          expTitle.textContent = t('host.detail.diagSectionTitle');
+          const diagExpBtn = doc.createElement('button');
+          diagExpBtn.type = 'button';
+          diagExpBtn.className = 'ag-btn';
+          diagExpBtn.setAttribute('data-diag-export-plugin', p.id);
+          diagExpBtn.disabled = Boolean(state.manageBusyId);
+          diagExpBtn.textContent = t('host.detail.diagExportBtn');
+          diagExpBtn.addEventListener('click', () => {
+            void runManageAction('__diag_export__', t('host.detail.diagExportingToast'), async () => {
+              const res = await hostBridgePost('/host/diagnostics/export', {});
+              const outPath = res?.path || 'agy-daddy-diagnostic-bundle.json';
+              state.diagnosticsExportInfo = { path: outPath, timestamp: Date.now() };
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.diagExportedToast', { path: outPath }) };
+            });
+          });
+          expRow.appendChild(expTitle);
+          expRow.appendChild(diagExpBtn);
+          metaBody.appendChild(expRow);
+        }
+
+        metaCard.appendChild(metaBody);
+      }
+
+      body.appendChild(metaCard);
     }
 
     async function fetchNotificationsState() {
       if (!hasBridgeAvailable()) return null;
       state.notificationsLoading = true;
-      if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+      if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'settings') {
         renderSettingsBody();
       }
       try {
@@ -17569,7 +16358,7 @@
         return null;
       } finally {
         state.notificationsLoading = false;
-        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'settings') {
           renderSettingsBody();
         }
       }
@@ -17600,7 +16389,7 @@
         return null;
       } finally {
         if (cid) state.notificationsBusyChannelId = null;
-        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'settings') {
           renderSettingsBody();
         }
       }
@@ -17641,7 +16430,7 @@
         return null;
       } finally {
         state.notificationsTestingChannelId = null;
-        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'settings') {
           renderSettingsBody();
         }
       }
@@ -17666,11 +16455,21 @@
         testingChannelId: state.notificationsTestingChannelId,
         testResults: state.notificationsTestResults,
         drafts: state.notificationsDrafts,
+        expandedChannelId: state.notificationsExpandedChannelId,
+        logsOpen: state.notificationsLogsOpen,
         searchQuery: state.settingsSearchQuery,
         locale: state.locale,
         handlers: {
           onRefresh: () => { void fetchNotificationsState(); },
           onRender: () => { renderSettingsBody(); },
+          onToggleExpandChannel: (channelId) => {
+            state.notificationsExpandedChannelId = state.notificationsExpandedChannelId === channelId ? null : channelId;
+            renderSettingsBody();
+          },
+          onToggleLogs: () => {
+            state.notificationsLogsOpen = !state.notificationsLogsOpen;
+            renderSettingsBody();
+          },
           onSaveGlobal: (patch) => { void saveNotificationsConfig(patch); },
           onSaveChannel: (channelId, draft) => {
             void saveNotificationsConfig({
@@ -17686,17 +16485,9 @@
       });
     }
 
-    function renderAppearanceTab(body) {
+    function renderSettingsTab(body, opts = {}) {
+      const hasBridge = hasBridgeAvailable();
       const queryLower = state.settingsSearchQuery.trim().toLowerCase();
-
-      // 1. 入口与原生设置集成
-      const entrySection = createSectionBlock(
-        t('host.appearance.entrySectionTitle'),
-        t('host.appearance.entrySectionDesc')
-      );
-      const entryCard = doc.createElement('div');
-      entryCard.className = 'settings-card-box';
-      entryCard.id = 'agy-entry-settings-card';
 
       const warnIfBothDisabled = () => {
         if (state.hostSettings.showTopbarEntry === false && state.hostSettings.injectNativeSettings === false) {
@@ -17708,344 +16499,15 @@
         }
       };
 
-      const topbarEntryRow = doc.createElement('div');
-      topbarEntryRow.className = 'settings-pref-row';
-      const topbarEntryInfo = doc.createElement('div');
-      topbarEntryInfo.className = 'ag-sv-row-info';
-      const topbarEntryLbl = doc.createElement('span');
-      topbarEntryLbl.className = 'ag-sv-row-title';
-      topbarEntryLbl.textContent = t('host.appearance.showTopbarTitle');
-      const topbarEntryDesc = doc.createElement('span');
-      topbarEntryDesc.className = 'ag-sv-row-desc';
-      topbarEntryDesc.textContent = t('host.appearance.showTopbarDesc');
-      topbarEntryInfo.appendChild(topbarEntryLbl);
-      topbarEntryInfo.appendChild(topbarEntryDesc);
-
-      const topbarEntryToggleWrap = doc.createElement('label');
-      topbarEntryToggleWrap.className = 'ag-toggle-label';
-      const topbarEntryInput = doc.createElement('input');
-      topbarEntryInput.type = 'checkbox';
-      topbarEntryInput.id = 'agy-show-topbar-entry';
-      topbarEntryInput.checked = state.hostSettings.showTopbarEntry !== false;
-      topbarEntryInput.setAttribute('data-host-setting', 'showTopbarEntry');
-      topbarEntryInput.setAttribute('aria-label', t('host.appearance.showTopbarTitle'));
-      topbarEntryInput.addEventListener('change', () => {
-        const nextVal = Boolean(topbarEntryInput.checked);
-        state.hostSettings.showTopbarEntry = nextVal;
-        syncTopbarEntryVisibility();
-        warnIfBothDisabled();
-        void persistHostSettings({ showTopbarEntry: nextVal });
-        renderSettingsBody();
-      });
-      topbarEntryToggleWrap.appendChild(topbarEntryInput);
-      topbarEntryRow.appendChild(topbarEntryInfo);
-      topbarEntryRow.appendChild(topbarEntryToggleWrap);
-      entryCard.appendChild(topbarEntryRow);
-
-      const showTrayRow = doc.createElement('div');
-      showTrayRow.className = 'settings-pref-row';
-      const showTrayInfo = doc.createElement('div');
-      showTrayInfo.className = 'ag-sv-row-info';
-      const showTrayLbl = doc.createElement('span');
-      showTrayLbl.className = 'ag-sv-row-title';
-      showTrayLbl.textContent = t('host.appearance.showTrayTitle');
-      const showTrayDesc = doc.createElement('span');
-      showTrayDesc.className = 'ag-sv-row-desc';
-      showTrayDesc.textContent = t('host.appearance.showTrayDesc');
-      showTrayInfo.appendChild(showTrayLbl);
-      showTrayInfo.appendChild(showTrayDesc);
-
-      const showTrayToggleWrap = doc.createElement('label');
-      showTrayToggleWrap.className = 'ag-toggle-label';
-      const showTrayInput = doc.createElement('input');
-      showTrayInput.type = 'checkbox';
-      showTrayInput.id = 'agy-show-tray-icon';
-      showTrayInput.checked = state.hostSettings.hideTrayIcon !== true;
-      showTrayInput.setAttribute('data-host-setting', 'showTrayIcon');
-      showTrayInput.setAttribute('aria-label', t('host.appearance.showTrayTitle'));
-      showTrayInput.addEventListener('change', () => {
-        const nextShow = Boolean(showTrayInput.checked);
-        const nextHide = !nextShow;
-        state.hostSettings.hideTrayIcon = nextHide;
-        void persistHostSettings({ hideTrayIcon: nextHide });
-        renderSettingsBody();
-      });
-      showTrayToggleWrap.appendChild(showTrayInput);
-      showTrayRow.appendChild(showTrayInfo);
-      showTrayRow.appendChild(showTrayToggleWrap);
-      entryCard.appendChild(showTrayRow);
-
-      const nativeRow = doc.createElement('div');
-      nativeRow.className = 'settings-pref-row';
-      const nativeInfo = doc.createElement('div');
-      nativeInfo.className = 'ag-sv-row-info';
-      const nativeLbl = doc.createElement('span');
-      nativeLbl.className = 'ag-sv-row-title';
-      nativeLbl.textContent = t('host.appearance.nativeSettingsTitle');
-      const nativeDesc = doc.createElement('span');
-      nativeDesc.className = 'ag-sv-row-desc';
-      nativeDesc.textContent = t('host.appearance.nativeSettingsDesc');
-      nativeInfo.appendChild(nativeLbl);
-      nativeInfo.appendChild(nativeDesc);
-
-      const nativeToggleWrap = doc.createElement('label');
-      nativeToggleWrap.className = 'ag-toggle-label';
-      const nativeInput = doc.createElement('input');
-      nativeInput.type = 'checkbox';
-      nativeInput.id = 'agy-inject-native-settings';
-      nativeInput.checked = state.hostSettings.injectNativeSettings !== false;
-      nativeInput.setAttribute('data-host-setting', 'injectNativeSettings');
-      nativeInput.setAttribute('aria-label', t('host.appearance.nativeSettingsTitle'));
-      nativeInput.addEventListener('change', () => {
-        const nextVal = Boolean(nativeInput.checked);
-        const wasNative = state.settingsMode === 'native';
-        state.hostSettings.injectNativeSettings = nextVal;
-        if (!nextVal) {
-          teardownNativeSettingsMount();
-          if (wasNative) {
-            openFallbackModal();
-          }
-        } else {
-          syncNativeSettingsIntegration();
-        }
-        warnIfBothDisabled();
-        void persistHostSettings({ injectNativeSettings: nextVal });
-        renderSettingsBody();
-      });
-      nativeToggleWrap.appendChild(nativeInput);
-      nativeRow.appendChild(nativeInfo);
-      nativeRow.appendChild(nativeToggleWrap);
-      entryCard.appendChild(nativeRow);
-
-      const nativeI18nRow = doc.createElement('div');
-      nativeI18nRow.className = 'settings-pref-row';
-      const nativeI18nInfo = doc.createElement('div');
-      nativeI18nInfo.className = 'ag-sv-row-info';
-      const nativeI18nLbl = doc.createElement('span');
-      nativeI18nLbl.className = 'ag-sv-row-title';
-      nativeI18nLbl.textContent = t('host.appearance.nativeI18nTitle');
-      const nativeI18nDesc = doc.createElement('span');
-      nativeI18nDesc.className = 'ag-sv-row-desc';
-      nativeI18nDesc.textContent = t('host.appearance.nativeI18nDesc');
-      nativeI18nInfo.appendChild(nativeI18nLbl);
-      nativeI18nInfo.appendChild(nativeI18nDesc);
-      const nativeI18nToggleWrap = doc.createElement('label');
-      nativeI18nToggleWrap.className = 'ag-toggle-label';
-      const nativeI18nInput = doc.createElement('input');
-      nativeI18nInput.type = 'checkbox';
-      nativeI18nInput.id = 'agy-enable-native-i18n';
-      nativeI18nInput.checked = state.hostSettings.enableNativeI18n !== false;
-      nativeI18nInput.setAttribute('data-host-setting', 'enableNativeI18n');
-      nativeI18nInput.setAttribute('aria-label', t('host.appearance.nativeI18nTitle'));
-      nativeI18nInput.addEventListener('change', () => {
-        void api.updateHostSettings({ enableNativeI18n: Boolean(nativeI18nInput.checked) });
-      });
-      nativeI18nToggleWrap.appendChild(nativeI18nInput);
-      nativeI18nRow.appendChild(nativeI18nInfo);
-      nativeI18nRow.appendChild(nativeI18nToggleWrap);
-      entryCard.appendChild(nativeI18nRow);
-
-      const autoNativeRow = doc.createElement('div');
-      autoNativeRow.className = 'settings-pref-row';
-      const autoNativeInfo = doc.createElement('div');
-      autoNativeInfo.className = 'ag-sv-row-info';
-      const autoNativeLbl = doc.createElement('span');
-      autoNativeLbl.className = 'ag-sv-row-title';
-      autoNativeLbl.textContent = t('host.appearance.autoNativeTitle');
-      const autoNativeDesc = doc.createElement('span');
-      autoNativeDesc.className = 'ag-sv-row-desc';
-      autoNativeDesc.textContent = t('host.appearance.autoNativeDesc');
-      autoNativeInfo.appendChild(autoNativeLbl);
-      autoNativeInfo.appendChild(autoNativeDesc);
-
-      const autoNativeToggleWrap = doc.createElement('label');
-      autoNativeToggleWrap.className = 'ag-toggle-label';
-      const autoNativeInput = doc.createElement('input');
-      autoNativeInput.type = 'checkbox';
-      autoNativeInput.id = 'agy-auto-sync-native';
-      autoNativeInput.checked = state.hostSettings.autoSyncNativeOnInstall !== false;
-      autoNativeInput.setAttribute('data-host-setting', 'autoSyncNativeOnInstall');
-      autoNativeInput.setAttribute('aria-label', t('host.appearance.autoNativeTitle'));
-      autoNativeInput.addEventListener('change', () => {
-        const nextVal = Boolean(autoNativeInput.checked);
-        state.hostSettings.autoSyncNativeOnInstall = nextVal;
-        void persistHostSettings({ autoSyncNativeOnInstall: nextVal });
-        renderSettingsBody();
-      });
-      autoNativeToggleWrap.appendChild(autoNativeInput);
-      autoNativeRow.appendChild(autoNativeInfo);
-      autoNativeRow.appendChild(autoNativeToggleWrap);
-      entryCard.appendChild(autoNativeRow);
-
-      const targetAppRow = doc.createElement('div');
-      targetAppRow.className = 'settings-pref-row';
-      targetAppRow.id = 'agy-target-app-path-row';
-      targetAppRow.style.flexDirection = 'column';
-      targetAppRow.style.alignItems = 'stretch';
-      targetAppRow.style.justifyContent = 'flex-start';
-      targetAppRow.style.gap = '8px';
-
-      const targetAppInfo = doc.createElement('div');
-      targetAppInfo.className = 'ag-sv-row-info';
-      targetAppInfo.style.flex = '0 0 auto';
-      const targetAppLbl = doc.createElement('span');
-      targetAppLbl.className = 'ag-sv-row-title';
-      targetAppLbl.textContent = t('host.appearance.targetAppTitle');
-      const targetAppDesc = doc.createElement('span');
-      targetAppDesc.className = 'ag-sv-row-desc';
-      targetAppDesc.textContent = t('host.appearance.targetAppDesc');
-      const targetAppSourceEl = doc.createElement('span');
-      targetAppSourceEl.id = 'agy-target-app-path-source';
-      targetAppSourceEl.className = 'ag-sv-row-desc';
-      const TARGET_SOURCE_LABELS = {
-        cli: 'CLI --app-path',
-        env: t('host.appearance.targetSourceEnv'),
-        settings: t('host.appearance.targetSourceSettings'),
-        auto: t('host.appearance.targetSourceAuto')
-      };
-      const curSource = state.hostSettings.targetAppPathSource || (state.hostSettings.targetAppPath ? 'settings' : 'auto');
-      const curEffective = state.hostSettings.targetAppPathEffective || state.hostSettings.targetAppPath || '';
-      const formattedPath = curEffective
-        ? (isEnLocale() ? ` (${curEffective})` : `（${curEffective}）`)
-        : '';
-      targetAppSourceEl.textContent = t('host.appearance.targetSourceActive', {
-        source: TARGET_SOURCE_LABELS[curSource] || curSource,
-        path: formattedPath
-      });
-      targetAppInfo.appendChild(targetAppLbl);
-      targetAppInfo.appendChild(targetAppDesc);
-      targetAppInfo.appendChild(targetAppSourceEl);
-
-      const targetAppCtrl = doc.createElement('div');
-      targetAppCtrl.className = 'ag-update-registry-row';
-      targetAppCtrl.style.display = 'flex';
-      targetAppCtrl.style.gap = '8px';
-      targetAppCtrl.style.alignItems = 'center';
-      targetAppCtrl.style.flexWrap = 'wrap';
-
-      const targetAppInput = doc.createElement('input');
-      targetAppInput.type = 'text';
-      targetAppInput.id = 'agy-target-app-path-input';
-      targetAppInput.className = 'settings-input';
-      targetAppInput.style.flex = '1 1 260px';
-      targetAppInput.style.minWidth = '0';
-      targetAppInput.placeholder = t('host.appearance.targetAppPlaceholder');
-      targetAppInput.setAttribute('aria-label', t('host.appearance.targetAppTitle'));
-      targetAppInput.setAttribute('data-host-setting', 'targetAppPath');
-      targetAppInput.value = state.targetAppPathDraft !== null
-        ? state.targetAppPathDraft
-        : (state.hostSettings.targetAppPath || '');
-      targetAppInput.addEventListener('input', () => {
-        state.targetAppPathDraft = targetAppInput.value;
-        if (state.targetAppPathError) state.targetAppPathError = '';
-      });
-
-      const validateTargetAppDraftClient = (raw) => {
-        const s = String(raw || '');
-        if (s.includes('\0')) return t('host.appearance.targetAppNullByteErr');
-        const trimmed = s.trim();
-        if (!trimmed) return '';
-        if (!(trimmed.startsWith('/') || trimmed.startsWith('~/') || trimmed.startsWith('~\\') || /^[A-Za-z]:[\\/]/.test(trimmed))) {
-          return t('host.appearance.targetAppAbsPathErr');
-        }
-        return '';
-      };
-
-      const saveTargetAppPath = async () => {
-        const raw = targetAppInput.value;
-        const clientErr = validateTargetAppDraftClient(raw);
-        if (clientErr) {
-          state.targetAppPathError = clientErr;
-          renderSettingsBody();
-          return;
-        }
-        const trimmed = String(raw || '').trim();
-        const res = await persistHostSettings({ targetAppPath: trimmed });
-        if (!res || res.ok === false) {
-          state.targetAppPathError = res?.error || t('host.appearance.targetAppValidateErr');
-          renderSettingsBody();
-          return;
-        }
-        state.targetAppPathDraft = null;
-        state.targetAppPathError = '';
-        state.manageToast = {
-          tone: 'info',
-          spinning: false,
-          text: trimmed
-            ? t('host.appearance.targetAppSaved', { path: trimmed })
-            : t('host.appearance.targetAppReset')
-        };
-        renderSettingsBody();
-      };
-
-      targetAppInput.addEventListener('keydown', (e) => {
-        if (e?.key === 'Enter') {
-          void saveTargetAppPath();
-        }
-      });
-
-      const saveTargetAppBtn = doc.createElement('button');
-      saveTargetAppBtn.type = 'button';
-      saveTargetAppBtn.id = 'agy-target-app-path-save-btn';
-      saveTargetAppBtn.className = 'ag-btn';
-      saveTargetAppBtn.textContent = t('host.common.save');
-      saveTargetAppBtn.addEventListener('click', () => {
-        void saveTargetAppPath();
-      });
-
-      const resetTargetAppBtn = doc.createElement('button');
-      resetTargetAppBtn.type = 'button';
-      resetTargetAppBtn.id = 'agy-target-app-path-reset-btn';
-      resetTargetAppBtn.className = 'ag-btn';
-      resetTargetAppBtn.textContent = t('host.field.resetDefault');
-      resetTargetAppBtn.disabled = !state.hostSettings.targetAppPath && !state.targetAppPathDraft && !state.targetAppPathError;
-      resetTargetAppBtn.addEventListener('click', async () => {
-        state.targetAppPathDraft = '';
-        state.targetAppPathError = '';
-        const res = await persistHostSettings({ targetAppPath: '' });
-        if (res && res.ok !== false) {
-          state.targetAppPathDraft = null;
-          state.manageToast = {
-            tone: 'info',
-            spinning: false,
-            text: t('host.appearance.targetAppReset')
-          };
-        }
-        renderSettingsBody();
-      });
-
-      targetAppCtrl.appendChild(targetAppInput);
-      targetAppCtrl.appendChild(saveTargetAppBtn);
-      targetAppCtrl.appendChild(resetTargetAppBtn);
-
-      targetAppRow.appendChild(targetAppInfo);
-      targetAppRow.appendChild(targetAppCtrl);
-
-      if (state.targetAppPathError) {
-        const errEl = doc.createElement('div');
-        errEl.id = 'agy-target-app-path-error';
-        errEl.className = 'ag-sv-row-desc';
-        errEl.style.color = 'var(--ag-danger, #dc2626)';
-        errEl.textContent = state.targetAppPathError;
-        targetAppRow.appendChild(errEl);
-      }
-
-      entryCard.appendChild(targetAppRow);
-
-      entrySection.appendChild(entryCard);
-      body.appendChild(entrySection);
-
-      // 2. 顶栏胶囊布局（胶囊顺序 + 顶栏显示胶囊上限）
-      const layoutSection = createSectionBlock(
-        t('host.appearance.topbarSectionTitle'),
-        t('host.appearance.topbarSectionDesc')
-      );
-      const layoutCard = doc.createElement('div');
-      layoutCard.className = 'settings-card-box';
-      layoutCard.id = 'agy-topbar-layout-card';
+      // 1. 界面卡片（顶栏图标数量与排序 + 常用入口开关）
+      const uiSection = createSectionBlock(t('host.settingsPage.uiSectionTitle'));
+      const uiCard = doc.createElement('div');
+      uiCard.className = 'settings-card-box';
+      uiCard.id = 'agy-entry-settings-card';
 
       const maxRow = doc.createElement('div');
       maxRow.className = 'settings-pref-row';
+      maxRow.id = 'agy-topbar-layout-card';
       const maxInfo = doc.createElement('div');
       maxInfo.className = 'ag-sv-row-info';
       const maxLbl = doc.createElement('span');
@@ -18074,7 +16536,7 @@
       });
       maxRow.appendChild(maxInfo);
       maxRow.appendChild(maxInput);
-      layoutCard.appendChild(maxRow);
+      uiCard.appendChild(maxRow);
 
       const orderedUnits = getOrderedUnits();
       const visibleUnits = queryLower
@@ -18106,28 +16568,15 @@
 
           const info = doc.createElement('div');
           info.className = 'ag-sv-row-info';
-          const titleLine = doc.createElement('div');
-          titleLine.className = 'ag-plugin-info';
           const lbl = doc.createElement('span');
           lbl.className = 'ag-plugin-name';
           lbl.textContent = unitDisplayName;
-          const pinned = isUnitPinned(u.pluginId, u.id);
-          const stateChip = doc.createElement('span');
-          stateChip.className = 'ag-chip';
-          stateChip.setAttribute('data-tone', !pinned || u.inOverflow ? 'muted' : 'accent');
-          stateChip.textContent = !pinned ? t('host.appearance.unitUnpinned') : (u.inOverflow ? t('host.appearance.unitOverflow') : t('host.appearance.unitVisible'));
-          titleLine.appendChild(lbl);
-          titleLine.appendChild(stateChip);
-          const pidSpan = doc.createElement('span');
-          pidSpan.className = 'ag-sv-row-desc';
-          pidSpan.textContent = u.pluginId;
-          info.appendChild(titleLine);
-          info.appendChild(pidSpan);
+          info.appendChild(lbl);
           row.appendChild(info);
 
           const ctrls = doc.createElement('div');
           ctrls.className = 'ag-plugin-actions';
-
+          const pinned = isUnitPinned(u.pluginId, u.id);
           const pinBtn = doc.createElement('button');
           pinBtn.type = 'button';
           pinBtn.className = 'ag-pin-btn';
@@ -18164,61 +16613,838 @@
         });
         applyPendingFlipAndFocus(orderList, topbarListKey);
       }
-      layoutCard.appendChild(orderList);
-      layoutSection.appendChild(layoutCard);
-      body.appendChild(layoutSection);
+      uiCard.appendChild(orderList);
 
-      // 2. 版本与宿主环境
-      const verSection = createSectionBlock(t('host.appearance.aboutSectionTitle'));
-      const verCard = doc.createElement('div');
-      verCard.className = 'settings-card-box';
-      verCard.id = 'agy-general-settings-card';
+      // 右上角设置图标
+      const topbarEntryRow = doc.createElement('div');
+      topbarEntryRow.className = 'settings-pref-row';
+      const topbarEntryInfo = doc.createElement('div');
+      topbarEntryInfo.className = 'ag-sv-row-info';
+      const topbarEntryLbl = doc.createElement('span');
+      topbarEntryLbl.className = 'ag-sv-row-title';
+      topbarEntryLbl.textContent = t('host.appearance.showTopbarTitle');
+      topbarEntryInfo.appendChild(topbarEntryLbl);
+      const topbarEntryToggleWrap = doc.createElement('label');
+      topbarEntryToggleWrap.className = 'ag-toggle-label';
+      const topbarEntryInput = doc.createElement('input');
+      topbarEntryInput.type = 'checkbox';
+      topbarEntryInput.id = 'agy-show-topbar-entry';
+      topbarEntryInput.checked = state.hostSettings.showTopbarEntry !== false;
+      topbarEntryInput.setAttribute('data-host-setting', 'showTopbarEntry');
+      topbarEntryInput.setAttribute('aria-label', t('host.appearance.showTopbarTitle'));
+      topbarEntryInput.addEventListener('change', () => {
+        const nextVal = Boolean(topbarEntryInput.checked);
+        state.hostSettings.showTopbarEntry = nextVal;
+        syncTopbarEntryVisibility();
+        warnIfBothDisabled();
+        void persistHostSettings({ showTopbarEntry: nextVal });
+        renderSettingsBody();
+      });
+      topbarEntryToggleWrap.appendChild(topbarEntryInput);
+      topbarEntryRow.appendChild(topbarEntryInfo);
+      topbarEntryRow.appendChild(topbarEntryToggleWrap);
+      uiCard.appendChild(topbarEntryRow);
 
-      const verRow = doc.createElement('div');
-      verRow.className = 'settings-pref-row';
-      const verInfo = doc.createElement('div');
-      verInfo.className = 'ag-sv-row-info';
-      const vTitle = doc.createElement('span');
-      vTitle.className = 'ag-sv-row-title';
-      vTitle.textContent = t('host.appearance.hostTitle');
-      const vBody = doc.createElement('span');
-      vBody.className = 'ag-sv-row-desc';
-      vBody.textContent = state.updateInfo?.hasUpdate
-        ? t('host.appearance.versionUpdateAvailable', { latest: state.updateInfo.latestVersion, current: state.updateInfo.currentVersion, agVersion: state.antigravityVersion })
-        : t('host.appearance.versionCurrent', { current: HOST_VERSION, agVersion: state.antigravityVersion });
-      verInfo.appendChild(vTitle);
-      verInfo.appendChild(vBody);
+      // 菜单栏图标
+      const showTrayRow = doc.createElement('div');
+      showTrayRow.className = 'settings-pref-row';
+      const showTrayInfo = doc.createElement('div');
+      showTrayInfo.className = 'ag-sv-row-info';
+      const showTrayLbl = doc.createElement('span');
+      showTrayLbl.className = 'ag-sv-row-title';
+      showTrayLbl.textContent = t('host.appearance.showTrayTitle');
+      showTrayInfo.appendChild(showTrayLbl);
+      const showTrayToggleWrap = doc.createElement('label');
+      showTrayToggleWrap.className = 'ag-toggle-label';
+      const showTrayInput = doc.createElement('input');
+      showTrayInput.type = 'checkbox';
+      showTrayInput.id = 'agy-show-tray-icon';
+      showTrayInput.checked = state.hostSettings.hideTrayIcon !== true;
+      showTrayInput.setAttribute('data-host-setting', 'showTrayIcon');
+      showTrayInput.setAttribute('aria-label', t('host.appearance.showTrayTitle'));
+      showTrayInput.addEventListener('change', () => {
+        const nextShow = Boolean(showTrayInput.checked);
+        const nextHide = !nextShow;
+        state.hostSettings.hideTrayIcon = nextHide;
+        void persistHostSettings({ hideTrayIcon: nextHide });
+        renderSettingsBody();
+      });
+      showTrayToggleWrap.appendChild(showTrayInput);
+      showTrayRow.appendChild(showTrayInfo);
+      showTrayRow.appendChild(showTrayToggleWrap);
+      uiCard.appendChild(showTrayRow);
 
-      const verActions = doc.createElement('div');
-      verActions.className = 'ag-plugin-actions';
+      // 跟随客户端语言
+      const nativeI18nRow = doc.createElement('div');
+      nativeI18nRow.className = 'settings-pref-row';
+      const nativeI18nInfo = doc.createElement('div');
+      nativeI18nInfo.className = 'ag-sv-row-info';
+      const nativeI18nLbl = doc.createElement('span');
+      nativeI18nLbl.className = 'ag-sv-row-title';
+      nativeI18nLbl.textContent = t('host.appearance.nativeI18nTitle');
+      const nativeI18nDesc = doc.createElement('span');
+      nativeI18nDesc.className = 'ag-sv-row-desc';
+      nativeI18nDesc.textContent = t('host.appearance.nativeI18nDesc');
+      nativeI18nInfo.appendChild(nativeI18nLbl);
+      nativeI18nInfo.appendChild(nativeI18nDesc);
+      const nativeI18nToggleWrap = doc.createElement('label');
+      nativeI18nToggleWrap.className = 'ag-toggle-label';
+      const nativeI18nInput = doc.createElement('input');
+      nativeI18nInput.type = 'checkbox';
+      nativeI18nInput.id = 'agy-enable-native-i18n';
+      nativeI18nInput.checked = state.hostSettings.enableNativeI18n !== false;
+      nativeI18nInput.setAttribute('data-host-setting', 'enableNativeI18n');
+      nativeI18nInput.setAttribute('aria-label', t('host.appearance.nativeI18nTitle'));
+      nativeI18nInput.addEventListener('change', () => {
+        void api.updateHostSettings({ enableNativeI18n: Boolean(nativeI18nInput.checked) });
+      });
+      nativeI18nToggleWrap.appendChild(nativeI18nInput);
+      nativeI18nRow.appendChild(nativeI18nInfo);
+      nativeI18nRow.appendChild(nativeI18nToggleWrap);
+      uiCard.appendChild(nativeI18nRow);
+
+      uiSection.appendChild(uiCard);
+      body.appendChild(uiSection);
+
+      // 2. 通知卡片
+      const notifySection = createSectionBlock(t('host.settingsPage.notifySectionTitle'));
+      renderNotificationsTab(notifySection);
+      body.appendChild(notifySection);
+
+      // 3. 更新卡片（极简 2 行）
+      const vm = getHostUpdateViewModel();
+      const { status, hostTarget, hostVersion } = vm;
+      const isChecking = state.manageBusyId === '__check_updates__' && state.manageBusyAction === 'check';
+      const isHostUpdating = state.manageBusyId === '__host_update__' && state.manageBusyAction === 'update';
+      const isHostRollingBack = state.manageBusyId === '__host_rollback__' && state.manageBusyAction === 'rollback';
+
+      const updSection = createSectionBlock(t('host.settingsPage.updateSectionTitle'));
+      const updCard = doc.createElement('div');
+      updCard.className = 'settings-card-box';
+      updCard.id = 'agy-host-update-card';
+
+      const updStatusRow = doc.createElement('div');
+      updStatusRow.className = 'settings-pref-row';
+      const updStatusInfo = doc.createElement('div');
+      updStatusInfo.className = 'ag-sv-row-info';
+      const updTitleRow = doc.createElement('div');
+      updTitleRow.className = 'ag-plugin-info';
+      const updTitleSpan = doc.createElement('span');
+      updTitleSpan.className = 'ag-sv-row-title';
+      updTitleSpan.textContent = 'Agy-Daddy';
+      updTitleRow.appendChild(updTitleSpan);
       const verChip = doc.createElement('span');
       verChip.className = 'ag-chip';
-      verChip.setAttribute('data-tone', state.updateInfo?.hasUpdate ? 'warn' : 'muted');
-      verChip.textContent = state.updateInfo?.hasUpdate ? t('host.appearance.hasUpdateChip', { version: state.updateInfo.latestVersion }) : t('host.appearance.upToDateChip');
-      verActions.appendChild(verChip);
+      verChip.setAttribute('data-tone', 'muted');
+      verChip.textContent = `v${hostVersion}`;
+      updTitleRow.appendChild(verChip);
+      updTitleRow.appendChild(createHostUpdateStatusChip(vm));
+      updStatusInfo.appendChild(updTitleRow);
+      updStatusRow.appendChild(updStatusInfo);
 
-      if (hasBridgeAvailable()) {
-        const goUpdBtn = doc.createElement('button');
-        goUpdBtn.type = 'button';
-        goUpdBtn.id = 'agy-general-check-updates-btn';
-        goUpdBtn.className = 'ag-btn';
-        goUpdBtn.textContent = t('host.appearance.manageUpdates');
-        goUpdBtn.addEventListener('click', () => {
-          state.activeSettingsTab = 'plugins';
-          state.selectedPluginId = null;
-          state.marketplaceOpen = false;
-          state.hostUpdateOpen = true;
-          renderSettingsBody();
-          void fetchUpdateStatus();
+      const hostActions = doc.createElement('div');
+      hostActions.className = 'ag-plugin-actions';
+      if (hasBridge) {
+        const checkBtn = doc.createElement('button');
+        checkBtn.type = 'button';
+        checkBtn.id = 'agy-check-updates-btn';
+        checkBtn.className = 'ag-btn';
+        checkBtn.disabled = Boolean(state.manageBusyId);
+        if (isChecking) {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          checkBtn.appendChild(sp);
+        } else {
+          checkBtn.appendChild(createIconEl('refresh'));
+        }
+        const chkLbl = doc.createElement('span');
+        chkLbl.textContent = isChecking ? t('host.common.checking') : t('host.common.checkUpdates');
+        checkBtn.appendChild(chkLbl);
+        checkBtn.addEventListener('click', () => {
+          checkUpdatesFromUi(['host'], '__check_updates__');
         });
-        verActions.appendChild(goUpdBtn);
+        hostActions.appendChild(checkBtn);
+      }
+      if (hasBridge && (hostTarget?.status === 'available' || hostTarget?.status === 'blocked')) {
+        const updHostBtn = doc.createElement('button');
+        updHostBtn.type = 'button';
+        updHostBtn.id = 'agy-host-update-btn';
+        updHostBtn.className = 'ag-btn ag-btn-primary';
+        updHostBtn.disabled = Boolean(state.manageBusyId);
+        if (isHostUpdating) {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          updHostBtn.appendChild(sp);
+        }
+        const uhLbl = doc.createElement('span');
+        uhLbl.textContent = isHostUpdating ? t('host.market.updating') : t('host.updateCenter.updateNow');
+        updHostBtn.appendChild(uhLbl);
+        updHostBtn.addEventListener('click', () => {
+          applyUpdatesFromUi(['host'], { busyId: '__host_update__' });
+        });
+        hostActions.appendChild(updHostBtn);
+      }
+      if (hasBridge && hostTarget?.hasRollback) {
+        const rbHostBtn = doc.createElement('button');
+        rbHostBtn.type = 'button';
+        rbHostBtn.id = 'agy-host-rollback-btn';
+        rbHostBtn.className = 'ag-btn';
+        rbHostBtn.disabled = Boolean(state.manageBusyId);
+        if (isHostRollingBack) {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          rbHostBtn.appendChild(sp);
+        }
+        const rbhLbl = doc.createElement('span');
+        rbhLbl.textContent = isHostRollingBack ? t('host.updateCenter.rollingBack') : t('host.updateCenter.rollbackHost');
+        rbHostBtn.appendChild(rbhLbl);
+        rbHostBtn.addEventListener('click', () => {
+          rollbackUpdateFromUi('host');
+        });
+        hostActions.appendChild(rbHostBtn);
+      }
+      if (isSafeExternalUrl(hostTarget?.releaseNotesUrl)) {
+        const notesLink = doc.createElement('a');
+        notesLink.className = 'ag-update-link';
+        notesLink.href = hostTarget.releaseNotesUrl;
+        notesLink.target = '_blank';
+        notesLink.rel = 'noopener noreferrer';
+        notesLink.textContent = t('host.updateCenter.releaseNotes');
+        hostActions.appendChild(notesLink);
+      }
+      if (hostActions.children.length > 0) {
+        updStatusRow.appendChild(hostActions);
+      }
+      updCard.appendChild(updStatusRow);
+
+      if (hostTarget?.wrapperUpdateRecommended) {
+        const actionEls = [];
+        if (isSafeExternalUrl(hostTarget.releaseNotesUrl)) {
+          const lnk = doc.createElement('a');
+          lnk.className = 'ag-update-link';
+          lnk.href = hostTarget.releaseNotesUrl;
+          lnk.target = '_blank';
+          lnk.rel = 'noopener noreferrer';
+          lnk.textContent = t('host.updateCenter.downloadWrapper');
+          actionEls.push(lnk);
+        }
+        appendNotificationToast(opts.toastLayer || body, {
+          id: 'agy-wrapper-update-notice',
+          tone: 'warn',
+          text: t('host.updateCenter.wrapperNotice', { ver: hostTarget.wrapperMinVersion || '?' }),
+          actionEls,
+          toastKey: 'wrapper-update-notice'
+        });
       }
 
-      verRow.appendChild(verInfo);
-      verRow.appendChild(verActions);
-      verCard.appendChild(verRow);
-      verSection.appendChild(verCard);
-      body.appendChild(verSection);
+      if (hostTarget?.blockReason || hostTarget?.errorCode) {
+        appendNotificationToast(opts.toastLayer || body, {
+          id: 'agy-host-update-error-banner',
+          tone: 'danger',
+          text: formatUpdateErrorText(hostTarget.errorCode || hostTarget.blockReason, hostTarget.errorMessage || ''),
+          toastKey: 'host-update-error'
+        });
+      }
+
+      const modeRow = doc.createElement('div');
+      modeRow.className = 'settings-pref-row';
+      const modeInfo = doc.createElement('div');
+      modeInfo.className = 'ag-sv-row-info';
+      const modeTitle = doc.createElement('span');
+      modeTitle.className = 'ag-sv-row-title';
+      modeTitle.textContent = t('host.updateCenter.modeTitle');
+      modeInfo.appendChild(modeTitle);
+      const modeSel = doc.createElement('select');
+      modeSel.id = 'agy-auto-update-mode-select';
+      modeSel.className = 'settings-input ag-update-select';
+      modeSel.setAttribute('aria-label', t('host.updateCenter.modeTitle'));
+      for (const opt of [
+        { value: 'notify', label: t('host.updateCenter.modeNotify') },
+        { value: 'auto-safe', label: t('host.updateCenter.modeAutoSafe') },
+        { value: 'manual', label: t('host.updateCenter.modeManual') }
+      ]) {
+        const o = doc.createElement('option');
+        o.value = opt.value;
+        o.textContent = opt.label;
+        modeSel.appendChild(o);
+      }
+      modeSel.value = state.hostSettings.autoUpdateMode || 'notify';
+      modeSel.addEventListener('change', () => {
+        const val = VALID_AUTO_UPDATE_MODES.has(modeSel.value) ? modeSel.value : 'notify';
+        void persistHostSettings({ autoUpdateMode: val });
+        renderSettingsBody();
+      });
+      modeRow.appendChild(modeInfo);
+      modeRow.appendChild(modeSel);
+      updCard.appendChild(modeRow);
+
+      if (
+        state.managePendingUpdateConfirm
+        && !state.selectedPluginId
+        && Array.isArray(state.managePendingUpdateConfirm.targets)
+        && state.managePendingUpdateConfirm.targets.includes('host')
+      ) {
+        renderUpdateConfirmBox(updCard);
+      }
+
+      updSection.appendChild(updCard);
+      body.appendChild(updSection);
+
+      // 4. 底部默认折叠区：高级与维护
+      const advSearchHit = Boolean(queryLower && '高级 维护 重载 重启 诊断 镜像 npm github token 路径 原生 预览'.toLowerCase().includes(queryLower));
+      const isAdvancedOpen = Boolean(state.advancedSettingsExpanded || state.diagnosticsExpanded || advSearchHit);
+      const advCard = doc.createElement('div');
+      advCard.className = 'settings-card-box ag-disclosure';
+      advCard.id = 'agy-advanced-settings-card';
+
+      const advTrigger = doc.createElement('button');
+      advTrigger.type = 'button';
+      advTrigger.id = 'agy-advanced-settings-toggle';
+      advTrigger.className = 'ag-disclosure-trigger';
+      advTrigger.setAttribute('aria-expanded', isAdvancedOpen ? 'true' : 'false');
+      advTrigger.textContent = `${isAdvancedOpen ? '▾' : '▸'} ${t('host.settingsPage.advancedTitle')}`;
+      advTrigger.addEventListener('click', () => {
+        state.advancedSettingsExpanded = !isAdvancedOpen;
+        if (!state.advancedSettingsExpanded) {
+          state.diagnosticsExpanded = false;
+        }
+        renderSettingsBody();
+      });
+      advCard.appendChild(advTrigger);
+
+      if (isAdvancedOpen) {
+        const advBody = doc.createElement('div');
+        advBody.id = 'agy-advanced-settings-body';
+        advBody.className = 'ag-disclosure-body';
+
+        // 维护动作一行 3 按钮
+        const maintRow = doc.createElement('div');
+        maintRow.className = 'settings-pref-row';
+        maintRow.id = 'agy-diagnostics-reload-row';
+        const maintActions = doc.createElement('div');
+        maintActions.className = 'ag-plugin-actions';
+
+        const reloadAllBtn = doc.createElement('button');
+        reloadAllBtn.type = 'button';
+        reloadAllBtn.id = 'agy-reload-all-btn';
+        reloadAllBtn.className = 'ag-btn';
+        reloadAllBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
+        if (state.manageBusyId === '__diag_reload_all__') {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          reloadAllBtn.appendChild(sp);
+        } else {
+          reloadAllBtn.appendChild(createIconEl('refresh'));
+        }
+        const reloadAllLbl = doc.createElement('span');
+        reloadAllLbl.textContent = state.manageBusyId === '__diag_reload_all__' ? t('host.diag.reloading') : t('host.diag.reloadAllBtn');
+        reloadAllBtn.appendChild(reloadAllLbl);
+        reloadAllBtn.addEventListener('click', () => {
+          void runManageAction('__diag_reload_all__', t('host.diag.reloadingToast'), async () => {
+            const res = await hostBridgePost('/host/reload-all', {
+              rebuildRenderer: true,
+              restoreView: {
+                open: true,
+                tab: state.activeSettingsTab || 'settings',
+                diagnosticsExpanded: Boolean(state.diagnosticsExpanded)
+              }
+            });
+            if (state.disposed) return;
+            applyManagePayload(res);
+            const errCount = Array.isArray(res?.activationErrors) ? res.activationErrors.length : 0;
+            const reloadedCount = Number(res?.reloadedCount || 0);
+            state.manageToast = errCount > 0
+              ? { tone: 'warn', spinning: false, text: t('host.diag.reloadedPartial', { reloaded: reloadedCount, errors: errCount }) }
+              : { tone: 'info', spinning: false, text: t('host.diag.reloadedOk', { reloaded: reloadedCount, rebuilt: res?.rendererRebuilt ? t('host.diag.rendererRebuiltTag') : '' }) };
+          });
+        });
+
+        const restartDaemonBtn = doc.createElement('button');
+        restartDaemonBtn.type = 'button';
+        restartDaemonBtn.id = 'agy-restart-daemon-btn';
+        restartDaemonBtn.className = 'ag-btn';
+        restartDaemonBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
+        if (state.manageBusyId === '__diag_restart_daemon__') {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          restartDaemonBtn.appendChild(sp);
+        } else {
+          restartDaemonBtn.appendChild(createIconEl('refresh'));
+        }
+        const restartDaemonLbl = doc.createElement('span');
+        restartDaemonLbl.textContent = state.manageBusyId === '__diag_restart_daemon__' ? t('host.diag.restarting') : t('host.diag.restartDaemonBtn');
+        restartDaemonBtn.appendChild(restartDaemonLbl);
+        restartDaemonBtn.addEventListener('click', () => {
+          void runManageAction('__diag_restart_daemon__', t('host.diag.restartingToast'), async () => {
+            const res = await hostBridgePost('/host/daemon/restart', { rebuildRenderer: true, reason: 'diagnostics-ui' });
+            if (state.disposed) return;
+            state.manageToast = res?.dryRun
+              ? { tone: 'info', spinning: false, text: t('host.diag.restartDryRun') }
+              : { tone: 'info', spinning: true, text: t('host.diag.restartingWait') };
+          });
+        });
+
+        const expBtn = doc.createElement('button');
+        expBtn.type = 'button';
+        expBtn.id = 'agy-export-diagnostics-btn';
+        expBtn.className = 'ag-btn';
+        expBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
+        if (state.manageBusyId === '__diag_export__') {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          expBtn.appendChild(sp);
+        } else {
+          expBtn.appendChild(createIconEl('download'));
+        }
+        const expLbl = doc.createElement('span');
+        expLbl.textContent = state.manageBusyId === '__diag_export__' ? t('host.diag.exporting') : t('host.diag.exportBundle');
+        expBtn.appendChild(expLbl);
+        expBtn.addEventListener('click', () => {
+          void runManageAction('__diag_export__', t('host.diag.exportingToast'), async () => {
+            const res = await hostBridgePost('/host/diagnostics/export', {});
+            const outPath = res?.path || 'agy-daddy-diagnostic-bundle.json';
+            state.diagnosticsExportInfo = { path: outPath, timestamp: Date.now() };
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.exportedToast', { path: outPath }) };
+          });
+        });
+
+        maintActions.appendChild(reloadAllBtn);
+        maintActions.appendChild(restartDaemonBtn);
+        maintActions.appendChild(expBtn);
+        maintRow.appendChild(maintActions);
+        advBody.appendChild(maintRow);
+
+        // 开关：安装时自动启用原生能力
+        const autoNativeRow = doc.createElement('div');
+        autoNativeRow.className = 'settings-pref-row';
+        const autoNativeLbl = doc.createElement('span');
+        autoNativeLbl.className = 'ag-sv-row-title';
+        autoNativeLbl.textContent = t('host.appearance.autoNativeTitle');
+        const autoNativeToggleWrap = doc.createElement('label');
+        autoNativeToggleWrap.className = 'ag-toggle-label';
+        const autoNativeInput = doc.createElement('input');
+        autoNativeInput.type = 'checkbox';
+        autoNativeInput.id = 'agy-auto-sync-native';
+        autoNativeInput.checked = state.hostSettings.autoSyncNativeOnInstall !== false;
+        autoNativeInput.setAttribute('data-host-setting', 'autoSyncNativeOnInstall');
+        autoNativeInput.setAttribute('aria-label', t('host.appearance.autoNativeTitle'));
+        autoNativeInput.addEventListener('change', () => {
+          const nextVal = Boolean(autoNativeInput.checked);
+          state.hostSettings.autoSyncNativeOnInstall = nextVal;
+          void persistHostSettings({ autoSyncNativeOnInstall: nextVal });
+          renderSettingsBody();
+        });
+        autoNativeToggleWrap.appendChild(autoNativeInput);
+        autoNativeRow.appendChild(autoNativeLbl);
+        autoNativeRow.appendChild(autoNativeToggleWrap);
+        advBody.appendChild(autoNativeRow);
+
+        // 开关：嵌入原生设置
+        const nativeRow = doc.createElement('div');
+        nativeRow.className = 'settings-pref-row';
+        const nativeLbl = doc.createElement('span');
+        nativeLbl.className = 'ag-sv-row-title';
+        nativeLbl.textContent = t('host.appearance.nativeSettingsTitle');
+        const nativeToggleWrap = doc.createElement('label');
+        nativeToggleWrap.className = 'ag-toggle-label';
+        const nativeInput = doc.createElement('input');
+        nativeInput.type = 'checkbox';
+        nativeInput.id = 'agy-inject-native-settings';
+        nativeInput.checked = state.hostSettings.injectNativeSettings !== false;
+        nativeInput.setAttribute('data-host-setting', 'injectNativeSettings');
+        nativeInput.setAttribute('aria-label', t('host.appearance.nativeSettingsTitle'));
+        nativeInput.addEventListener('change', () => {
+          const nextVal = Boolean(nativeInput.checked);
+          const wasNative = state.settingsMode === 'native';
+          state.hostSettings.injectNativeSettings = nextVal;
+          if (!nextVal) {
+            teardownNativeSettingsMount();
+            if (wasNative) openFallbackModal();
+          } else {
+            syncNativeSettingsIntegration();
+          }
+          warnIfBothDisabled();
+          void persistHostSettings({ injectNativeSettings: nextVal });
+          renderSettingsBody();
+        });
+        nativeToggleWrap.appendChild(nativeInput);
+        nativeRow.appendChild(nativeLbl);
+        nativeRow.appendChild(nativeToggleWrap);
+        advBody.appendChild(nativeRow);
+
+        // 更新通道
+        const channelRow = doc.createElement('div');
+        channelRow.className = 'settings-pref-row';
+        const channelTitle = doc.createElement('span');
+        channelTitle.className = 'ag-sv-row-title';
+        channelTitle.textContent = t('host.updateCenter.channelTitle');
+        const channelSel = doc.createElement('select');
+        channelSel.id = 'agy-update-channel-select';
+        channelSel.className = 'settings-input ag-update-select';
+        channelSel.setAttribute('aria-label', t('host.updateCenter.channelTitle'));
+        for (const opt of [
+          { value: 'stable', label: t('host.updateCenter.channelStable') },
+          { value: 'next', label: t('host.updateCenter.channelNext') }
+        ]) {
+          const o = doc.createElement('option');
+          o.value = opt.value;
+          o.textContent = opt.label;
+          channelSel.appendChild(o);
+        }
+        channelSel.value = state.hostSettings.updateChannel || 'stable';
+        channelSel.addEventListener('change', () => {
+          const val = VALID_UPDATE_CHANNELS.has(channelSel.value) ? channelSel.value : 'stable';
+          void persistHostSettings({ updateChannel: val });
+          renderSettingsBody();
+        });
+        channelRow.appendChild(channelTitle);
+        channelRow.appendChild(channelSel);
+        advBody.appendChild(channelRow);
+
+        // npm 镜像 + 管理插件源
+        const registryRow = doc.createElement('div');
+        registryRow.className = 'settings-pref-row';
+        const registryInfo = doc.createElement('div');
+        registryInfo.className = 'ag-sv-row-info';
+        const registryTitle = doc.createElement('span');
+        registryTitle.className = 'ag-sv-row-title';
+        registryTitle.textContent = t('host.updateCenter.registryTitle');
+        const jumpSourcesBtn = doc.createElement('button');
+        jumpSourcesBtn.type = 'button';
+        jumpSourcesBtn.id = 'agy-jump-marketplace-sources-btn';
+        jumpSourcesBtn.className = 'ag-btn ag-host-update-sources-link';
+        jumpSourcesBtn.textContent = t('host.updateCenter.manageSourcesLink');
+        jumpSourcesBtn.addEventListener('click', () => {
+          void openMarketplaceSourcesView('plugins');
+        });
+        registryInfo.appendChild(registryTitle);
+        registryInfo.appendChild(jumpSourcesBtn);
+
+        const registryCtrl = doc.createElement('div');
+        registryCtrl.className = 'ag-update-registry-row';
+        const registryInput = doc.createElement('input');
+        registryInput.type = 'text';
+        registryInput.id = 'agy-npm-registry-input';
+        registryInput.className = 'settings-input';
+        registryInput.placeholder = 'https://registry.npmmirror.com';
+        registryInput.setAttribute('aria-label', t('host.updateCenter.registryTitle'));
+        registryInput.value = state.npmRegistryDraft !== null
+          ? state.npmRegistryDraft
+          : (state.hostSettings.npmRegistryUrl || '');
+        registryInput.addEventListener('input', () => {
+          state.npmRegistryDraft = registryInput.value;
+        });
+        const saveRegistryUrl = () => {
+          const raw = registryInput.value;
+          if (!isValidHttpUrlOrEmpty(raw)) {
+            state.manageToast = { tone: 'warn', spinning: false, text: t('host.updateCenter.registryInvalidToast') };
+            renderSettingsBody();
+            return;
+          }
+          const normalized = normalizeNpmRegistryUrlInput(raw);
+          state.npmRegistryDraft = null;
+          void persistHostSettings({ npmRegistryUrl: normalized });
+          state.manageToast = {
+            tone: 'info',
+            spinning: false,
+            text: normalized ? t('host.updateCenter.registrySavedToast', { url: normalized }) : t('host.updateCenter.registryResetToast')
+          };
+          renderSettingsBody();
+        };
+        registryInput.addEventListener('keydown', (e) => {
+          if (e?.key === 'Enter') saveRegistryUrl();
+        });
+        const saveRegBtn = doc.createElement('button');
+        saveRegBtn.type = 'button';
+        saveRegBtn.id = 'agy-npm-registry-save-btn';
+        saveRegBtn.className = 'ag-btn';
+        saveRegBtn.textContent = t('host.common.save');
+        saveRegBtn.addEventListener('click', saveRegistryUrl);
+        registryCtrl.appendChild(registryInput);
+        registryCtrl.appendChild(saveRegBtn);
+        registryRow.appendChild(registryInfo);
+        registryRow.appendChild(registryCtrl);
+        advBody.appendChild(registryRow);
+
+        // GitHub 令牌
+        const tokenRow = doc.createElement('div');
+        tokenRow.className = 'settings-pref-row';
+        const tokenInfo = doc.createElement('div');
+        tokenInfo.className = 'ag-sv-row-info';
+        const tokenTitleRow = doc.createElement('div');
+        tokenTitleRow.className = 'ag-plugin-info';
+        const tokenTitle = doc.createElement('span');
+        tokenTitle.className = 'ag-sv-row-title';
+        tokenTitle.textContent = t('host.updateCenter.githubTokenTitle');
+        const tokenSource = state.hostSettings.githubTokenSource || (state.hostSettings.githubTokenConfigured ? 'settings' : 'none');
+        const tokenConfigured = Boolean(state.hostSettings.githubTokenConfigured || tokenSource === 'settings' || tokenSource === 'env');
+        const tokenChip = doc.createElement('span');
+        tokenChip.id = 'agy-github-token-status-chip';
+        tokenChip.className = 'ag-chip';
+        tokenChip.setAttribute('data-tone', tokenConfigured ? 'ok' : 'muted');
+        tokenChip.textContent = tokenSource === 'settings'
+          ? t('host.updateCenter.tokenConfiguredLocal')
+          : (tokenSource === 'env' ? t('host.updateCenter.tokenConfiguredEnv') : t('host.updateCenter.tokenUnconfigured'));
+        const getTokenLink = doc.createElement('a');
+        getTokenLink.id = 'agy-github-token-get-link';
+        getTokenLink.className = 'ag-update-link';
+        getTokenLink.href = 'https://github.com/settings/personal-access-tokens/new';
+        getTokenLink.target = '_blank';
+        getTokenLink.rel = 'noopener noreferrer';
+        getTokenLink.textContent = t('host.updateCenter.getToken');
+        tokenTitleRow.appendChild(tokenTitle);
+        tokenTitleRow.appendChild(tokenChip);
+        tokenTitleRow.appendChild(getTokenLink);
+        const tokenDesc = doc.createElement('span');
+        tokenDesc.className = 'ag-sv-row-desc';
+        tokenDesc.textContent = t('host.updateCenter.githubTokenDesc');
+        tokenInfo.appendChild(tokenTitleRow);
+        tokenInfo.appendChild(tokenDesc);
+
+        const tokenCtrl = doc.createElement('div');
+        tokenCtrl.className = 'ag-update-registry-row';
+        const tokenInput = doc.createElement('input');
+        tokenInput.type = 'password';
+        tokenInput.autocomplete = 'off';
+        tokenInput.id = 'agy-github-token-input';
+        tokenInput.className = 'settings-input';
+        tokenInput.placeholder = tokenConfigured ? t('host.updateCenter.tokenSavedPlaceholder') : t('host.updateCenter.tokenInputPlaceholder');
+        tokenInput.setAttribute('aria-label', t('host.updateCenter.githubTokenAria'));
+        tokenInput.value = state.githubTokenDraft || '';
+        tokenInput.addEventListener('input', () => {
+          state.githubTokenDraft = tokenInput.value;
+        });
+        const saveGithubToken = async () => {
+          const trimmed = String(tokenInput.value || '').trim();
+          if (!trimmed || /\s/.test(trimmed)) {
+            state.manageToast = { tone: 'warn', spinning: false, text: t('host.updateCenter.tokenInvalidToast') };
+            renderSettingsBody();
+            return;
+          }
+          const saveRes = await persistHostSettings({ githubToken: trimmed });
+          if (saveRes?.ok === false) {
+            state.manageToast = { tone: 'error', spinning: false, text: t('host.updateCenter.tokenSaveFailedToast', { error: saveRes.error || t('host.common.unknownError') }) };
+            if (state.settingsMode !== 'closed') renderSettingsBody();
+            return;
+          }
+          state.githubTokenDraft = '';
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.updateCenter.tokenSavedToast') };
+          if (state.settingsMode !== 'closed') renderSettingsBody();
+        };
+        tokenInput.addEventListener('keydown', (e) => {
+          if (e?.key === 'Enter') void saveGithubToken();
+        });
+        const saveTokenBtn = doc.createElement('button');
+        saveTokenBtn.type = 'button';
+        saveTokenBtn.id = 'agy-github-token-save-btn';
+        saveTokenBtn.className = 'ag-btn';
+        saveTokenBtn.textContent = t('host.common.save');
+        saveTokenBtn.addEventListener('click', () => { void saveGithubToken(); });
+        tokenCtrl.appendChild(tokenInput);
+        tokenCtrl.appendChild(saveTokenBtn);
+        if (tokenSource === 'settings') {
+          const clearTokenBtn = doc.createElement('button');
+          clearTokenBtn.type = 'button';
+          clearTokenBtn.id = 'agy-github-token-clear-btn';
+          clearTokenBtn.className = 'ag-btn';
+          clearTokenBtn.textContent = t('host.common.clear');
+          clearTokenBtn.addEventListener('click', async () => {
+            const clrRes = await persistHostSettings({ githubToken: '' });
+            if (clrRes?.ok === false) {
+              state.manageToast = { tone: 'error', spinning: false, text: t('host.updateCenter.tokenClearFailedToast', { error: clrRes.error || t('host.common.unknownError') }) };
+              if (state.settingsMode !== 'closed') renderSettingsBody();
+              return;
+            }
+            state.githubTokenDraft = '';
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.updateCenter.tokenClearedToast') };
+            if (state.settingsMode !== 'closed') renderSettingsBody();
+          });
+          tokenCtrl.appendChild(clearTokenBtn);
+        }
+        tokenRow.appendChild(tokenInfo);
+        tokenRow.appendChild(tokenCtrl);
+        advBody.appendChild(tokenRow);
+
+        // Antigravity 安装路径
+        const targetAppRow = doc.createElement('div');
+        targetAppRow.className = 'settings-pref-row';
+        targetAppRow.id = 'agy-target-app-path-row';
+        targetAppRow.style.flexDirection = 'column';
+        targetAppRow.style.alignItems = 'stretch';
+        targetAppRow.style.justifyContent = 'flex-start';
+        targetAppRow.style.gap = '8px';
+
+        const targetAppInfo = doc.createElement('div');
+        targetAppInfo.className = 'ag-sv-row-info';
+        targetAppInfo.style.flex = '0 0 auto';
+        const targetAppLbl = doc.createElement('span');
+        targetAppLbl.className = 'ag-sv-row-title';
+        targetAppLbl.textContent = t('host.appearance.targetAppTitle');
+        const targetAppDesc = doc.createElement('span');
+        targetAppDesc.className = 'ag-sv-row-desc';
+        targetAppDesc.textContent = t('host.appearance.targetAppDesc');
+        const targetAppSourceEl = doc.createElement('span');
+        targetAppSourceEl.id = 'agy-target-app-path-source';
+        targetAppSourceEl.className = 'ag-sv-row-desc';
+        const TARGET_SOURCE_LABELS = {
+          cli: 'CLI --app-path',
+          env: t('host.appearance.targetSourceEnv'),
+          settings: t('host.appearance.targetSourceSettings'),
+          auto: t('host.appearance.targetSourceAuto')
+        };
+        const curSource = state.hostSettings.targetAppPathSource || (state.hostSettings.targetAppPath ? 'settings' : 'auto');
+        const curEffective = state.hostSettings.targetAppPathEffective || state.hostSettings.targetAppPath || '';
+        const formattedPath = curEffective ? (isEnLocale() ? ` (${curEffective})` : `（${curEffective}）`) : '';
+        targetAppSourceEl.textContent = t('host.appearance.targetSourceActive', {
+          source: TARGET_SOURCE_LABELS[curSource] || curSource,
+          path: formattedPath
+        });
+        targetAppInfo.appendChild(targetAppLbl);
+        targetAppInfo.appendChild(targetAppDesc);
+        targetAppInfo.appendChild(targetAppSourceEl);
+
+        const targetAppCtrl = doc.createElement('div');
+        targetAppCtrl.className = 'ag-update-registry-row';
+        targetAppCtrl.style.display = 'flex';
+        targetAppCtrl.style.gap = '8px';
+        targetAppCtrl.style.alignItems = 'center';
+        targetAppCtrl.style.flexWrap = 'wrap';
+
+        const targetAppInput = doc.createElement('input');
+        targetAppInput.type = 'text';
+        targetAppInput.id = 'agy-target-app-path-input';
+        targetAppInput.className = 'settings-input';
+        targetAppInput.style.flex = '1 1 260px';
+        targetAppInput.style.minWidth = '0';
+        targetAppInput.placeholder = t('host.appearance.targetAppPlaceholder');
+        targetAppInput.setAttribute('aria-label', t('host.appearance.targetAppTitle'));
+        targetAppInput.setAttribute('data-host-setting', 'targetAppPath');
+        targetAppInput.value = state.targetAppPathDraft !== null
+          ? state.targetAppPathDraft
+          : (state.hostSettings.targetAppPath || '');
+        targetAppInput.addEventListener('input', () => {
+          state.targetAppPathDraft = targetAppInput.value;
+          if (state.targetAppPathError) state.targetAppPathError = '';
+        });
+
+        const validateTargetAppDraftClient = (raw) => {
+          const s = String(raw || '');
+          if (s.includes('\0')) return t('host.appearance.targetAppNullByteErr');
+          const trimmed = s.trim();
+          if (!trimmed) return '';
+          if (!(trimmed.startsWith('/') || trimmed.startsWith('~/') || trimmed.startsWith('~\\') || /^[A-Za-z]:[\\/]/.test(trimmed))) {
+            return t('host.appearance.targetAppAbsPathErr');
+          }
+          return '';
+        };
+
+        const saveTargetAppPath = async () => {
+          const raw = targetAppInput.value;
+          const clientErr = validateTargetAppDraftClient(raw);
+          if (clientErr) {
+            state.targetAppPathError = clientErr;
+            renderSettingsBody();
+            return;
+          }
+          const trimmed = String(raw || '').trim();
+          const res = await persistHostSettings({ targetAppPath: trimmed });
+          if (!res || res.ok === false) {
+            state.targetAppPathError = res?.error || t('host.appearance.targetAppValidateErr');
+            renderSettingsBody();
+            return;
+          }
+          state.targetAppPathDraft = null;
+          state.targetAppPathError = '';
+          state.manageToast = {
+            tone: 'info',
+            spinning: false,
+            text: trimmed ? t('host.appearance.targetAppSaved', { path: trimmed }) : t('host.appearance.targetAppReset')
+          };
+          renderSettingsBody();
+        };
+
+        targetAppInput.addEventListener('keydown', (e) => {
+          if (e?.key === 'Enter') void saveTargetAppPath();
+        });
+
+        const saveTargetAppBtn = doc.createElement('button');
+        saveTargetAppBtn.type = 'button';
+        saveTargetAppBtn.id = 'agy-target-app-path-save-btn';
+        saveTargetAppBtn.className = 'ag-btn';
+        saveTargetAppBtn.textContent = t('host.common.save');
+        saveTargetAppBtn.addEventListener('click', () => { void saveTargetAppPath(); });
+
+        const resetTargetAppBtn = doc.createElement('button');
+        resetTargetAppBtn.type = 'button';
+        resetTargetAppBtn.id = 'agy-target-app-path-reset-btn';
+        resetTargetAppBtn.className = 'ag-btn';
+        resetTargetAppBtn.textContent = t('host.field.resetDefault');
+        resetTargetAppBtn.disabled = !state.hostSettings.targetAppPath && !state.targetAppPathDraft && !state.targetAppPathError;
+        resetTargetAppBtn.addEventListener('click', async () => {
+          state.targetAppPathDraft = '';
+          state.targetAppPathError = '';
+          const res = await persistHostSettings({ targetAppPath: '' });
+          if (res && res.ok !== false) {
+            state.targetAppPathDraft = null;
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.appearance.targetAppReset') };
+          }
+          renderSettingsBody();
+        });
+
+        targetAppCtrl.appendChild(targetAppInput);
+        targetAppCtrl.appendChild(saveTargetAppBtn);
+        targetAppCtrl.appendChild(resetTargetAppBtn);
+        targetAppRow.appendChild(targetAppInfo);
+        targetAppRow.appendChild(targetAppCtrl);
+
+        if (state.targetAppPathError) {
+          const errEl = doc.createElement('div');
+          errEl.id = 'agy-target-app-path-error';
+          errEl.className = 'ag-sv-row-desc';
+          errEl.style.color = 'var(--ag-danger, #dc2626)';
+          errEl.textContent = state.targetAppPathError;
+          targetAppRow.appendChild(errEl);
+        }
+        advBody.appendChild(targetAppRow);
+
+        // 最近更新记录（如有）
+        const recentHistory = Array.isArray(status?.recentHistory)
+          ? status.recentHistory.filter((h) => h && h.targetId === 'host').slice(0, 5)
+          : [];
+        if (recentHistory.length > 0) {
+          const histWrap = doc.createElement('div');
+          histWrap.className = 'ag-update-history-list';
+          histWrap.id = 'agy-update-history-list';
+          const histTitle = doc.createElement('div');
+          histTitle.className = 'ag-sv-row-title';
+          histTitle.textContent = t('host.updateCenter.recentHistoryTitle');
+          histWrap.appendChild(histTitle);
+          for (const h of recentHistory) {
+            const hRow = doc.createElement('div');
+            hRow.className = 'ag-update-history-item';
+            const left = doc.createElement('span');
+            left.textContent = `${h.targetId || 'unknown'} · ${h.fromVersion || '?'} → ${h.toVersion || '?'}`;
+            const right = doc.createElement('span');
+            right.className = 'ag-chip';
+            const tone = h.outcome === 'failed' || h.outcome === 'rolled_back'
+              ? 'danger'
+              : (h.outcome === 'blocked' ? 'warn' : 'muted');
+            right.setAttribute('data-tone', tone);
+            const outcomeText = formatUpdateOutcomeLabel(h.outcome, t('host.outcome.done'));
+            right.textContent = h.errorCode ? `${outcomeText} (${h.errorCode})` : outcomeText;
+            hRow.appendChild(left);
+            hRow.appendChild(right);
+            histWrap.appendChild(hRow);
+          }
+          advBody.appendChild(histWrap);
+        }
+
+        // 子折叠：查看运行详情（插件健康 + 锚点命中）
+        renderDiagnosticsSection(advBody);
+        advCard.appendChild(advBody);
+      }
+
+      body.appendChild(advCard);
     }
 
     function renderDiagnosticsSection(body) {
@@ -18254,12 +17480,8 @@
         if (meta && meta.enabled !== false && meta.active === false) inactiveEnabledCount++;
       }
 
-      const diagSection = createSectionBlock(
-        t('host.diag.sectionTitle'),
-        t('host.diag.sectionDesc')
-      );
       const diagCard = doc.createElement('div');
-      diagCard.className = 'settings-card-box';
+      diagCard.className = 'ag-diag-subcard';
       diagCard.id = 'agy-diagnostics-summary-card';
 
       const isExpanded = Boolean(
@@ -18269,7 +17491,7 @@
         || (queryLower && (visibleIds.length > 0 || visibleAnchors.length > 0))
       );
 
-      // 摘要行（始终可见）
+      // 摘要与折叠切换行
       const summaryRow = doc.createElement('div');
       summaryRow.className = 'settings-pref-row';
       const sInfo = doc.createElement('div');
@@ -18294,7 +17516,6 @@
 
       const sActions = doc.createElement('div');
       sActions.className = 'ag-plugin-actions';
-
       const toggleDetailBtn = doc.createElement('button');
       toggleDetailBtn.type = 'button';
       toggleDetailBtn.id = 'agy-diagnostics-detail-toggle';
@@ -18305,145 +17526,10 @@
         state.diagnosticsExpanded = !isExpanded;
         renderSettingsBody();
       });
-
-      const expBtn = doc.createElement('button');
-      expBtn.type = 'button';
-      expBtn.id = 'agy-export-diagnostics-btn';
-      expBtn.className = 'ag-btn';
-      expBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      if (state.manageBusyId === '__diag_export__') {
-        const sp = doc.createElement('span');
-        sp.className = 'ag-spinner';
-        expBtn.appendChild(sp);
-      } else {
-        expBtn.appendChild(createIconEl('download'));
-      }
-      const expLbl = doc.createElement('span');
-      expLbl.textContent = state.manageBusyId === '__diag_export__' ? t('host.diag.exporting') : t('host.diag.exportBundle');
-      expBtn.appendChild(expLbl);
-      expBtn.addEventListener('click', () => {
-        void runManageAction('__diag_export__', t('host.diag.exportingToast'), async () => {
-          const res = await hostBridgePost('/host/diagnostics/export', {});
-          const outPath = res?.path || 'agy-daddy-diagnostic-bundle.json';
-          state.diagnosticsExportInfo = { path: outPath, timestamp: Date.now() };
-          state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.exportedToast', { path: outPath }) };
-        });
-      });
-
       sActions.appendChild(toggleDetailBtn);
-      sActions.appendChild(expBtn);
       summaryRow.appendChild(sInfo);
       summaryRow.appendChild(sActions);
       diagCard.appendChild(summaryRow);
-
-      // 重新载入与后台服务操作行
-      const reloadRow = doc.createElement('div');
-      reloadRow.className = 'settings-pref-row';
-      reloadRow.id = 'agy-diagnostics-reload-row';
-      const rInfo = doc.createElement('div');
-      rInfo.className = 'ag-sv-row-info';
-      const rTitle = doc.createElement('span');
-      rTitle.className = 'ag-sv-row-title';
-      rTitle.textContent = t('host.diag.reloadTitle');
-      const rDesc = doc.createElement('span');
-      rDesc.className = 'ag-sv-row-desc';
-      rDesc.textContent = t('host.diag.reloadDesc');
-      rInfo.appendChild(rTitle);
-      rInfo.appendChild(rDesc);
-
-      const rActions = doc.createElement('div');
-      rActions.className = 'ag-plugin-actions';
-
-      const reloadAllBtn = doc.createElement('button');
-      reloadAllBtn.type = 'button';
-      reloadAllBtn.id = 'agy-reload-all-btn';
-      reloadAllBtn.className = 'ag-btn';
-      reloadAllBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      reloadAllBtn.title = t('host.diag.reloadAllTip');
-      if (state.manageBusyId === '__diag_reload_all__') {
-        const sp = doc.createElement('span');
-        sp.className = 'ag-spinner';
-        reloadAllBtn.appendChild(sp);
-      } else {
-        reloadAllBtn.appendChild(createIconEl('refresh'));
-      }
-      const reloadAllLbl = doc.createElement('span');
-      reloadAllLbl.textContent = state.manageBusyId === '__diag_reload_all__' ? t('host.diag.reloading') : t('host.diag.reloadAllBtn');
-      reloadAllBtn.appendChild(reloadAllLbl);
-      reloadAllBtn.addEventListener('click', () => {
-        void runManageAction('__diag_reload_all__', t('host.diag.reloadingToast'), async () => {
-          const res = await hostBridgePost('/host/reload-all', {
-            rebuildRenderer: true,
-            restoreView: {
-              open: true,
-              tab: state.activeSettingsTab || 'plugins',
-              diagnosticsExpanded: Boolean(state.diagnosticsExpanded)
-            }
-          });
-          if (state.disposed) return;
-          applyManagePayload(res);
-          const errCount = Array.isArray(res?.activationErrors) ? res.activationErrors.length : 0;
-          const reloadedCount = Number(res?.reloadedCount || 0);
-          if (errCount > 0) {
-            state.manageToast = {
-              tone: 'warn',
-              spinning: false,
-              text: t('host.diag.reloadedPartial', { reloaded: reloadedCount, errors: errCount })
-            };
-          } else {
-            state.manageToast = {
-              tone: 'info',
-              spinning: false,
-              text: t('host.diag.reloadedOk', { reloaded: reloadedCount, rebuilt: res?.rendererRebuilt ? t('host.diag.rendererRebuiltTag') : '' })
-            };
-          }
-        });
-      });
-
-      const restartDaemonBtn = doc.createElement('button');
-      restartDaemonBtn.type = 'button';
-      restartDaemonBtn.id = 'agy-restart-daemon-btn';
-      restartDaemonBtn.className = 'ag-btn';
-      restartDaemonBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      restartDaemonBtn.title = t('host.diag.restartDaemonTip');
-      if (state.manageBusyId === '__diag_restart_daemon__') {
-        const sp = doc.createElement('span');
-        sp.className = 'ag-spinner';
-        restartDaemonBtn.appendChild(sp);
-      } else {
-        restartDaemonBtn.appendChild(createIconEl('refresh'));
-      }
-      const restartDaemonLbl = doc.createElement('span');
-      restartDaemonLbl.textContent = state.manageBusyId === '__diag_restart_daemon__' ? t('host.diag.restarting') : t('host.diag.restartDaemonBtn');
-      restartDaemonBtn.appendChild(restartDaemonLbl);
-      restartDaemonBtn.addEventListener('click', () => {
-        void runManageAction('__diag_restart_daemon__', t('host.diag.restartingToast'), async () => {
-          const res = await hostBridgePost('/host/daemon/restart', {
-            rebuildRenderer: true,
-            reason: 'diagnostics-ui'
-          });
-          if (state.disposed) return;
-          if (res?.dryRun) {
-            state.manageToast = {
-              tone: 'info',
-              spinning: false,
-              text: t('host.diag.restartDryRun')
-            };
-          } else {
-            state.manageToast = {
-              tone: 'info',
-              spinning: true,
-              text: t('host.diag.restartingWait')
-            };
-          }
-        });
-      });
-
-      rActions.appendChild(reloadAllBtn);
-      rActions.appendChild(restartDaemonBtn);
-      reloadRow.appendChild(rInfo);
-      reloadRow.appendChild(rActions);
-      diagCard.appendChild(reloadRow);
 
       // 折叠明细体
       const detailBody = doc.createElement('div');
@@ -18649,8 +17735,7 @@
       detailBody.appendChild(anchorWrap);
 
       diagCard.appendChild(detailBody);
-      diagSection.appendChild(diagCard);
-      body.appendChild(diagSection);
+      body.appendChild(diagCard);
     }
 
     function formatHealthDuration(ms) {
@@ -19218,10 +18303,8 @@
       renderHostRestartBanner(toastLayer, hasBridgeAvailable());
 
       const viewOpts = { toastLayer, mountStickyBreadcrumb, breadcrumbContainer: stickyCrumbSlot };
-      if (state.activeSettingsTab === 'appearance') {
-        renderAppearanceTab(body);
-      } else if (state.activeSettingsTab === 'notifications') {
-        renderNotificationsTab(body);
+      if (state.activeSettingsTab === 'settings') {
+        renderSettingsTab(body, viewOpts);
       } else if (state.selectedPluginId) {
         renderPluginDetailView(body, state.selectedPluginId, viewOpts);
       } else if (state.marketplaceSourcesOpen) {
@@ -19234,8 +18317,6 @@
         }
       } else if (state.marketplaceOpen) {
         renderMarketplaceView(body, viewOpts);
-      } else if (state.hostUpdateOpen) {
-        renderHostUpdateDetailView(body, viewOpts);
       } else if (state.safeModeViewOpen) {
         renderSafeModeDiagnosticsView(body);
       } else {
@@ -19282,8 +18363,9 @@
       renderSettingsView();
       if (state.activeSettingsTab === 'plugins' && hasBridgeAvailable() && !state.manageLoading) {
         void fetchManagePlugins();
-      } else if (state.activeSettingsTab === 'notifications' && hasBridgeAvailable() && !state.notificationsLoading) {
-        void fetchNotificationsState();
+      } else if (state.activeSettingsTab === 'settings' && hasBridgeAvailable()) {
+        if (!state.notificationsLoading) void fetchNotificationsState();
+        if (!state.updatesStatusLoading) void fetchUpdateStatus();
       }
       return true;
     }
@@ -19354,22 +18436,32 @@
         state.activeSettingsTab = explicitTab;
       }
       if (rawTab === 'diagnostics' || rawTab === 'health') {
+        state.activeSettingsTab = 'settings';
+        state.advancedSettingsExpanded = true;
         state.diagnosticsExpanded = true;
         state.marketplaceOpen = false;
         state.marketplaceSourcesOpen = false;
         state.hostUpdateOpen = false;
+      } else if (rawTab === 'updates' || rawTab === 'update') {
+        state.activeSettingsTab = 'settings';
+        state.marketplaceOpen = false;
+        state.marketplaceSourcesOpen = false;
+        state.hostUpdateOpen = false;
+      } else if (rawTab === 'notifications' || rawTab === 'notify') {
+        state.activeSettingsTab = 'settings';
+        state.marketplaceOpen = false;
+        state.marketplaceSourcesOpen = false;
+        state.hostUpdateOpen = false;
       } else if (rawTab === 'marketplace' || rawTab === 'discover') {
+        state.activeSettingsTab = 'plugins';
         state.marketplaceOpen = true;
         state.marketplaceSourcesOpen = false;
         state.hostUpdateOpen = false;
       } else if (rawTab === 'marketplace-sources' || rawTab === 'sources') {
+        state.activeSettingsTab = 'plugins';
         state.marketplaceSourcesOpen = true;
         state.marketplaceOpen = false;
         state.hostUpdateOpen = false;
-      } else if (rawTab === 'updates' || rawTab === 'update') {
-        state.hostUpdateOpen = true;
-        state.marketplaceOpen = false;
-        state.marketplaceSourcesOpen = false;
       } else if (explicitTab) {
         state.marketplaceOpen = false;
         state.marketplaceSourcesOpen = false;
@@ -19379,12 +18471,16 @@
         if (opts.pluginId && (!explicitTab || explicitTab === 'plugins')) {
           state.activeSettingsTab = 'plugins';
           state.selectedPluginId = String(opts.pluginId);
+          state.detailMoreOpen = false;
+          state.detailMenuOpen = false;
           state.focusPluginDiagnostics = opts.focusDiagnostics ? String(opts.pluginId) : null;
           state.marketplaceOpen = false;
           state.marketplaceSourcesOpen = false;
           state.hostUpdateOpen = false;
         } else if (!opts.pluginId) {
           state.selectedPluginId = null;
+          state.detailMoreOpen = false;
+          state.detailMenuOpen = false;
           state.focusPluginDiagnostics = null;
         }
       } else {

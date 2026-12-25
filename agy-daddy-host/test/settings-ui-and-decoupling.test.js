@@ -254,7 +254,8 @@ test('原生设置弹窗融合：防重复注入、零修改 React 子树、切�
     assert.equal(mountEl.hidden, false);
     const nativeShadow = mountEl.shadowRoot;
     assert.ok(nativeShadow.querySelector('#agy-tab-plugins'));
-    assert.ok(nativeShadow.querySelector('#agy-tab-appearance'));
+    assert.ok(nativeShadow.querySelector('#agy-tab-settings'));
+    assert.equal(nativeShadow.querySelector('#agy-tab-appearance'), null);
     assert.equal(nativeShadow.querySelector('#agy-tab-diagnostics'), null);
     assert.ok(nativeShadow.querySelector('#agy-settings-search'));
 
@@ -444,10 +445,6 @@ test('三段式下钻设置中心：实时搜索、5 类声明式表单控件校
     await host.openSettings({ tab: 'plugins' });
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
 
-    // 仅含 topbarUnits 的插件显示 📌 按钮
-    assert.ok(shadow.querySelector('[data-plugin-pin="agy-daddy.proxy"]'));
-    assert.equal(shadow.querySelector('[data-plugin-pin="agy-daddy.silent"]'), null);
-
     // 实时搜索跨字段名筛选（搜索「白名单」只匹配 proxy）
     const searchEl = shadow.querySelector('#agy-settings-search');
     searchEl.value = '白名单';
@@ -455,11 +452,17 @@ test('三段式下钻设置中心：实时搜索、5 类声明式表单控件校
     assert.ok(shadow.querySelector('[data-plugin-id="agy-daddy.proxy"]'));
     assert.equal(shadow.querySelector('[data-plugin-id="agy-daddy.silent"]'), null);
 
-    // 清空搜索并下钻进入 proxy 二级详情页
+    // 清空搜索并检查 silent 无 📌 按钮，再下钻进入 proxy 二级详情页检查 📌 按钮与折叠后的诊断摘要
     searchEl.value = '';
     searchEl.dispatchEvent({ type: 'input', target: searchEl });
+    shadow.querySelector('[data-plugin-detail="agy-daddy.silent"]').click();
+    assert.equal(shadow.querySelector('[data-plugin-pin="agy-daddy.silent"]'), null);
+    shadow.querySelector('#agy-detail-back-btn').click();
+
     shadow.querySelector('[data-plugin-detail="agy-daddy.proxy"]').click();
     assert.ok(shadow.querySelector('#agy-detail-back-btn'));
+    assert.ok(shadow.querySelector('[data-plugin-pin="agy-daddy.proxy"]'));
+    shadow.querySelector('#agy-detail-meta-toggle').click();
     assert.ok(shadow.querySelector('#agy-detail-health-summary'));
 
     // 1. boolean 切换
@@ -633,10 +636,10 @@ test('顶栏 Pin/Unpin、顺序调整、maxVisibleUnits 溢出菜单与 Popover 
     assert.equal(host.getSettingsMode(), 'modal');
     assert.equal(shadow.querySelector('#agy-plugin-detail-header').getAttribute('data-detail-plugin-id'), 'p.one');
 
-    // 切到「外观与底座」测试胶囊名称展示插件名、文案“顶栏显示胶囊上限”、取消固定、上下调序与修改 maxVisibleUnits 并持久化至 /host/host-settings
-    shadow.querySelector('#agy-tab-appearance').click();
+    // 切到「设置」测试胶囊名称展示插件名、文案“顶栏最多显示图标”、取消固定、上下调序与修改 maxVisibleUnits 并持久化至 /host/host-settings
+    shadow.querySelector('#agy-tab-settings').click();
     const layoutCard = shadow.querySelector('#agy-topbar-layout-card');
-    assert.match(layoutCard.textContent, /顶栏显示胶囊上限/);
+    assert.match(layoutCard.textContent, /顶栏最多显示图标/);
     assert.equal(layoutCard.textContent.includes('最大平铺胶囊数'), false);
     const orderRow1Name = shadow.querySelector('[data-order-unit="p.one:u1"]').querySelector('.ag-plugin-name');
     const orderRow2Name = shadow.querySelector('[data-order-unit="p.two:u2"]').querySelector('.ag-plugin-name');
@@ -645,10 +648,10 @@ test('顶栏 Pin/Unpin、顺序调整、maxVisibleUnits 溢出菜单与 Popover 
     assert.equal(orderRow2Name.textContent, '插件二');
     assert.equal(orderRow3Name.textContent, '插件三');
 
-    // 验证胶囊动态更新 label 后，外观页列表仍展示插件名称而非具体内容
+    // 验证胶囊动态更新 label 后，设置页列表仍展示插件名称而非具体内容
     shadow.querySelector('#agy-tab-plugins').click();
     await host.mountPlugin('p.one', { mount(ctx) { ctx.topbar.registerUnit({ id: 'u1', order: 10, label: '累计 4816.81M · $1306.95' }); } });
-    shadow.querySelector('#agy-tab-appearance').click();
+    shadow.querySelector('#agy-tab-settings').click();
     assert.equal(shadow.querySelector('[data-order-unit="p.one:u1"]').querySelector('.ag-plugin-name').textContent, '插件一');
 
     shadow.querySelector('[data-order-pin="p.one:u1"]').click();
@@ -984,8 +987,10 @@ test('审计回归：解除熔断传 resetCircuit 不吞错、topbarPins 显式 
       shadow.querySelector('[data-order-pin="pkg.demo:u1"]').click();
       assert.equal(host.getHostSettings().topbarPins['pkg.demo:u1'], false);
 
-      // 切回插件列表点插件级 📌 重新固定 -> 发往 /host/host-settings 的 patch 必须含 'pkg.demo': true 且 'pkg.demo:u1': null
+      // 切回插件详情页点插件级 📌 重新固定 -> 发往 /host/host-settings 的 patch 必须含 'pkg.demo': true 且 'pkg.demo:u1': null
       shadow.querySelector('#agy-tab-plugins').click();
+      await new Promise((r) => setTimeout(r, 20));
+      shadow.querySelector('[data-plugin-detail="pkg.demo"]').click();
       await new Promise((r) => setTimeout(r, 20));
       shadow.querySelector('[data-plugin-pin="pkg.demo"]').click();
       await new Promise((r) => setTimeout(r, 20));
@@ -1075,12 +1080,12 @@ test('审计回归：解除熔断传 resetCircuit 不吞错、topbarPins 显式 
       const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
 
       const r1 = await ctxA.settings.open({ tab: 'appearance' });
-      assert.equal(r1.tab, 'appearance');
+      assert.equal(r1.tab, 'settings');
       assert.ok(shadow.querySelector('#agy-topbar-layout-card'));
       assert.equal(shadow.querySelector('#agy-theme-settings-card'), null);
 
       const r2 = await ctxA.settings.open('diagnostics');
-      assert.equal(r2.tab, 'plugins');
+      assert.equal(r2.tab, 'settings');
       assert.ok(shadow.querySelector('#agy-anchor-health-card'));
       assert.equal(shadow.querySelector('#agy-diagnostics-detail-body').hidden, false);
 
@@ -1090,7 +1095,7 @@ test('审计回归：解除熔断传 resetCircuit 不吞错、topbarPins 显式 
       assert.equal(shadow.querySelector('#agy-plugin-detail-header').getAttribute('data-detail-plugin-id'), 'open.b');
 
       const r4 = await xclient.send({ action: 'settings.open', pluginId: 'open.a', tab: 'appearance' });
-      assert.equal(r4.tab, 'appearance');
+      assert.equal(r4.tab, 'settings');
 
       const r5 = await xclient.send({ action: 'settings.open', pluginId: 'open.a', tab: 'plugins', targetPluginId: 'open.b' });
       assert.equal(r5.tab, 'plugins');
@@ -1299,17 +1304,13 @@ test('设置页 Antigravity 交互对齐：页头下钻切换、无 emoji 矢量
     await host.openSettings({ tab: 'plugins' });
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
 
-    // 1. 顶层页头显示 Agy-Daddy，列表置顶且 Pin 按钮使用矢量 SVG 而非 📌 emoji
+    // 1. 顶层页头显示 Agy-Daddy，列表置顶
     const hero = shadow.querySelector('#agy-settings-hero');
     assert.ok(hero);
     assert.equal(hero.hidden, false);
     assert.equal(shadow.querySelector('#agy-settings-page-title').textContent, 'Agy-Daddy');
-    const pinBtn = shadow.querySelector('[data-plugin-pin="agy-daddy.proxy"]');
-    assert.ok(pinBtn);
-    assert.equal(pinBtn.textContent.includes('📌'), false);
-    assert.ok(pinBtn.querySelector('.ag-svg-icon')?.innerHTML.includes('<svg'));
 
-    // 2. 键盘 Enter 下钻进入详情页 -> 隐藏外层 hero、tab 切换器与搜索栏，保留模态窗关闭按钮；返回列表后恢复
+    // 2. 键盘 Enter 下钻进入详情页 -> 隐藏外层 hero、tab 切换器与搜索栏，保留模态窗关闭按钮；Pin 按钮使用矢量 SVG 而非 📌 emoji；返回列表后恢复
     const mainRow = shadow.querySelector('[data-plugin-open-detail="agy-daddy.proxy"]');
     mainRow.dispatchEvent({ type: 'keydown', key: 'Enter' });
     assert.equal(hero.hidden, true);
@@ -1318,12 +1319,16 @@ test('设置页 Antigravity 交互对齐：页头下钻切换、无 emoji 矢量
     assert.equal(shadow.querySelector('#agy-settings-topbar').hidden, false);
     assert.equal(shadow.querySelector('#agy-settings-close-btn').hidden, false);
     assert.equal(shadow.querySelector('#agy-plugin-detail-header').getAttribute('data-detail-plugin-id'), 'agy-daddy.proxy');
+    const pinBtn = shadow.querySelector('[data-plugin-pin="agy-daddy.proxy"]');
+    assert.ok(pinBtn);
+    assert.equal(pinBtn.textContent.includes('📌'), false);
+    assert.ok(pinBtn.querySelector('.ag-svg-icon')?.innerHTML.includes('<svg'));
     shadow.querySelector('#agy-detail-back-btn').click();
     assert.equal(hero.hidden, false);
     assert.equal(shadow.querySelector('#agy-settings-tab-bar').hidden, false);
     assert.equal(shadow.querySelector('#agy-settings-search-wrap').hidden, false);
 
-    // 3. 搜索清空按钮 + 跨标签筛选（底座与顶栏 / 诊断）
+    // 3. 搜索清空按钮 + 跨标签筛选（顶栏布局 / 诊断）
     const searchEl = shadow.querySelector('#agy-settings-search');
     const clearBtn = shadow.querySelector('#agy-settings-search-clear');
     assert.equal(clearBtn.hidden, true);
@@ -1331,7 +1336,7 @@ test('设置页 Antigravity 交互对齐：页头下钻切换、无 emoji 矢量
     searchEl.dispatchEvent({ type: 'input', target: searchEl });
     assert.equal(clearBtn.hidden, false);
 
-    shadow.querySelector('#agy-tab-appearance').click();
+    shadow.querySelector('#agy-tab-settings').click();
     assert.ok(shadow.querySelector('[data-order-unit="agy-daddy.proxy:proxy"]'));
     assert.equal(shadow.querySelector('[data-order-unit="agy-daddy.cli:cli"]'), null);
 
@@ -1340,8 +1345,8 @@ test('设置页 Antigravity 交互对齐：页头下钻切换、无 emoji 矢量
     assert.equal(clearBtn.hidden, true);
     assert.ok(shadow.querySelector('[data-order-unit="agy-daddy.cli:cli"]'));
 
-    // 4. 切回通用页查看底部运行与诊断区：默认折叠明细，点击展开明细、导出产生可关闭 toast，且切换至外观再切回时自动清理陈旧 info 提示
-    shadow.querySelector('#agy-tab-plugins').click();
+    // 4. 在设置页「高级与诊断」折叠区查看运行与诊断：默认折叠明细，点击展开明细、导出产生可关闭 toast，且切换至插件页再切回时自动清理陈旧 info 提示
+    shadow.querySelector('#agy-advanced-settings-toggle').click();
     await new Promise((r) => setTimeout(r, 20));
     const diagBody = shadow.querySelector('#agy-diagnostics-detail-body');
     assert.equal(diagBody.hidden, true);
@@ -1353,23 +1358,22 @@ test('设置页 Antigravity 交互对齐：页头下钻切换、无 emoji 矢量
     assert.ok(shadow.querySelector('#agy-manage-toast'));
     assert.ok(shadow.querySelector('#agy-manage-toast-dismiss'));
 
-    shadow.querySelector('#agy-tab-appearance').click();
+    shadow.querySelector('#agy-tab-plugins').click();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(shadow.querySelector('#agy-manage-toast'), null);
 
     // 手动关闭 toast 同样生效
-    shadow.querySelector('#agy-tab-plugins').click();
+    shadow.querySelector('#agy-tab-settings').click();
     await new Promise((r) => setTimeout(r, 20));
     shadow.querySelector('#agy-export-diagnostics-btn').click();
     await new Promise((r) => setTimeout(r, 30));
     shadow.querySelector('#agy-manage-toast-dismiss').click();
     assert.equal(shadow.querySelector('#agy-manage-toast'), null);
 
-    // 5. 市场预览 3 卡 + 「更多」下钻市场全量视图
-    const previewGrid = shadow.querySelector('#agy-plugin-marketplace-preview .ag-market-grid');
-    assert.ok(previewGrid);
-    assert.equal(previewGrid.children.length, 2);
-    shadow.querySelector('#agy-marketplace-more-btn').click();
+    // 5. 「发现插件」按钮下钻市场全量视图
+    shadow.querySelector('#agy-tab-plugins').click();
+    await new Promise((r) => setTimeout(r, 20));
+    shadow.querySelector('#agy-open-discover-btn').click();
     assert.equal(hero.hidden, true);
     assert.ok(shadow.querySelector('#agy-marketplace-full-grid'));
     shadow.querySelector('#agy-marketplace-back-btn').click();
@@ -1967,6 +1971,7 @@ test('外观设置：右上角 Agy-Daddy 入口显隐与注入原生设置面板
     const nativeShadow = mountEl.shadowRoot;
     const topbarEntryToggle = nativeShadow.querySelector('#agy-show-topbar-entry');
     const showTrayToggle = nativeShadow.querySelector('#agy-show-tray-icon');
+    nativeShadow.querySelector('#agy-advanced-settings-toggle').click();
     const injectNativeToggle = nativeShadow.querySelector('#agy-inject-native-settings');
     assert.ok(topbarEntryToggle);
     assert.ok(showTrayToggle);
@@ -2756,32 +2761,25 @@ test('插件市场卡片展示 GitHub 收藏数与 GitHub/npm 下载次数，本
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
     assert.ok(calls.some((c) => c.path === '/host/marketplace/stats' && c.body?.forceRefresh === false));
 
-    // 预览区前 3 张卡片正确渲染 GitHub 收藏数、下载次数与本地排除态
+    // 打开 Discover 页验证简化后的市场卡片不再展示繁杂的 GitHub 收藏数/下载量统计
+    shadow.querySelector('#agy-open-discover-btn').click();
     const cliCard = shadow.querySelector('[data-catalog-id="agy-daddy.cli"]');
     assert.ok(cliCard);
-    const cliStars = cliCard.querySelector('[data-market-stat="stars"]');
-    const cliDownloads = cliCard.querySelector('[data-market-stat="downloads"]');
-    assert.ok(cliStars && cliDownloads);
-    assert.equal(cliStars.textContent, '1.3k');
-    assert.equal(cliDownloads.textContent, '3.5k');
-    assert.match(cliDownloads.getAttribute('title'), /GitHub 1000 \+ npm 2500/);
-    assert.match(cliDownloads.getAttribute('title'), /不含本地安装/);
+    assert.equal(cliCard.querySelector('[data-market-stat="stars"]'), null);
+    assert.equal(cliCard.querySelector('[data-market-stat="downloads"]'), null);
 
     const notesCard = shadow.querySelector('[data-catalog-id="community.notes"]');
     assert.ok(notesCard);
-    assert.equal(notesCard.querySelector('[data-market-stat="stars"]').textContent, '42');
-    assert.equal(notesCard.querySelector('[data-market-stat="downloads"]').textContent, '310');
+    assert.equal(notesCard.querySelector('[data-market-stat="stars"]'), null);
+    assert.equal(notesCard.querySelector('[data-market-stat="downloads"]'), null);
 
     const localCard = shadow.querySelector('[data-market-installed-id="local.installed"]');
     assert.ok(localCard);
     assert.equal(localCard.querySelector('[data-market-stat="stars"]'), null);
     assert.equal(localCard.querySelector('[data-market-stat="downloads"]'), null);
-    const localBadge = localCard.querySelector('[data-market-stat="local"]');
-    assert.ok(localBadge);
-    assert.equal(localBadge.textContent, '仅本地安装');
+    assert.equal(localCard.querySelector('[data-market-stat="local"]'), null);
 
-    // 进入完整市场视图并点击「刷新目录」应携带 forceRefresh: true 并更新展示
-    shadow.querySelector('#agy-marketplace-more-btn').click();
+    // 在 Discover 视图点击「刷新目录」应携带 forceRefresh: true 并更新展示
     const fullGrid = shadow.querySelector('#agy-marketplace-full-grid');
     assert.ok(fullGrid);
     const refreshBtn = shadow.querySelector('#agy-marketplace-refresh-btn');
@@ -2791,8 +2789,9 @@ test('插件市场卡片展示 GitHub 收藏数与 GitHub/npm 下载次数，本
 
     assert.ok(calls.some((c) => c.path === '/host/marketplace/stats' && c.body?.forceRefresh === true));
     const cliCardAfter = shadow.querySelector('#agy-marketplace-full-grid').querySelector('[data-catalog-id="agy-daddy.cli"]');
-    assert.equal(cliCardAfter.querySelector('[data-market-stat="stars"]').textContent, '2.5k');
-    assert.equal(cliCardAfter.querySelector('[data-market-stat="downloads"]').textContent, '7k');
+    assert.ok(cliCardAfter);
+    assert.equal(cliCardAfter.querySelector('[data-market-stat="stars"]'), null);
+    assert.equal(cliCardAfter.querySelector('[data-market-stat="downloads"]'), null);
   } finally {
     await host.dispose();
   }
@@ -3296,8 +3295,9 @@ test('运行与诊断：全量重新载入、重启守护进程、initialView �
   });
 
   try {
-    await host.openSettings({ tab: 'plugins' });
+    await host.openSettings({ tab: 'settings' });
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    shadow.querySelector('#agy-advanced-settings-toggle').click();
 
     const reloadAllBtn = shadow.querySelector('#agy-reload-all-btn');
     const restartDaemonBtn = shadow.querySelector('#agy-restart-daemon-btn');
@@ -3314,7 +3314,7 @@ test('运行与诊断：全量重新载入、重启守护进程、initialView �
     assert.equal(reloadCall.body.rebuildRenderer, true);
     assert.deepEqual(reloadCall.body.restoreView, {
       open: true,
-      tab: 'plugins',
+      tab: 'settings',
       diagnosticsExpanded: false
     });
     assert.match(shadow.querySelector('#agy-manage-toast')?.textContent || '', /已重新载入最新代码（2 个插件 · 渲染层已重建）/);
@@ -3348,7 +3348,7 @@ test('运行与诊断：全量重新载入、重启守护进程、initialView �
     anchorsRegistry: buildFullAnchorsRegistry(),
     initialView: {
       open: true,
-      tab: 'plugins',
+      tab: 'settings',
       diagnosticsExpanded: true,
       toast: { tone: 'info', text: '已重新载入最新代码（1 个插件）' }
     }

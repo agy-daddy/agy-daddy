@@ -820,7 +820,7 @@ test('POST /host/reload-all 与 /host/daemon/restart：全量代码热重载（�
       },
       body: JSON.stringify({
         rebuildRenderer: true,
-        restoreView: { open: true, tab: 'plugins', diagnosticsExpanded: true }
+        restoreView: { open: true, tab: 'settings', diagnosticsExpanded: true }
       })
     }).then((r) => r.json());
 

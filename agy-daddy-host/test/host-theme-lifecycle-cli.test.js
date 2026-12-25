@@ -61,28 +61,30 @@ test('主题引擎系统中性配色 / 14 槽位 / 三态外观、三段式设�
     assert.equal(appliedDark.effectiveMode, 'dark');
     assert.equal(appliedDark.accent, '#e4e4e7');
 
-    // 打开设置中心并验证两段式导航（通用 / 外观）及底部运行诊断区
+    // 打开设置中心并验证两段式导航（插件 / 设置）
     hostRuntime.toggleSettingsPanel(true);
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
-    for (const tabId of ['plugins', 'appearance']) {
+    for (const tabId of ['plugins', 'settings']) {
       assert.ok(shadow.querySelector(`#agy-tab-${tabId}`), `Missing segment ${tabId}`);
     }
-    assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '通用');
-    assert.equal(shadow.querySelector('#agy-tab-appearance').textContent, '外观');
+    assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '插件');
+    assert.equal(shadow.querySelector('#agy-tab-settings').textContent, '设置');
+    assert.equal(shadow.querySelector('#agy-tab-appearance'), null);
+    assert.equal(shadow.querySelector('#agy-tab-notifications'), null);
     assert.equal(shadow.querySelector('#agy-tab-diagnostics'), null);
     assert.equal(shadow.querySelector('#agy-tab-manage'), null);
     assert.equal(shadow.querySelector('#agy-tab-general'), null);
-    assert.ok(shadow.querySelector('#agy-diagnostics-summary-card'));
+    assert.ok(shadow.querySelector('#agy-manage-settings-card'));
 
-    shadow.querySelector('#agy-tab-appearance').click();
+    shadow.querySelector('#agy-tab-settings').click();
     assert.equal(shadow.querySelector('#agy-theme-settings-card'), null);
     assert.equal(shadow.querySelector('#agy-appearance-mode-card'), null);
     assert.ok(shadow.querySelector('#agy-topbar-layout-card'));
-    assert.ok(shadow.querySelector('#agy-general-settings-card'));
+    assert.ok(shadow.querySelector('#agy-host-update-card'));
+    assert.ok(shadow.querySelector('#agy-advanced-settings-toggle'));
 
-    hostRuntime.setUpdateInfo({ hasUpdate: true, currentVersion: '1.0.0', latestVersion: '1.1.0' });
+    hostRuntime.setUpdateInfo({ hasUpdate: true, currentVersion: '1.0.0', latestVersion: '9.9.9' });
     assert.equal(shadow.querySelector('#agy-update-dot').hidden, false);
-    assert.match(shadow.querySelector('#agy-general-settings-card').textContent, /1\.1\.0/);
   } finally {
     await hostRuntime.dispose();
   }

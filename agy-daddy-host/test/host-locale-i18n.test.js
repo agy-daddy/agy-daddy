@@ -62,10 +62,10 @@ test('host-runtime dynamically switches 1.2.1 UI (targetAppPath, overflow, tabs,
   assert.ok(shadow);
 
   // Initial zh-CN assertions
-  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '通用');
-  assert.equal(shadow.querySelector('#agy-tab-appearance').textContent, '外观');
-  assert.equal(shadow.querySelector('#agy-tab-notifications').textContent, '通知');
+  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '插件');
+  assert.equal(shadow.querySelector('#agy-tab-settings').textContent, '设置');
   assert.equal(shadow.querySelector('#agy-topbar-overflow-btn').getAttribute('title'), '更多顶栏插件');
+  shadow.querySelector('#agy-advanced-settings-toggle').click();
   assert.match(shadow.querySelector('#agy-target-app-path-source').textContent, /当前生效来源：宿主设置/);
   assert.equal(shadow.querySelector('#agy-target-app-path-save-btn').textContent, '保存');
   assert.equal(shadow.querySelector('#agy-target-app-path-reset-btn').textContent, '恢复默认');
@@ -73,9 +73,8 @@ test('host-runtime dynamically switches 1.2.1 UI (targetAppPath, overflow, tabs,
   // Switch to en via state:host.locale@1
   host.setStickyState('state:host.locale@1', { locale: 'en' });
 
-  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, 'General');
-  assert.equal(shadow.querySelector('#agy-tab-appearance').textContent, 'Appearance');
-  assert.equal(shadow.querySelector('#agy-tab-notifications').textContent, 'Notifications');
+  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, 'Plugins');
+  assert.equal(shadow.querySelector('#agy-tab-settings').textContent, 'Settings');
   assert.equal(shadow.querySelector('#agy-topbar-overflow-btn').getAttribute('title'), 'More topbar plugins');
   assert.equal(shadow.querySelector('#agy-topbar-overflow-menu').querySelector('.ag-panel-title').textContent, 'More Topbar Plugins');
   assert.match(shadow.querySelector('#agy-target-app-path-source').textContent, /Active source: Host Settings/);
@@ -91,17 +90,16 @@ test('host-runtime dynamically switches 1.2.1 UI (targetAppPath, overflow, tabs,
   assert.ok(errEl);
   assert.match(errEl.textContent, /Target client path cannot contain null bytes/);
 
-  // Verify notifications tab in en
-  shadow.querySelector('#agy-tab-notifications').click();
+  // Verify notifications section in en
   const notifyPanel = shadow.querySelector('#agy-notifications-panel');
   assert.ok(notifyPanel);
-  assert.match(collectText(notifyPanel), /Task Status Notifications/);
-  assert.doesNotMatch(collectText(notifyPanel), /任务状态通知/);
+  assert.match(collectText(notifyPanel), /Task notifications/);
+  assert.doesNotMatch(collectText(notifyPanel), /任务提醒/);
 
   // Switch back to zh-CN
   host.setStickyState('state:host.locale@1', { locale: 'zh-CN' });
-  assert.equal(shadow.querySelector('#agy-tab-notifications').textContent, '通知');
-  assert.match(collectText(shadow.querySelector('#agy-notifications-panel')), /任务状态通知/);
+  assert.equal(shadow.querySelector('#agy-tab-settings').textContent, '设置');
+  assert.match(collectText(shadow.querySelector('#agy-notifications-panel')), /任务提醒/);
 
   if (typeof host.dispose === 'function') host.dispose();
   else if (typeof host.destroy === 'function') host.destroy();
@@ -196,10 +194,10 @@ test('notifications-ui, plugin-permissions-ui, and marketplace-sources-ui render
     handlers: { onRefresh: () => {}, onRender: () => {}, onSaveGlobal: () => {}, onSaveChannel: () => {}, onTestChannel: () => {} }
   });
   const nText = collectText(nBody);
-  assert.match(nText, /Task Status Notifications/);
+  assert.match(nText, /Task notifications/);
   assert.match(nText, /Turn Completed/);
-  assert.match(nText, /Save Config/);
-  assert.match(nText, /Send Test/);
+  assert.match(nText, /Save/);
+  assert.match(nText, /Send test/);
 
   // 2. plugin-permissions-ui
   assert.equal(formatPermissionLabel('dom:read', 'en'), 'Read page content');
@@ -218,7 +216,7 @@ test('notifications-ui, plugin-permissions-ui, and marketplace-sources-ui render
   }, { locale: 'en' });
   const pText = collectText(permSection);
   assert.match(pText, /Permissions & Runtime Isolation/);
-  assert.match(pText, /T2 Unverified/);
+  assert.match(pText, /Third-Party/);
   assert.match(pText, /Env Whitelist: Active/);
 
   // 3. marketplace-sources-ui
@@ -309,10 +307,10 @@ test('host-runtime dynamically loads and renders zh-TW, ja, es, fr in settings &
   }
 
   const samples = [
-    { locale: 'zh-TW', tabPlugins: '一般', tabAppearance: '外觀', modalTitle: '新增外掛來源' },
-    { locale: 'ja', tabPlugins: '一般', tabAppearance: '外観', modalTitle: 'プラグインソースを追加' },
-    { locale: 'es', tabPlugins: 'General', tabAppearance: 'Apariencia', modalTitle: 'Añadir origen de plugins' },
-    { locale: 'fr', tabPlugins: 'Général', tabAppearance: 'Apparence', modalTitle: 'Ajouter une source de plugin' }
+    { locale: 'zh-TW', tabPlugins: '外掛', tabSettings: '設定', modalTitle: '新增外掛來源' },
+    { locale: 'ja', tabPlugins: 'プラグイン', tabSettings: '設定', modalTitle: 'プラグインソースを追加' },
+    { locale: 'es', tabPlugins: 'Plugins', tabSettings: 'Ajustes', modalTitle: 'Añadir origen de plugins' },
+    { locale: 'fr', tabPlugins: 'Plugins', tabSettings: 'Paramètres', modalTitle: 'Ajouter une source de plugin' }
   ];
 
   for (const sample of samples) {
@@ -330,7 +328,7 @@ test('host-runtime dynamically loads and renders zh-TW, ja, es, fr in settings &
     await rt.openSettings({ tab: 'plugins' });
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
     assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, sample.tabPlugins);
-    assert.equal(shadow.querySelector('#agy-tab-appearance').textContent, sample.tabAppearance);
+    assert.equal(shadow.querySelector('#agy-tab-settings').textContent, sample.tabSettings);
 
     const modalContainer = createMockElement('div', doc);
     renderMarketplaceSourceModal({
@@ -427,7 +425,7 @@ test('host-runtime switches to en with zero Chinese text across settings tabs an
   const shadow = hostEl.shadowRoot;
   const findModalText = () => collectText(shadow.querySelector('#agy-settings-body'));
 
-  for (const tabId of ['plugins', 'appearance', 'notifications']) {
+  for (const tabId of ['plugins', 'settings']) {
     const tabBtn = shadow.querySelector(`#agy-tab-${tabId}`);
     if (tabBtn) tabBtn.click();
     const txt = findModalText();
@@ -440,7 +438,7 @@ test('host-runtime switches to en with zero Chinese text across settings tabs an
 
   // Restore zh-CN
   rt.setStickyState('state:host.locale@1', { bcp47: 'zh-CN' });
-  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '通用');
+  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '插件');
 
   rt.dispose();
 });

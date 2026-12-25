@@ -78,8 +78,11 @@
       ? report.grantedCapabilities.map((c) => `${c.permission}:${c.enforcement}:${c.enforcementLabel || ''}:${c.enforced ? '1' : '0'}`).join(',')
       : (Array.isArray(plugin?.permissions) ? plugin.permissions.join(',') : '');
     const envList = Array.isArray(report?.grantedEnv) ? report.grantedEnv.join(',') : '';
+    const writeGrantList = Array.isArray(plugin?.approvedWritePaths)
+      ? plugin.approvedWritePaths.join(',')
+      : (Array.isArray(report?.approvedWritePaths) ? report.approvedWritePaths.join(',') : '');
     const t2Warn = String(report?.t2Warning || '');
-    return [locKey, id, trustLevel, nodeIsolation, permModel, envActive, refusal, caps, envList, t2Warn].join('|');
+    return [locKey, id, trustLevel, nodeIsolation, permModel, envActive, refusal, caps, envList, writeGrantList, t2Warn].join('|');
   }
 
   function renderPluginPermissionsSection(doc, plugin = {}, opts = {}) {
@@ -100,6 +103,9 @@
           enforced: perm !== 'net:listen' && !perm.startsWith('dom:')
         })) : []);
     const grantedEnv = Array.isArray(report?.grantedEnv) ? report.grantedEnv : [];
+    const approvedWritePaths = Array.isArray(plugin?.approvedWritePaths) && plugin.approvedWritePaths.length > 0
+      ? plugin.approvedWritePaths
+      : (Array.isArray(report?.approvedWritePaths) ? report.approvedWritePaths : []);
 
     const wrap = doc.createElement('div');
     wrap.className = 'settings-pref-row';
@@ -168,6 +174,14 @@
       envDesc.className = 'ag-sv-row-desc';
       envDesc.textContent = T('perm.allowedEnv', { list: grantedEnv.join(', ') });
       info.appendChild(envDesc);
+    }
+
+    if (approvedWritePaths.length > 0) {
+      const writeDesc = doc.createElement('span');
+      writeDesc.className = 'ag-sv-row-desc';
+      writeDesc.setAttribute('data-agy-approved-write-paths', '1');
+      writeDesc.textContent = T('perm.approvedWritePaths', { list: approvedWritePaths.join(', ') });
+      info.appendChild(writeDesc);
     }
 
     if (report?.refusalReason) {

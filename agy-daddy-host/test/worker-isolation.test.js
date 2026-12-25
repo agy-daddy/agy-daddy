@@ -1274,3 +1274,385 @@ exports.activate = async (host) => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Regression #11: Node 24 含空格路径（macOS Application Support / Windows Program Files）不截断子进程 NODE_OPTIONS', async () => {
+  const {
+    quoteNodeOptionToken,
+    buildPermissionNodeOptions,
+    mergePermissionNodeOptions,
+    applyPermissionNodeOptionsToEnv
+  } = require('../src/core/worker-isolation');
+  const { patchChildProcessArgsWithPermissionEnv } = require('../src/core/plugin-worker');
+
+  // 1) Unit checks for macOS & Windows path quoting + escaping
+  const macArg = '--allow-fs-read=/Users/tester/Library/Application Support/AgyDaddy/plugins/demo/data';
+  const winArg = '--allow-fs-read=C:\\Program Files (x86)\\cloudflared';
+  const plainArg = '--allow-fs-read=/tmp/plain-dir';
+  assert.equal(quoteNodeOptionToken(macArg), `"${macArg}"`);
+  assert.equal(quoteNodeOptionToken(winArg), '"--allow-fs-read=C:\\\\Program Files (x86)\\\\cloudflared"');
+  assert.equal(quoteNodeOptionToken(plainArg), plainArg);
+
+  const execArgvSample = ['--permission', macArg, winArg, plainArg, '--allow-child-process'];
+  const serialized = buildPermissionNodeOptions(execArgvSample);
+  assert.equal(
+    serialized,
+    `--permission "${macArg}" "--allow-fs-read=C:\\\\Program Files (x86)\\\\cloudflared" ${plainArg} --allow-child-process`
+  );
+  assert.equal(
+    mergePermissionNodeOptions('--max-old-space-size=512', execArgvSample),
+    `--max-old-space-size=512 ${serialized}`
+  );
+  // Idempotent when --permission is already present
+  assert.equal(mergePermissionNodeOptions(serialized, execArgvSample), serialized);
+
+  // Windows case-insensitive env key preservation
+  const winEnv = applyPermissionNodeOptionsToEnv(
+    { node_options: '--max-old-space-size=512', Path: 'C:\\Windows' },
+    execArgvSample,
+    { platform: 'win32' }
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(winEnv, 'NODE_OPTIONS'), false);
+  assert.equal(winEnv.node_options, `--max-old-space-size=512 ${serialized}`);
+
+  // child_process signature patching (exec with callback, custom env, deleted process.env.NODE_OPTIONS)
+  const cb = () => {};
+  const patchedExec = patchChildProcessArgsWithPermissionEnv('exec', ['node -v', cb], execArgvSample, {}, 'darwin');
+  assert.equal(patchedExec.length, 3);
+  assert.equal(patchedExec[2], cb);
+  assert.equal(patchedExec[1].env.NODE_OPTIONS, serialized);
+
+  const customEnv = { PATH: '/usr/bin', NODE_OPTIONS: '--max-old-space-size=256' };
+  const patchedSpawn = patchChildProcessArgsWithPermissionEnv(
+    'spawnSync',
+    ['node', ['-v'], { env: customEnv }],
+    execArgvSample,
+    { NODE_OPTIONS: serialized },
+    'darwin'
+  );
+  assert.equal(patchedSpawn[2].env.NODE_OPTIONS, `--max-old-space-size=256 ${serialized}`);
+  assert.equal(customEnv.NODE_OPTIONS, '--max-old-space-size=256');
+
+  // 2) Live E2E under actual Node runtime: worker -> child -> grandchild with spaces in stateDir & workspace
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-space-nodeopts-')));
+  const stateDir = path.join(tmp, 'Library', 'Application Support', 'AgyDaddy');
+  const wsWithSpaces = path.join(tmp, 'Program Files (x86)', 'Workspace App');
+  const wsAfter = path.join(tmp, 'after-space-dir');
+  const forbiddenSibling = path.join(tmp, 'secret-sibling');
+  const pluginDir = path.join(tmp, 'plugins', 'community.space-spawn');
+  for (const d of [stateDir, wsWithSpaces, wsAfter, forbiddenSibling, path.join(pluginDir, 'src')]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+  const spaceFile = path.join(wsWithSpaces, 'space.txt');
+  const afterFile = path.join(wsAfter, 'after.txt');
+  const secretFile = path.join(forbiddenSibling, 'secret.txt');
+  fs.writeFileSync(spaceFile, 'ok-space-file', 'utf8');
+  fs.writeFileSync(afterFile, 'ok-after-file', 'utf8');
+  fs.writeFileSync(secretFile, 'top-secret', 'utf8');
+
+  fs.writeFileSync(path.join(pluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.space-spawn',
+    publisher: 'community',
+    version: '1.0.0',
+    displayName: 'Space Spawn Probe',
+    engines: { agyDaddy: '^1.0.0' },
+    activationEvents: ['onStartup'],
+    main: './src/node.js',
+    provides: {
+      services: {
+        'space-spawn-probe': { version: '1.0.0', realm: 'node' }
+      }
+    },
+    permissions: ['fs:plugin-data', 'fs:user-files', 'process:spawn']
+  }, null, 2));
+
+  fs.writeFileSync(path.join(pluginDir, 'src', 'node.js'), `'use strict';
+const cp = require('node:child_process');
+exports.activate = async (host) => {
+  host.services.provide('space-spawn-probe', {
+    runNested({ spacePath, afterPath, secretPath }) {
+      const grandCode = [
+        'const fs = require("node:fs");',
+        'let secretDenied = false;',
+        'try { fs.readFileSync(' + JSON.stringify(secretPath) + ', "utf8"); } catch (e) { secretDenied = e && e.code === "ERR_ACCESS_DENIED"; }',
+        'console.log(JSON.stringify({',
+        '  space: fs.readFileSync(' + JSON.stringify(spacePath) + ', "utf8"),',
+        '  after: fs.readFileSync(' + JSON.stringify(afterPath) + ', "utf8"),',
+        '  secretDenied,',
+        '  hasChild: Boolean(process.permission && process.permission.has("child"))',
+        '}));'
+      ].join('\\n');
+      const childCode = [
+        'const fs = require("node:fs");',
+        'const cp = require("node:child_process");',
+        'const g = cp.spawnSync(process.execPath, ["-e", ' + JSON.stringify(grandCode) + '], { encoding: "utf8" });',
+        'console.log(JSON.stringify({',
+        '  space: fs.readFileSync(' + JSON.stringify(spacePath) + ', "utf8"),',
+        '  after: fs.readFileSync(' + JSON.stringify(afterPath) + ', "utf8"),',
+        '  hasChild: Boolean(process.permission && process.permission.has("child")),',
+        '  grandStatus: g.status,',
+        '  grand: g.status === 0 ? JSON.parse(g.stdout.trim()) : null,',
+        '  grandErr: g.stderr',
+        '}));'
+      ].join('\\n');
+
+      // Spawn A: default inherited env
+      const rDefault = cp.spawnSync(process.execPath, ['-e', childCode], { encoding: 'utf8' });
+      // Spawn B: custom env overriding NODE_OPTIONS without --permission
+      const rCustom = cp.spawnSync(process.execPath, ['-e', childCode], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH || '', NODE_OPTIONS: '--max-old-space-size=256' }
+      });
+      return {
+        workerNodeOptions: process.env.NODE_OPTIONS || '',
+        defaultStatus: rDefault.status,
+        defaultRes: rDefault.status === 0 ? JSON.parse(rDefault.stdout.trim()) : { stderr: rDefault.stderr },
+        customStatus: rCustom.status,
+        customRes: rCustom.status === 0 ? JSON.parse(rCustom.stdout.trim()) : { stderr: rCustom.stderr }
+      };
+    }
+  });
+};
+`);
+
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    dataDir: path.join(stateDir, 'data'),
+    pluginsDir: path.join(tmp, 'plugins'),
+    homeDir: tmp,
+    workspaceRoots: [wsWithSpaces, wsAfter],
+    retryTransientOnStart: false,
+    plugins: [{
+      id: 'community.space-spawn',
+      installPath: pluginDir,
+      enabled: true,
+      trustLevel: 'T1',
+      grantedPermissions: ['fs:plugin-data', 'fs:user-files', 'process:spawn']
+    }]
+  });
+
+  try {
+    await daemon.start();
+    assert.equal(daemon.activePlugins.has('community.space-spawn'), true, JSON.stringify(Array.from(daemon.pluginErrors.entries())));
+    const call = await daemon.bus.callService('space-spawn-probe', 'runNested', [{
+      spacePath: spaceFile,
+      afterPath: afterFile,
+      secretPath: secretFile
+    }]);
+    assert.equal(call.ok, true);
+    const out = call.value;
+    assert.match(out.workerNodeOptions, /"--allow-fs-read=[^"]*Application Support[^"]*"/);
+    assert.equal(out.defaultStatus, 0, JSON.stringify(out.defaultRes));
+    assert.equal(out.defaultRes.space, 'ok-space-file');
+    assert.equal(out.defaultRes.after, 'ok-after-file');
+    assert.equal(out.defaultRes.hasChild, true);
+    assert.equal(out.defaultRes.grandStatus, 0, JSON.stringify(out.defaultRes));
+    assert.equal(out.defaultRes.grand.space, 'ok-space-file');
+    assert.equal(out.defaultRes.grand.after, 'ok-after-file');
+    assert.equal(out.defaultRes.grand.hasChild, true);
+    assert.equal(out.defaultRes.grand.secretDenied, true);
+
+    assert.equal(out.customStatus, 0, JSON.stringify(out.customRes));
+    assert.equal(out.customRes.space, 'ok-space-file');
+    assert.equal(out.customRes.after, 'ok-after-file');
+    assert.equal(out.customRes.grandStatus, 0, JSON.stringify(out.customRes));
+    assert.equal(out.customRes.grand.space, 'ok-space-file');
+    assert.equal(out.customRes.grand.after, 'ok-after-file');
+    assert.equal(out.customRes.grand.secretDenied, true);
+  } finally {
+    await daemon.stop().catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression #12: T1 fs:user-files 插件动态工作区目录增删授权、热重载与 CLI 入口', async () => {
+  const { execFileSync } = require('node:child_process');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t1-ws-grants-')));
+  const stateDir = path.join(tmp, 'state');
+  const wsA = path.join(tmp, 'My Workspace A');
+  const wsB = path.join(tmp, 'Workspace B');
+  const pluginDir = path.join(tmp, 'plugins', 'community.ws-editor');
+  for (const d of [stateDir, wsA, wsB, path.join(pluginDir, 'src')]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+  fs.writeFileSync(path.join(wsA, 'readme.txt'), 'hello-ws-a', 'utf8');
+  fs.writeFileSync(path.join(wsB, 'readme.txt'), 'hello-ws-b', 'utf8');
+
+  fs.writeFileSync(path.join(pluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.ws-editor',
+    publisher: 'community',
+    version: '1.0.0',
+    displayName: 'Workspace Editor',
+    engines: { agyDaddy: '^1.0.0' },
+    activationEvents: ['onStartup'],
+    main: './src/node.js',
+    provides: {
+      services: {
+        'ws-editor-probe': { version: '1.0.0', realm: 'node' }
+      }
+    },
+    permissions: ['fs:plugin-data', 'fs:user-files']
+  }, null, 2));
+
+  fs.writeFileSync(path.join(pluginDir, 'src', 'node.js'), `'use strict';
+const fs = require('node:fs');
+exports.activate = async (host) => {
+  host.services.provide('ws-editor-probe', {
+    readFile(p) {
+      try {
+        return { ok: true, content: fs.readFileSync(p, 'utf8') };
+      } catch (err) {
+        return { ok: false, code: err?.code || null };
+      }
+    },
+    writeFile(p, content) {
+      try {
+        fs.writeFileSync(p, content, 'utf8');
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, code: err?.code || null };
+      }
+    }
+  });
+};
+`);
+
+  async function postHostBridge(daemon, routePath, payload) {
+    const resp = await fetch(`http://127.0.0.1:${daemon.bridge.port}${routePath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-agy-host-token': daemon.bridge.hostToken
+      },
+      body: JSON.stringify(payload)
+    });
+    return { status: resp.status, body: await resp.json() };
+  }
+
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    dataDir: path.join(stateDir, 'data'),
+    pluginsDir: path.join(tmp, 'plugins'),
+    homeDir: tmp,
+    workspaceRoots: [wsA, wsB],
+    retryTransientOnStart: false,
+    plugins: [{
+      id: 'community.ws-editor',
+      installPath: pluginDir,
+      enabled: true,
+      trustLevel: 'T1',
+      grantedPermissions: ['fs:plugin-data', 'fs:user-files']
+    }]
+  });
+
+  try {
+    await daemon.start();
+    assert.equal(daemon.activePlugins.has('community.ws-editor'), true, JSON.stringify(Array.from(daemon.pluginErrors.entries())));
+
+    const initPayload = daemon.buildPluginManagePayload();
+    assert.ok(initPayload.knownWorkspaceRoots.includes(path.resolve(wsA)));
+    assert.ok(initPayload.knownWorkspaceRoots.includes(path.resolve(wsB)));
+    const initPlugin = initPayload.plugins.find((p) => p.id === 'community.ws-editor');
+    assert.deepEqual(initPlugin.approvedWritePaths, []);
+
+    // Initially: read wsA succeeds, write wsA denied
+    const rA0 = await daemon.bus.callService('ws-editor-probe', 'readFile', [path.join(wsA, 'readme.txt')]);
+    assert.equal(rA0.value.ok, true);
+    assert.equal(rA0.value.content, 'hello-ws-a');
+    const wA0 = await daemon.bus.callService('ws-editor-probe', 'writeFile', [path.join(wsA, 'out.txt'), 'v1']);
+    assert.equal(wA0.value.ok, false);
+    assert.equal(wA0.value.code, 'ERR_ACCESS_DENIED');
+
+    // Unconfirmed add rejected
+    const noConfirm = await postHostBridge(daemon, '/host/plugins/fs-write-grants', {
+      pluginId: 'community.ws-editor',
+      action: 'add',
+      path: wsA,
+      confirm: false
+    });
+    assert.equal(noConfirm.body.ok, false);
+    assert.equal(noConfirm.body.error, 'CONFIRMATION_REQUIRED');
+
+    // Dynamically add wsA (with spaces) -> hot reloads worker
+    const addA = await postHostBridge(daemon, '/host/plugins/fs-write-grants', {
+      pluginId: 'community.ws-editor',
+      action: 'add',
+      path: wsA,
+      confirm: true
+    });
+    assert.equal(addA.status, 200);
+    assert.equal(addA.body.ok, true);
+    assert.equal(addA.body.reloaded, true);
+    assert.deepEqual(addA.body.paths, [path.resolve(wsA)]);
+
+    const wA1 = await daemon.bus.callService('ws-editor-probe', 'writeFile', [path.join(wsA, 'out.txt'), 'v1']);
+    assert.equal(wA1.value.ok, true);
+    assert.equal(fs.readFileSync(path.join(wsA, 'out.txt'), 'utf8'), 'v1');
+    const wB1 = await daemon.bus.callService('ws-editor-probe', 'writeFile', [path.join(wsB, 'out.txt'), 'v1']);
+    assert.equal(wB1.value.ok, false);
+    assert.equal(wB1.value.code, 'ERR_ACCESS_DENIED');
+
+    // Manage payload & permissions UI reflect approvedWritePaths
+    const midPayload = daemon.buildPluginManagePayload();
+    const midPlugin = midPayload.plugins.find((p) => p.id === 'community.ws-editor');
+    assert.deepEqual(midPlugin.approvedWritePaths, [path.resolve(wsA)]);
+    assert.deepEqual(midPlugin.isolationReport.approvedWritePaths, [path.resolve(wsA)]);
+
+    const mockDoc = createMockDocument();
+    const permSec = renderPluginPermissionsSection(mockDoc, midPlugin, { locale: 'zh-CN' });
+    const writeGrantNote = permSec.querySelector('[data-agy-approved-write-paths="1"]');
+    assert.ok(writeGrantNote);
+    assert.ok(writeGrantNote.textContent.includes(path.resolve(wsA)));
+
+    // Dynamically add wsB, then revoke wsA -> wsB writable, wsA revoked immediately
+    const addB = await postHostBridge(daemon, '/host/plugins/fs-write-grants', {
+      pluginId: 'community.ws-editor',
+      action: 'add',
+      path: wsB,
+      confirm: true
+    });
+    assert.equal(addB.body.ok, true);
+    assert.equal(addB.body.reloaded, true);
+    assert.deepEqual(addB.body.paths, [path.resolve(wsA), path.resolve(wsB)]);
+
+    const rmA = await postHostBridge(daemon, '/host/plugins/fs-write-grants', {
+      pluginId: 'community.ws-editor',
+      action: 'remove',
+      path: wsA,
+      confirm: true
+    });
+    assert.equal(rmA.body.ok, true);
+    assert.equal(rmA.body.reloaded, true);
+    assert.deepEqual(rmA.body.paths, [path.resolve(wsB)]);
+
+    const wA2 = await daemon.bus.callService('ws-editor-probe', 'writeFile', [path.join(wsA, 'out2.txt'), 'v2']);
+    assert.equal(wA2.value.ok, false);
+    assert.equal(wA2.value.code, 'ERR_ACCESS_DENIED');
+    const wB2 = await daemon.bus.callService('ws-editor-probe', 'writeFile', [path.join(wsB, 'out.txt'), 'v2']);
+    assert.equal(wB2.value.ok, true);
+    assert.equal(fs.readFileSync(path.join(wsB, 'out.txt'), 'utf8'), 'v2');
+
+    // CLI entry: agy-daddy plugin fs-grants list / add / remove / clear
+    const cliPath = path.resolve(__dirname, '..', 'src', 'cli.js');
+    const cliEnv = { ...process.env, AGY_DADDY_STATE_DIR: stateDir };
+    const cliList = JSON.parse(execFileSync(process.execPath, [cliPath, 'plugin', 'fs-grants', 'list', 'community.ws-editor'], { env: cliEnv, encoding: 'utf8' }));
+    assert.equal(cliList.ok, true);
+    assert.deepEqual(cliList.paths, [path.resolve(wsB)]);
+
+    const cliAdd = JSON.parse(execFileSync(process.execPath, [cliPath, 'plugin', 'fs-grants', 'add', 'community.ws-editor', wsA], { env: cliEnv, encoding: 'utf8' }));
+    assert.equal(cliAdd.ok, true);
+    assert.deepEqual(cliAdd.paths, [path.resolve(wsB), path.resolve(wsA)]);
+
+    const cliRm = JSON.parse(execFileSync(process.execPath, [cliPath, 'plugin', 'fs-grants', 'remove', 'community.ws-editor', wsB], { env: cliEnv, encoding: 'utf8' }));
+    assert.equal(cliRm.ok, true);
+    assert.deepEqual(cliRm.paths, [path.resolve(wsA)]);
+
+    const cliClear = JSON.parse(execFileSync(process.execPath, [cliPath, 'plugin', 'fs-grants', 'clear', 'community.ws-editor'], { env: cliEnv, encoding: 'utf8' }));
+    assert.equal(cliClear.ok, true);
+    assert.deepEqual(cliClear.paths, []);
+  } finally {
+    await daemon.stop().catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

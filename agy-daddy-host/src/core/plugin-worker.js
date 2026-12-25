@@ -9,6 +9,102 @@ const { PluginDataStore } = require('./storage');
 const { NATIVE_RPC_CAPABILITIES } = require('../contracts/constants');
 const { createWorkspaceOrgRuntime } = require('./workspace-org');
 const { createRedactor } = require('./redactor');
+const {
+  getEnvValue,
+  buildPermissionNodeOptions,
+  hasPermissionFlagInNodeOptions,
+  applyPermissionNodeOptionsToEnv
+} = require('./worker-isolation');
+
+function isPlainOptionsObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Node 24.22.1 permission propagation concatenates `process.execArgv` into child `NODE_OPTIONS`
+ * without quoting whitespace (breaking macOS `Application Support` and Windows `Program Files`
+ * paths and truncating every subsequent `--allow-*` option). Pre-populating properly quoted
+ * `--permission` flags in `NODE_OPTIONS` prevents Node from appending unquoted flags.
+ *
+ * @param {string} methodName
+ * @param {any[]} rawArgs
+ * @param {string[]} [execArgv]
+ * @param {NodeJS.ProcessEnv | Record<string, any>} [baseEnv]
+ * @param {NodeJS.Platform} [platform]
+ * @returns {any[]}
+ */
+function patchChildProcessArgsWithPermissionEnv(
+  methodName,
+  rawArgs,
+  execArgv = process.execArgv,
+  baseEnv = process.env,
+  platform = process.platform
+) {
+  const args = Array.isArray(rawArgs) ? [...rawArgs] : [];
+  if (!buildPermissionNodeOptions(execArgv)) {
+    return args;
+  }
+
+  let optIndex = -1;
+  let insertIndex = -1;
+
+  if (methodName === 'exec') {
+    if (isPlainOptionsObject(args[1])) {
+      optIndex = 1;
+    } else if (typeof args[1] === 'function') {
+      insertIndex = 1;
+    } else {
+      optIndex = 1;
+    }
+  } else if (methodName === 'execSync') {
+    optIndex = 1;
+  } else if (methodName === 'execFile') {
+    if (Array.isArray(args[1])) {
+      if (isPlainOptionsObject(args[2])) {
+        optIndex = 2;
+      } else if (typeof args[2] === 'function') {
+        insertIndex = 2;
+      } else {
+        optIndex = 2;
+      }
+    } else if (isPlainOptionsObject(args[1])) {
+      optIndex = 1;
+    } else if (typeof args[1] === 'function') {
+      insertIndex = 1;
+    } else {
+      optIndex = 1;
+    }
+  } else {
+    // spawn, spawnSync, fork, execFileSync
+    optIndex = Array.isArray(args[1]) ? 2 : 1;
+  }
+
+  const existingOptions = optIndex >= 0 && isPlainOptionsObject(args[optIndex]) ? args[optIndex] : null;
+  const hasExplicitEnv = Boolean(
+    existingOptions
+    && Object.prototype.hasOwnProperty.call(existingOptions, 'env')
+    && existingOptions.env !== undefined
+    && existingOptions.env !== null
+  );
+
+  if (!hasExplicitEnv) {
+    const baseNodeOptions = getEnvValue(baseEnv, 'NODE_OPTIONS', platform);
+    if (typeof baseNodeOptions === 'string' && hasPermissionFlagInNodeOptions(baseNodeOptions)) {
+      return args;
+    }
+  }
+
+  const sourceEnv = hasExplicitEnv ? existingOptions.env : baseEnv;
+  const nextEnv = applyPermissionNodeOptionsToEnv(sourceEnv, execArgv, { platform, mutate: false });
+  const nextOptions = existingOptions ? { ...existingOptions, env: nextEnv } : { env: nextEnv };
+
+  if (insertIndex >= 0) {
+    args.splice(insertIndex, 0, nextOptions);
+  } else if (optIndex >= 0) {
+    args[optIndex] = nextOptions;
+  }
+  return args;
+}
 
 function matchOutboundDomain(hostname, permissions) {
   const host = String(hostname || '').toLowerCase();
@@ -353,11 +449,13 @@ function installWorkerCapabilityAuditors({ pluginDir = '', pluginDataDir = '', h
   for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
     const orig = childProcess[name];
     if (typeof orig !== 'function') continue;
-    childProcess[name] = function auditedChildProcess(cmd, args, ...rest) {
+    childProcess[name] = function auditedChildProcess(...rawCallArgs) {
+      const [cmd, args] = rawCallArgs;
       const argList = Array.isArray(args) ? args.map(String) : [];
       const target = [String(cmd || ''), ...argList].filter(Boolean).join(' ');
+      const callArgs = patchChildProcessArgsWithPermissionEnv(name, rawCallArgs, process.execArgv, process.env, process.platform);
       try {
-        const res = orig.call(this, cmd, args, ...rest);
+        const res = orig.call(this, ...callArgs);
         if (res && res.error && res.error.code === 'ERR_ACCESS_DENIED') {
           safeEmit({
             capability: 'process:spawn',
@@ -392,6 +490,9 @@ function installWorkerCapabilityAuditors({ pluginDir = '', pluginDataDir = '', h
 }
 
 if (require.main === module) {
+  if (buildPermissionNodeOptions(process.execArgv)) {
+    applyPermissionNodeOptionsToEnv(process.env, process.execArgv, { platform: process.platform, mutate: true });
+  }
   const routeHandlers = new Map();
   const serviceMethods = new Map();
   const commandHandlers = new Map();
@@ -1205,5 +1306,6 @@ if (require.main === module) {
 module.exports = {
   matchOutboundDomain,
   createScopedNetFetch,
-  classifyFsCapability
+  classifyFsCapability,
+  patchChildProcessArgsWithPermissionEnv
 };

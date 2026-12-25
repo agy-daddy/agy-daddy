@@ -924,3 +924,137 @@ test('底座 Antigravity 路径配置项：高度样式防拉伸 + 浏览选择�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Plugin Detail UI: T1 fs:user-files 插件提供工作区动态读写授权卡片、浏览选择、一键授权与移除', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-fs-grants-ui-')));
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const wsOne = path.join(root, 'Workspace One');
+  const wsTwo = path.join(root, 'Workspace Two');
+  const t1Dir = path.join(pluginsDir, 'community.ws-ui-demo');
+  const t0Dir = path.join(pluginsDir, 'agy-daddy.t0-demo');
+  for (const d of [stateDir, pluginsDir, wsOne, wsTwo, path.join(t1Dir, 'src'), path.join(t0Dir, 'src')]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+
+  fs.writeFileSync(path.join(t1Dir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.ws-ui-demo',
+    publisher: 'community',
+    version: '1.0.0',
+    displayName: 'WS UI Demo',
+    engines: { agyDaddy: '^1.0.0' },
+    activationEvents: ['onStartup'],
+    main: './src/node.js',
+    permissions: ['fs:plugin-data', 'fs:user-files']
+  }, null, 2));
+  fs.writeFileSync(path.join(t1Dir, 'src', 'node.js'), `'use strict';\nexports.activate = async () => {};\n`);
+
+  fs.writeFileSync(path.join(t0Dir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'agy-daddy.t0-demo',
+    publisher: 'agy-daddy',
+    version: '1.0.0',
+    displayName: 'T0 Demo',
+    engines: { agyDaddy: '^1.0.0' },
+    activationEvents: ['onStartup'],
+    main: './src/node.js',
+    permissions: ['fs:plugin-data', 'fs:user-files']
+  }, null, 2));
+  fs.writeFileSync(path.join(t0Dir, 'src', 'node.js'), `'use strict';\nexports.activate = async () => {};\n`);
+
+  const browseCalls = [];
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    homeDir: root,
+    workspaceRoots: [wsOne, wsTwo],
+    retryTransientOnStart: false,
+    browseLocalPluginFn: async (opts) => {
+      browseCalls.push(opts);
+      return { ok: true, cancelled: false, path: wsTwo };
+    },
+    plugins: [
+      {
+        id: 'community.ws-ui-demo',
+        installPath: t1Dir,
+        enabled: true,
+        trustLevel: 'T1',
+        grantedPermissions: ['fs:plugin-data', 'fs:user-files']
+      },
+      {
+        id: 'agy-daddy.t0-demo',
+        installPath: t0Dir,
+        enabled: true,
+        trustLevel: 'T0',
+        grantedPermissions: ['fs:plugin-data', 'fs:user-files']
+      }
+    ]
+  });
+
+  try {
+    const started = await daemon.start();
+    const uiDoc = createMockDocument();
+    const uiWin = { location: { href: 'https://127.0.0.1:51410/' } };
+    const uiHost = createHostRuntime({
+      document: uiDoc,
+      window: uiWin,
+      fetch: globalThis.fetch,
+      anchorsRegistry: loadAnchorsRegistry(),
+      bridgePort: started.port,
+      hostToken: daemon.bridge.hostToken,
+      locale: 'zh-CN'
+    });
+
+    try {
+      uiHost.toggleSettingsPanel(true);
+      const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
+      await waitFor(() => Boolean(shadow.querySelector('[data-plugin-detail="community.ws-ui-demo"]')));
+      shadow.querySelector('[data-plugin-detail="community.ws-ui-demo"]').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-plugin-fs-write-grants-card')));
+
+      // 1. 初始为空，且展示已知工作区一键授权按钮
+      assert.ok(shadow.querySelector('#agy-fs-grant-empty'));
+      const quickBtnOne = shadow.querySelector(`[data-fs-grant-quick-add="${wsOne}"]`);
+      assert.ok(quickBtnOne, 'known workspace quick-add button should be rendered');
+
+      // 2. 点击已知工作区一键授权 -> 落盘并热重载
+      quickBtnOne.click();
+      await waitFor(() => Boolean(shadow.querySelector(`[data-fs-grant-item="${wsOne}"]`)));
+      assert.deepEqual(daemon.getPluginApprovedWritePaths('community.ws-ui-demo'), [wsOne]);
+
+      // 3. 点击浏览按钮 -> 回填 wsTwo，再点「授权读写」添加
+      shadow.querySelector('#agy-fs-grant-browse-btn').click();
+      await waitFor(() => shadow.querySelector('#agy-fs-grant-path-input').value === wsTwo);
+      assert.equal(browseCalls.length, 1);
+
+      shadow.querySelector('#agy-fs-grant-add-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector(`[data-fs-grant-item="${wsTwo}"]`)));
+      assert.deepEqual(daemon.getPluginApprovedWritePaths('community.ws-ui-demo'), [wsOne, wsTwo]);
+
+      // 4. 提交受保护目录 -> 展示明确错误提示
+      const inputEl = shadow.querySelector('#agy-fs-grant-path-input');
+      inputEl.value = path.join(root, '.config');
+      inputEl.dispatchEvent({ type: 'input', target: inputEl });
+      shadow.querySelector('#agy-fs-grant-add-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-fs-grant-error')));
+
+      // 5. 移除 wsOne -> 从列表与持久化文件中撤销
+      shadow.querySelector(`[data-fs-grant-remove="${wsOne}"]`).click();
+      await waitFor(() => !shadow.querySelector(`[data-fs-grant-item="${wsOne}"]`));
+      assert.deepEqual(daemon.getPluginApprovedWritePaths('community.ws-ui-demo'), [wsTwo]);
+
+      // 6. T0 插件不显示工作区动态写授权卡片
+      shadow.querySelector('#agy-detail-back-btn').click();
+      await waitFor(() => Boolean(shadow.querySelector('[data-plugin-detail="agy-daddy.t0-demo"]')));
+      shadow.querySelector('[data-plugin-detail="agy-daddy.t0-demo"]').click();
+      await waitFor(() => Boolean(shadow.querySelector('#agy-detail-meta-card')));
+      assert.equal(shadow.querySelector('#agy-plugin-fs-write-grants-card'), null);
+    } finally {
+      await uiHost.dispose();
+    }
+  } finally {
+    await daemon.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1761,12 +1761,13 @@ async function activate(host, options = {}) {
     await serviceMethods.dismissAlert(body)
   ));
   const stopBrowseCliProfileRootCmd = typeof host.commands?.register === 'function'
-    ? host.commands.register('quota.browse-cli-profile-root', async (opts = {}) => (
-      await browseCliProfileRoot({
-        ...(opts && typeof opts === 'object' ? opts : {}),
-        existingRoots: opts?.values?.cliProfileRoots ?? currentSettings.cliProfileRoots
-      })
-    ))
+    ? host.commands.register('quota.browse-cli-profile-root', async (/** @type {any} */ opts = {}) => {
+      const rawOpts = opts && typeof opts === 'object' ? opts : {};
+      return await browseCliProfileRoot({
+        ...rawOpts,
+        existingRoots: rawOpts.values?.cliProfileRoots ?? currentSettings.cliProfileRoots
+      });
+    })
     : () => {};
 
   syncLowFreqRefreshTimer();

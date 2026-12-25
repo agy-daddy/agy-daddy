@@ -201,7 +201,7 @@ const CAPABILITY_POLICY_TABLE = Object.freeze({
     access: 'write',
     trust: Object.freeze({ T0: 'auto', T1: 'warn-auto', T2: 'confirm' }),
     enforcement: 'enforced',
-    enforcementNote: '写权限默认仅限本插件数据目录；fs:user-files 仅开放显式配置的工作区与声明路径只读'
+    enforcementNote: '写权限默认仅限本插件数据目录；fs:user-files 默认开放显式配置的工作区与声明路径只读，并可通过宿主动态授权指定工作区目录读写'
   }),
   'net:listen': Object.freeze({
     id: 'net:listen',
@@ -1031,6 +1031,8 @@ function buildPluginCapabilityReport(manifest, trustPolicy = {}, isolationMeta =
     refusalReason,
     grantedEnv,
     grantedFsPaths: Array.isArray(trustPolicy.grantedFsPaths) ? trustPolicy.grantedFsPaths : [],
+    approvedWritePaths: Array.isArray(isolationMeta?.approvedWritePaths) ? [...isolationMeta.approvedWritePaths] : [],
+    fsWritePaths: Array.isArray(isolationMeta?.fsWritePaths) ? [...isolationMeta.fsWritePaths] : [],
     grantedCapabilities,
     enforcedSummary: enforcedItems,
     declarativeSummary: nonEnforcedItems,

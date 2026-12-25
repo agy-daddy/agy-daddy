@@ -1198,7 +1198,7 @@ async function activate(host) {
     }
 
     if (typeof host?.commands?.register === 'function') {
-      runtime.disposeBrowseCmd = host.commands.register('web.browse-allowed-root', async (opts = {}) => {
+      runtime.disposeBrowseCmd = host.commands.register('web.browse-allowed-root', async (/** @type {any} */ opts = {}) => {
         return await browseAllowedRoot(opts || {});
       });
     }

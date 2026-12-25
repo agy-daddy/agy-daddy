@@ -1331,51 +1331,72 @@ async function main(argv = process.argv.slice(2)) {
       const grantAction = String(positional[2] || 'list').toLowerCase();
       const pluginId = String(positional[3] || '').trim();
       const dirArg = positional[4] ? String(positional[4]).trim() : '';
+      const rawAccess = flags.read === true
+        ? 'read'
+        : (typeof flags.access === 'string' && flags.access.trim()
+          ? flags.access.trim().toLowerCase()
+          : (grantAction === 'remove' || grantAction === 'rm' || grantAction === 'clear' ? 'all' : 'write'));
+      const access = rawAccess === 'read' || rawAccess === 'write' || rawAccess === 'all' ? rawAccess : 'write';
       if (!pluginId) {
-        throw new Error('Usage: agy-daddy plugin fs-grants <list|add|remove|clear> <pluginId> [dirPath]');
+        throw new Error('Usage: agy-daddy plugin fs-grants <list|add|remove|clear> <pluginId> [dirPath] [--access read|write|all]');
       }
       const daemonHelper = new AgyDaddyDaemon({
         stateDir: getStateDir(),
         workspaceRoot: typeof flags.workspace === 'string' ? flags.workspace : undefined
       });
       if (grantAction === 'list' || grantAction === 'get') {
+        const grants = daemonHelper.getPluginFsGrants(pluginId);
         console.log(JSON.stringify({
           ok: true,
           pluginId,
-          paths: daemonHelper.getPluginApprovedWritePaths(pluginId),
+          paths: grants.writePaths,
+          readPaths: grants.readPaths,
+          writePaths: grants.writePaths,
           knownWorkspaceRoots: daemonHelper.getKnownWorkspaceRoots()
         }, null, 2));
         return;
       }
       if (grantAction === 'add') {
         if (!dirArg) {
-          throw new Error('Usage: agy-daddy plugin fs-grants add <pluginId> <dirPath>');
+          throw new Error('Usage: agy-daddy plugin fs-grants add <pluginId> <dirPath> [--access read|write]');
         }
-        const res = await daemonHelper.addPluginApprovedWritePaths(pluginId, [dirArg], {
-          reloadIfActive: false,
-          strict: true
-        });
-        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
+        const res = access === 'read'
+          ? await daemonHelper.addPluginApprovedReadPaths(pluginId, [dirArg], {
+              reloadIfActive: false,
+              strict: true
+            })
+          : await daemonHelper.addPluginApprovedWritePaths(pluginId, [dirArg], {
+              reloadIfActive: false,
+              strict: true
+            });
+        const grants = daemonHelper.getPluginFsGrants(pluginId);
+        console.log(JSON.stringify({ ...res, pluginId, access, readPaths: grants.readPaths, writePaths: grants.writePaths }, null, 2));
         if (!res.ok) process.exitCode = 1;
         return;
       }
       if (grantAction === 'remove' || grantAction === 'rm') {
         if (!dirArg) {
-          throw new Error('Usage: agy-daddy plugin fs-grants remove <pluginId> <dirPath>');
+          throw new Error('Usage: agy-daddy plugin fs-grants remove <pluginId> <dirPath> [--access read|write|all]');
         }
-        const res = await daemonHelper.removePluginApprovedWritePaths(pluginId, [dirArg], {
+        const res = await daemonHelper.revokePluginFsGrant(pluginId, [dirArg], access, {
           reloadIfActive: false
         });
-        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
+        console.log(JSON.stringify({ ...res, pluginId, access }, null, 2));
         if (!res.ok) process.exitCode = 1;
         return;
       }
       if (grantAction === 'clear') {
-        const res = await daemonHelper.setPluginApprovedWritePaths(pluginId, [], {
-          reloadIfActive: false,
-          strict: false
-        });
-        console.log(JSON.stringify({ ...res, pluginId }, null, 2));
+        let res;
+        if (access === 'read') {
+          res = await daemonHelper.setPluginApprovedReadPaths(pluginId, [], { reloadIfActive: false, strict: false });
+        } else if (access === 'write') {
+          res = await daemonHelper.setPluginApprovedWritePaths(pluginId, [], { reloadIfActive: false, strict: false });
+        } else {
+          await daemonHelper.setPluginApprovedReadPaths(pluginId, [], { reloadIfActive: false, strict: false });
+          res = await daemonHelper.setPluginApprovedWritePaths(pluginId, [], { reloadIfActive: false, strict: false });
+        }
+        const grants = daemonHelper.getPluginFsGrants(pluginId);
+        console.log(JSON.stringify({ ...res, pluginId, access, readPaths: grants.readPaths, writePaths: grants.writePaths }, null, 2));
         if (!res.ok) process.exitCode = 1;
         return;
       }

@@ -145,6 +145,7 @@ function detectIsolatedCapabilities(rendererSource, options = {}) {
       anchors: true,
       topbar: true,
       settings: true,
+      permissions: true,
       styles: true,
       events: true,
       schedule: true,
@@ -171,6 +172,7 @@ function detectIsolatedCapabilities(rendererSource, options = {}) {
     anchors: src.includes('anchors') || hostDom || surfaces,
     topbar: src.includes('topbar'),
     settings: src.includes('settings'),
+    permissions: src.includes('permissions'),
     styles: src.includes('styles'),
     events: src.includes('events'),
     schedule: src.includes('schedule'),
@@ -1955,6 +1957,29 @@ if (doc && typeof doc.addEventListener === 'function') {
   }
 `),
 
+  ctxPermissions: compactJs(`
+  permissions: {
+    requestWorkspaceAccess: function(opts) {
+      var o = opts && typeof opts === 'object' ? opts : {};
+      return sendToMain({
+        action: 'permissions.requestWorkspaceAccess',
+        path: typeof o.path === 'string' ? o.path : '',
+        access: o.access === 'read' ? 'read' : 'write',
+        reason: typeof o.reason === 'string' ? o.reason : ''
+      }, 120000);
+    },
+    revokeWorkspaceAccess: function(opts) {
+      var o = opts && typeof opts === 'object' ? opts : {};
+      var acc = o.access === 'read' || o.access === 'write' ? o.access : 'all';
+      return sendToMain({
+        action: 'permissions.revokeWorkspaceAccess',
+        path: typeof o.path === 'string' ? o.path : '',
+        access: acc
+      }, 120000);
+    }
+  }
+`),
+
   ctxSchedule: compactJs(`
   schedule: {
     every: function(ms, fn, opts) {
@@ -2363,6 +2388,7 @@ function buildIsolatedWorldPluginScript(pluginId, rendererSource, options = {}) 
   if (caps.settingsPage) ctxProps.push(CHUNKS.ctxSettingsPage);
   if (caps.surfaces) ctxProps.push(CHUNKS.ctxSurfaces);
   if (caps.settings) ctxProps.push(CHUNKS.ctxSettings);
+  if (caps.permissions) ctxProps.push(CHUNKS.ctxPermissions);
   if (caps.events) ctxProps.push(CHUNKS.ctxEvents);
   if (caps.schedule) ctxProps.push(CHUNKS.ctxSchedule);
   if (caps.services) ctxProps.push(CHUNKS.ctxServices);

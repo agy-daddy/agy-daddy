@@ -1656,3 +1656,174 @@ exports.activate = async (host) => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Regression #13: T1 fs:user-files 读写分离授权真 Worker 验证（none -> read-only -> read-write -> revoke write -> revoke all）', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rw-sep-'));
+  const stateDir = path.join(tmp, 'state');
+  const pluginsDir = path.join(tmp, 'plugins');
+  const pluginDir = path.join(pluginsDir, 'community.rw-sep');
+  const wsDir = path.join(tmp, 'workspace-rw');
+  fs.mkdirSync(path.join(pluginDir, 'src'), { recursive: true });
+  fs.mkdirSync(wsDir, { recursive: true });
+  fs.writeFileSync(path.join(wsDir, 'seed.txt'), 'hello-ro', 'utf8');
+
+  fs.writeFileSync(path.join(pluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.rw-sep',
+    publisher: 'community',
+    displayName: 'RW Sep Probe',
+    version: '1.0.0',
+    engines: { agyDaddy: '^1.0.0' },
+    world: 'isolated',
+    main: './src/node.js',
+    permissions: ['fs:user-files'],
+    provides: { services: { rwsep: { version: '1.0.0', realm: 'node' } } }
+  }));
+  fs.writeFileSync(path.join(pluginDir, 'src', 'node.js'), `
+const fs = require('node:fs');
+const path = require('node:path');
+module.exports = {
+  async activate(host) {
+    await host.services.provide('rwsep', {
+      probe(dir) {
+        const hasRead = Boolean(process.permission && process.permission.has('fs.read', dir));
+        const hasWrite = Boolean(process.permission && process.permission.has('fs.write', dir));
+        let readOk = false;
+        let writeOk = false;
+        let readErr = '';
+        let writeErr = '';
+        try {
+          readOk = fs.readFileSync(path.join(dir, 'seed.txt'), 'utf8') === 'hello-ro';
+        } catch (e) { readErr = e.code || e.message; }
+        try {
+          fs.writeFileSync(path.join(dir, 'out.txt'), 'written', 'utf8');
+          writeOk = true;
+        } catch (e) { writeErr = e.code || e.message; }
+        return { hasRead, hasWrite, readOk, writeOk, readErr, writeErr };
+      }
+    });
+  }
+};
+`);
+
+  async function postHostBridge(daemonRef, routePath, payload) {
+    const resp = await fetch(`http://127.0.0.1:${daemonRef.bridge.port}${routePath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-agy-host-token': daemonRef.bridge.hostToken
+      },
+      body: JSON.stringify(payload)
+    });
+    return { status: resp.status, body: await resp.json() };
+  }
+
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    dataDir: path.join(stateDir, 'data'),
+    pluginsDir,
+    homeDir: tmp,
+    retryTransientOnStart: false,
+    plugins: [{
+      id: 'community.rw-sep',
+      installPath: pluginDir,
+      enabled: true,
+      trustLevel: 'T1',
+      grantedPermissions: ['fs:plugin-data', 'fs:user-files']
+    }]
+  });
+  try {
+    await daemon.start();
+    assert.equal(daemon.activePlugins.has('community.rw-sep'), true, JSON.stringify(Array.from(daemon.pluginErrors.entries())));
+
+    // 1. 初始：无任何授权 -> 读、写全部被拦截
+    const s0 = await daemon.bus.callService('rwsep', 'probe', [wsDir]);
+    assert.equal(s0.value.hasRead, false);
+    assert.equal(s0.value.hasWrite, false);
+    assert.equal(s0.value.readOk, false);
+    assert.equal(s0.value.writeOk, false);
+    assert.equal(s0.value.readErr, 'ERR_ACCESS_DENIED');
+    assert.equal(s0.value.writeErr, 'ERR_ACCESS_DENIED');
+
+    // 2. 仅授予读取权限 -> 可读不可写
+    const gRead = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.rw-sep',
+      action: 'add',
+      access: 'read',
+      path: wsDir,
+      confirm: true
+    });
+    assert.equal(gRead.status, 200);
+    assert.equal(gRead.body.ok, true);
+    assert.equal(gRead.body.reloaded, true);
+    assert.deepEqual(gRead.body.readPaths, [path.resolve(wsDir)]);
+    assert.deepEqual(gRead.body.writePaths, []);
+
+    const s1 = await daemon.bus.callService('rwsep', 'probe', [wsDir]);
+    assert.equal(s1.value.hasRead, true);
+    assert.equal(s1.value.hasWrite, false);
+    assert.equal(s1.value.readOk, true);
+    assert.equal(s1.value.writeOk, false);
+    assert.equal(s1.value.writeErr, 'ERR_ACCESS_DENIED');
+
+    // 3. 升级授予写入权限 -> 可读可写
+    const gWrite = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.rw-sep',
+      action: 'add',
+      access: 'write',
+      path: wsDir,
+      confirm: true
+    });
+    assert.equal(gWrite.status, 200);
+    assert.equal(gWrite.body.ok, true);
+    assert.equal(gWrite.body.reloaded, true);
+    assert.deepEqual(gWrite.body.writePaths, [path.resolve(wsDir)]);
+
+    const s2 = await daemon.bus.callService('rwsep', 'probe', [wsDir]);
+    assert.equal(s2.value.hasRead, true);
+    assert.equal(s2.value.hasWrite, true);
+    assert.equal(s2.value.readOk, true);
+    assert.equal(s2.value.writeOk, true);
+
+    // 4. 仅撤销写入权限 -> 回退到仅可读
+    const rWrite = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.rw-sep',
+      action: 'remove',
+      access: 'write',
+      path: wsDir,
+      confirm: true
+    });
+    assert.equal(rWrite.status, 200);
+    assert.equal(rWrite.body.ok, true);
+    assert.equal(rWrite.body.reloaded, true);
+    assert.deepEqual(rWrite.body.readPaths, [path.resolve(wsDir)]);
+    assert.deepEqual(rWrite.body.writePaths, []);
+
+    const s3 = await daemon.bus.callService('rwsep', 'probe', [wsDir]);
+    assert.equal(s3.value.hasRead, true);
+    assert.equal(s3.value.hasWrite, false);
+    assert.equal(s3.value.readOk, true);
+    assert.equal(s3.value.writeOk, false);
+
+    // 5. 撤销全部权限 -> 回到未授权
+    const rAll = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.rw-sep',
+      action: 'remove',
+      access: 'all',
+      path: wsDir,
+      confirm: true
+    });
+    assert.equal(rAll.status, 200);
+    assert.equal(rAll.body.ok, true);
+    assert.deepEqual(rAll.body.readPaths, []);
+    assert.deepEqual(rAll.body.writePaths, []);
+
+    const s4 = await daemon.bus.callService('rwsep', 'probe', [wsDir]);
+    assert.equal(s4.value.hasRead, false);
+    assert.equal(s4.value.hasWrite, false);
+    assert.equal(s4.value.readOk, false);
+  } finally {
+    await daemon.stop().catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

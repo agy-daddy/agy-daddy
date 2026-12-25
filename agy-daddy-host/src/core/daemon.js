@@ -1061,8 +1061,8 @@ class AgyDaddyDaemon extends EventEmitter {
     const action = String(body?.action || 'get').toLowerCase();
     const isSettingsWrite = action === 'save' || action === 'update';
 
-    if (routePath === '/host/plugins/fs-write-grants') {
-      reasons.push('modify fs write grants');
+    if (routePath === '/host/plugins/fs-write-grants' || routePath === '/host/plugins/fs-grants') {
+      reasons.push('modify fs grants');
     }
 
     if (routePath === '/host/tray/invoke' && String(body?.itemId || '').trim() === 'host:quit') {
@@ -1588,9 +1588,12 @@ class AgyDaddyDaemon extends EventEmitter {
     return path.join(this.stateDir, 'host-fs-write-grants.json');
   }
 
-  getPluginApprovedWritePaths(pluginId) {
+  getHostFsReadGrantsPath() {
+    return path.join(this.stateDir, 'host-fs-read-grants.json');
+  }
+
+  _readApprovedGrantPathsFromFile(grantsFile, pluginId) {
     const safeId = assertSafePluginId(pluginId);
-    const grantsFile = this.getHostFsWriteGrantsPath();
     const { data } = safeReadJsonSync(grantsFile, {}, { quarantineCorrupt: false });
     const list = Array.isArray(data?.[safeId]) ? data[safeId] : [];
     const homeDir = this.options.homeDir || os.homedir();
@@ -1610,7 +1613,7 @@ class AgyDaddyDaemon extends EventEmitter {
     return out;
   }
 
-  async setPluginApprovedWritePaths(pluginId, rawPaths = [], opts = {}) {
+  async _setApprovedGrantPathsInFile(grantsFile, pluginId, rawPaths = [], opts = {}) {
     const safeId = assertSafePluginId(pluginId);
     const homeDir = this.options.homeDir || os.homedir();
     const inputList = Array.isArray(rawPaths) ? rawPaths : [];
@@ -1640,7 +1643,6 @@ class AgyDaddyDaemon extends EventEmitter {
       };
     }
 
-    const grantsFile = this.getHostFsWriteGrantsPath();
     const lockResult = withFileLockSync(grantsFile, () => {
       const { data } = safeReadJsonSync(grantsFile, {}, { quarantineCorrupt: false });
       const currentMap = isPlainObj(data) ? { ...data } : {};
@@ -1657,7 +1659,7 @@ class AgyDaddyDaemon extends EventEmitter {
       }
       const wr = safeWriteJsonSync(grantsFile, currentMap);
       if (!wr.ok) {
-        throw new Error(wr.error || 'Failed to write host-fs-write-grants.json');
+        throw new Error(wr.error || `Failed to write ${path.basename(grantsFile)}`);
       }
       return { changed: true, paths: nextList };
     });
@@ -1674,6 +1676,127 @@ class AgyDaddyDaemon extends EventEmitter {
       paths: lockResult.paths,
       reloaded
     };
+  }
+
+  _buildRemovePathKeys(rawPaths = []) {
+    const homeDir = this.options.homeDir || os.homedir();
+    const isWin = process.platform === 'win32';
+    const normalizeCmp = (p) => {
+      const fwd = normalizeForwardPath(p);
+      return isWin ? fwd.toLowerCase() : fwd;
+    };
+    const removeKeys = new Set();
+    for (const raw of rawPaths) {
+      removeKeys.add(normalizeCmp(raw));
+      const check = isPathSafeForPermission(raw, homeDir);
+      if (check.ok) {
+        if (check.resolved) removeKeys.add(normalizeCmp(check.resolved));
+        if (check.real) removeKeys.add(normalizeCmp(check.real));
+      } else {
+        const resolved = path.resolve(raw);
+        removeKeys.add(normalizeCmp(resolved));
+        removeKeys.add(normalizeCmp(safeRealpath(resolved)));
+      }
+    }
+    return { removeKeys, normalizeCmp };
+  }
+
+  getPluginApprovedReadPaths(pluginId) {
+    return this._readApprovedGrantPathsFromFile(this.getHostFsReadGrantsPath(), pluginId);
+  }
+
+  async setPluginApprovedReadPaths(pluginId, rawPaths = [], opts = {}) {
+    return await this._setApprovedGrantPathsInFile(this.getHostFsReadGrantsPath(), pluginId, rawPaths, opts);
+  }
+
+  async addPluginApprovedReadPaths(pluginId, rawPaths = [], opts = {}) {
+    const safeId = assertSafePluginId(pluginId);
+    const inputList = Array.isArray(rawPaths)
+      ? rawPaths
+      : (typeof rawPaths === 'string' ? [rawPaths] : []);
+    const trimmedList = inputList
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean);
+    if (trimmedList.length === 0) {
+      return { ok: false, error: 'PATH_REQUIRED' };
+    }
+    const existing = this.getPluginApprovedReadPaths(safeId);
+    return await this.setPluginApprovedReadPaths(safeId, [...existing, ...trimmedList], {
+      reloadIfActive: opts.reloadIfActive !== false,
+      strict: opts.strict !== false
+    });
+  }
+
+  async removePluginApprovedReadPaths(pluginId, rawPaths = [], opts = {}) {
+    const safeId = assertSafePluginId(pluginId);
+    const inputList = Array.isArray(rawPaths)
+      ? rawPaths
+      : (typeof rawPaths === 'string' ? [rawPaths] : []);
+    const trimmedList = inputList
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean);
+    if (trimmedList.length === 0) {
+      return { ok: false, error: 'PATH_REQUIRED' };
+    }
+    const { removeKeys, normalizeCmp } = this._buildRemovePathKeys(trimmedList);
+    const existing = this.getPluginApprovedReadPaths(safeId);
+    const nextList = existing.filter((entry) => {
+      const resolvedKey = normalizeCmp(entry);
+      const realKey = normalizeCmp(safeRealpath(entry));
+      return !removeKeys.has(resolvedKey) && !removeKeys.has(realKey);
+    });
+    return await this.setPluginApprovedReadPaths(safeId, nextList, {
+      reloadIfActive: opts.reloadIfActive !== false,
+      strict: false
+    });
+  }
+
+  getPluginFsGrants(pluginId) {
+    return {
+      readPaths: this.getPluginApprovedReadPaths(pluginId),
+      writePaths: this.getPluginApprovedWritePaths(pluginId)
+    };
+  }
+
+  async revokePluginFsGrant(pluginId, rawPaths = [], access = 'all', opts = {}) {
+    const safeId = assertSafePluginId(pluginId);
+    const mode = String(access || 'all').toLowerCase();
+    const shouldReload = opts.reloadIfActive !== false;
+    let changed = false;
+    if (mode === 'write') {
+      const wRes = await this.removePluginApprovedWritePaths(safeId, rawPaths, { reloadIfActive: false });
+      if (!wRes.ok) return wRes;
+      changed = Boolean(wRes.changed);
+    } else {
+      const rRes = await this.removePluginApprovedReadPaths(safeId, rawPaths, { reloadIfActive: false });
+      if (!rRes.ok) return rRes;
+      const wRes = await this.removePluginApprovedWritePaths(safeId, rawPaths, { reloadIfActive: false });
+      if (!wRes.ok) return wRes;
+      changed = Boolean(rRes.changed || wRes.changed);
+    }
+    const active = this.activePlugins.get(safeId);
+    let reloaded = false;
+    if (changed && shouldReload && active?.workerHandle) {
+      await this.reloadPlugin(safeId);
+      reloaded = true;
+    }
+    const grants = this.getPluginFsGrants(safeId);
+    return {
+      ok: true,
+      changed,
+      readPaths: grants.readPaths,
+      writePaths: grants.writePaths,
+      paths: grants.writePaths,
+      reloaded
+    };
+  }
+
+  getPluginApprovedWritePaths(pluginId) {
+    return this._readApprovedGrantPathsFromFile(this.getHostFsWriteGrantsPath(), pluginId);
+  }
+
+  async setPluginApprovedWritePaths(pluginId, rawPaths = [], opts = {}) {
+    return await this._setApprovedGrantPathsInFile(this.getHostFsWriteGrantsPath(), pluginId, rawPaths, opts);
   }
 
   async addPluginApprovedWritePaths(pluginId, rawPaths = [], opts = {}) {
@@ -2221,6 +2344,7 @@ class AgyDaddyDaemon extends EventEmitter {
     if (activeEntry?.workerHandle?.isolationMeta) {
       return {
         ...activeEntry.workerHandle.isolationMeta,
+        approvedReadPaths: this.getPluginApprovedReadPaths(pluginId),
         approvedWritePaths: this.getPluginApprovedWritePaths(pluginId)
       };
     }
@@ -2230,6 +2354,7 @@ class AgyDaddyDaemon extends EventEmitter {
         permissionModel: 'unsupported',
         envWhitelistActive: false,
         refusalReason: diag.message || 'PERMISSION_MODEL_UNSUPPORTED',
+        approvedReadPaths: this.getPluginApprovedReadPaths(pluginId),
         approvedWritePaths: this.getPluginApprovedWritePaths(pluginId)
       };
     }
@@ -2256,8 +2381,13 @@ class AgyDaddyDaemon extends EventEmitter {
       grantedEnv: trustPolicy?.grantedEnv || [],
       filterExistingPathDirs: true
     });
+    const approvedReadPaths = [];
     const approvedWritePaths = [];
     if ((trustPolicy?.granted || []).includes('fs:user-files')) {
+      const hostApprovedReadPaths = this.getPluginApprovedReadPaths(pluginId);
+      if (hostApprovedReadPaths.length > 0) {
+        approvedReadPaths.push(...hostApprovedReadPaths);
+      }
       const hostApprovedWritePaths = this.getPluginApprovedWritePaths(pluginId);
       if (hostApprovedWritePaths.length > 0) {
         approvedWritePaths.push(...hostApprovedWritePaths);
@@ -2272,12 +2402,16 @@ class AgyDaddyDaemon extends EventEmitter {
         }
       }
     }
+    const combinedGrantedFsReadPaths = Array.from(new Set([
+      ...(Array.isArray(trustPolicy?.grantedFsPaths) ? trustPolicy.grantedFsPaths : []),
+      ...approvedReadPaths
+    ]));
     const permResult = buildWorkerPermissionArgs({
       pluginDir: canonicalPluginDir,
       pluginDataDir,
       hostDir: canonicalHostDir,
       grantedPermissions: trustPolicy?.granted || [],
-      grantedFsPaths: trustPolicy?.grantedFsPaths || [],
+      grantedFsPaths: combinedGrantedFsReadPaths,
       grantedFsWritePaths: approvedWritePaths,
       grantedEnv: trustPolicy?.grantedEnv || [],
       workspaceRoots,
@@ -2293,6 +2427,7 @@ class AgyDaddyDaemon extends EventEmitter {
       permissionModel: permResult.flag || 'unsupported',
       envWhitelistActive: true,
       grantedEnv: trustPolicy?.grantedEnv || [],
+      approvedReadPaths: [...approvedReadPaths],
       approvedWritePaths: [...approvedWritePaths],
       fsReadPaths: permResult.fsReadPaths,
       fsWritePaths: permResult.fsWritePaths,
@@ -3508,6 +3643,7 @@ class AgyDaddyDaemon extends EventEmitter {
         nativeInfo,
         hasRollback: fs.existsSync(rollbackDir),
         permissions: Array.isArray(rec.grantedPermissions) ? rec.grantedPermissions : (manifest?.permissions || []),
+        approvedReadPaths: this.getPluginApprovedReadPaths(rec.id),
         approvedWritePaths: this.getPluginApprovedWritePaths(rec.id),
         pendingPermissions,
         needsPermissionConfirm: pendingPermissions.length > 0,
@@ -3570,6 +3706,7 @@ class AgyDaddyDaemon extends EventEmitter {
         nativeInfo,
         hasRollback: false,
         permissions: Array.isArray(entry.trustPolicy?.granted) ? entry.trustPolicy.granted : [],
+        approvedReadPaths: this.getPluginApprovedReadPaths(id),
         approvedWritePaths: this.getPluginApprovedWritePaths(id),
         isolationReport: buildPluginCapabilityReport(entry.manifest, entry.trustPolicy, this.resolvePluginIsolationMeta(id, entry)),
         sourceKind: entry.record?.sourceKind || 'memory',
@@ -4590,64 +4727,103 @@ class AgyDaddyDaemon extends EventEmitter {
         schema
       };
     });
-    this.bridge.registerHostRoute('/host/plugins/fs-write-grants', async (body, meta) => {
-      this.assertHostControlPermissionBoundary('/host/plugins/fs-write-grants', body, meta);
+    const handleHostFsGrantsRoute = async (routePath, body, meta, defaultAccess = 'write') => {
+      this.assertHostControlPermissionBoundary(routePath, body, meta);
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const action = String(body?.action || 'get').toLowerCase();
+      const rawAccess = typeof body?.access === 'string' && body.access.trim()
+        ? body.access.trim().toLowerCase()
+        : (typeof body?.mode === 'string' && body.mode.trim() ? body.mode.trim().toLowerCase() : defaultAccess);
+      const access = rawAccess === 'read' || rawAccess === 'write' || rawAccess === 'all' ? rawAccess : defaultAccess;
       if (action === 'set' || action === 'update' || action === 'add' || action === 'remove') {
         if (body?.confirm !== true) {
           return { ok: false, error: 'CONFIRMATION_REQUIRED' };
         }
         let res;
-        let auditAction = 'setWriteGrants';
+        let auditAction = access === 'read' ? 'setReadGrants' : 'setWriteGrants';
         if (action === 'add') {
           const toAdd = Array.isArray(body?.paths)
             ? body.paths
             : (typeof body?.path === 'string' ? [body.path] : []);
-          res = await this.addPluginApprovedWritePaths(pluginId, toAdd, {
-            reloadIfActive: true,
-            strict: true
-          });
-          auditAction = 'addWriteGrant';
+          if (access === 'read') {
+            res = await this.addPluginApprovedReadPaths(pluginId, toAdd, {
+              reloadIfActive: true,
+              strict: true
+            });
+            auditAction = 'addReadGrant';
+          } else {
+            res = await this.addPluginApprovedWritePaths(pluginId, toAdd, {
+              reloadIfActive: true,
+              strict: true
+            });
+            auditAction = 'addWriteGrant';
+          }
         } else if (action === 'remove') {
           const toRemove = Array.isArray(body?.paths)
             ? body.paths
             : (typeof body?.path === 'string' ? [body.path] : []);
-          res = await this.removePluginApprovedWritePaths(pluginId, toRemove, {
+          res = await this.revokePluginFsGrant(pluginId, toRemove, access, {
             reloadIfActive: true
           });
-          auditAction = 'removeWriteGrant';
+          auditAction = access === 'read'
+            ? 'removeReadGrant'
+            : (access === 'all' ? 'removeFsGrant' : 'removeWriteGrant');
         } else {
           const paths = Array.isArray(body?.paths) ? body.paths : [];
-          res = await this.setPluginApprovedWritePaths(pluginId, paths, {
-            reloadIfActive: true,
-            strict: true
-          });
+          if (access === 'read') {
+            res = await this.setPluginApprovedReadPaths(pluginId, paths, {
+              reloadIfActive: true,
+              strict: true
+            });
+            auditAction = 'setReadGrants';
+          } else {
+            res = await this.setPluginApprovedWritePaths(pluginId, paths, {
+              reloadIfActive: true,
+              strict: true
+            });
+            auditAction = 'setWriteGrants';
+          }
         }
         if (!res.ok) return res;
+        const grants = this.getPluginFsGrants(pluginId);
+        const targetSummary = access === 'read'
+          ? grants.readPaths.join(', ')
+          : grants.writePaths.join(', ');
         this.recordCapabilityAudit(pluginId, 'host', {
           capability: 'fs:user-files',
           action: auditAction,
-          target: (res.paths || []).join(', '),
+          target: targetSummary,
           outcome: 'allowed'
         });
         return {
           ok: true,
           pluginId,
+          access,
           changed: res.changed,
-          paths: res.paths,
+          paths: grants.writePaths,
+          readPaths: grants.readPaths,
+          writePaths: grants.writePaths,
           reloaded: res.reloaded,
           knownWorkspaceRoots: this.getKnownWorkspaceRoots()
         };
       }
+      const grants = this.getPluginFsGrants(pluginId);
       return {
         ok: true,
         pluginId,
-        paths: this.getPluginApprovedWritePaths(pluginId),
+        paths: grants.writePaths,
+        readPaths: grants.readPaths,
+        writePaths: grants.writePaths,
         knownWorkspaceRoots: this.getKnownWorkspaceRoots()
       };
-    });
+    };
+    this.bridge.registerHostRoute('/host/plugins/fs-write-grants', (body, meta) => (
+      handleHostFsGrantsRoute('/host/plugins/fs-write-grants', body, meta, 'write')
+    ));
+    this.bridge.registerHostRoute('/host/plugins/fs-grants', (body, meta) => (
+      handleHostFsGrantsRoute('/host/plugins/fs-grants', body, meta, 'write')
+    ));
     this.bridge.registerHostRoute('/host/commands/run', async (body, meta) => {
       this.assertHostControlPermissionBoundary('/host/commands/run', body, meta);
       const commandId = String(body?.commandId || '').trim();

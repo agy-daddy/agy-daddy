@@ -46,6 +46,7 @@
       testResults,
       drafts,
       expandedChannelId,
+      availableChannelsOpen,
       logsOpen,
       searchQuery,
       locale,
@@ -217,7 +218,7 @@
       wrap.appendChild(emptyCard);
     }
 
-    for (const ch of filteredChannels) {
+    const renderChannelCard = (ch) => {
       const draft = drafts?.get(ch.id) || {
         enabled: ch.enabled === true,
         subscribedEvents: Array.isArray(ch.subscribedEvents) ? [...ch.subscribedEvents] : null,
@@ -257,7 +258,7 @@
         const kindChip = doc.createElement('span');
         kindChip.className = 'ag-chip';
         kindChip.setAttribute('data-tone', 'muted');
-        kindChip.textContent = `${T('notify.channel.plugin')} · ${ch.pluginId}`;
+        kindChip.textContent = T('notify.channel.plugin');
         titleLine.appendChild(kindChip);
       }
 
@@ -296,8 +297,7 @@
       card.appendChild(topRow);
 
       if (!isChannelExpanded) {
-        wrap.appendChild(card);
-        continue;
+        return card;
       }
 
       // 配置字段表单
@@ -545,7 +545,49 @@
 
       actionRow.appendChild(btnGroup);
       card.appendChild(actionRow);
-      wrap.appendChild(card);
+      return card;
+    };
+
+    const enabledChannels = filteredChannels.filter((ch) => ch.enabled === true);
+    const availableChannels = filteredChannels.filter((ch) => ch.enabled !== true);
+
+    for (const ch of enabledChannels) {
+      wrap.appendChild(renderChannelCard(ch));
+    }
+
+    if (availableChannels.length > 0) {
+      const hasAvailableToggle = typeof handlers?.onToggleAvailableChannels === 'function';
+      const isAvailableOpen = hasAvailableToggle ? (Boolean(availableChannelsOpen) || Boolean(q)) : true;
+
+      if (hasAvailableToggle) {
+        const availCard = doc.createElement('div');
+        availCard.id = 'agy-notify-available-channels-card';
+        availCard.className = 'settings-card-box ag-disclosure';
+
+        const availTrigger = doc.createElement('button');
+        availTrigger.type = 'button';
+        availTrigger.id = 'agy-notify-available-channels-toggle';
+        availTrigger.className = 'ag-disclosure-trigger';
+        availTrigger.setAttribute('aria-expanded', isAvailableOpen ? 'true' : 'false');
+        availTrigger.textContent = `${isAvailableOpen ? '▾' : '▸'} ${T('notify.availableChannelsTitle', { count: availableChannels.length })}`;
+        availTrigger.addEventListener('click', () => handlers.onToggleAvailableChannels());
+        availCard.appendChild(availTrigger);
+
+        if (isAvailableOpen) {
+          const availBody = doc.createElement('div');
+          availBody.id = 'agy-notify-available-channels-body';
+          availBody.className = 'ag-disclosure-body ag-notify-available-body';
+          for (const ch of availableChannels) {
+            availBody.appendChild(renderChannelCard(ch));
+          }
+          availCard.appendChild(availBody);
+        }
+        wrap.appendChild(availCard);
+      } else {
+        for (const ch of availableChannels) {
+          wrap.appendChild(renderChannelCard(ch));
+        }
+      }
     }
 
     // 3. 最近发送记录（脱敏，默认折叠）

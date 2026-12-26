@@ -655,8 +655,17 @@ test('设置界面：通知 Tab 渲染全局开关、事件选择、内置通道
   assert.ok(shadow.querySelector('#agy-notify-global-toggle'));
   assert.ok(shadow.querySelector('#agy-notify-event-turn_completed'));
   assert.ok(shadow.querySelector('#agy-notify-event-waiting_approval'));
-  assert.ok(shadow.querySelector('#agy-notify-card-bark'));
+  // 已启用通道直接展示，未启用通道默认收起在「全部可用通知通道」折叠区
   assert.ok(shadow.querySelector('#agy-notify-card-webhook'));
+  assert.equal(shadow.querySelector('#agy-notify-card-bark'), null);
+  const availToggle = shadow.querySelector('#agy-notify-available-channels-toggle');
+  assert.ok(availToggle);
+  assert.equal(availToggle.getAttribute('aria-expanded'), 'false');
+  assert.match(availToggle.textContent, /全部可用通知通道 \(1\)/);
+
+  availToggle.click();
+  assert.equal(shadow.querySelector('#agy-notify-available-channels-toggle')?.getAttribute('aria-expanded'), 'true');
+  assert.ok(shadow.querySelector('#agy-notify-card-bark'));
 
   const barkEnableCb = shadow.querySelector('#agy-notify-enable-bark');
   barkEnableCb.checked = true;
@@ -673,8 +682,116 @@ test('设置界面：通知 Tab 渲染全局开关、事件选择、内置通道
   assert.ok(savedConfigs.some((c) => c.channelId === 'bark' && c.enabled === true && c.config?.deviceKey === 'my-bark-key-1234'));
   assert.deepEqual(testedChannels, ['bark']);
   assert.match(shadow.querySelector('#agy-notify-card-bark').textContent, /测试通知发送成功/);
+  // 保存启用后全部通道均已启用，不再显示「全部可用通知通道」折叠区
+  assert.equal(shadow.querySelector('#agy-notify-available-channels-toggle'), null);
 
   host.dispose();
+});
+
+test('通知设置：仅展示已启用通道、未启用通道默认收起且插件通道标签仅显示「来自插件」', async () => {
+  const { renderNotificationsTab } = require('../src/renderer/notifications-ui');
+  const doc = createMockDocument();
+
+  const stateWithMixed = {
+    enabled: true,
+    subscribedEvents: ['turn_completed'],
+    eventTypes: [{ id: 'turn_completed', label: '回合结束' }],
+    channels: [
+      { id: 'bark', displayName: 'Bark', builtIn: true, enabled: false, configSchema: { fields: [] } },
+      { id: 'gotify', displayName: 'Gotify', builtIn: true, enabled: false, configSchema: { fields: [] } },
+      {
+        id: 'telegram',
+        displayName: 'Telegram Bot',
+        builtIn: false,
+        pluginId: 'community.telegram-notifier',
+        enabled: false,
+        configSchema: { fields: [] }
+      }
+    ],
+    recentLogs: []
+  };
+
+  // 1. 中文：全部未启用时，默认收起在「全部可用通知通道 (3)」中；展开后插件通道只显示「来自插件」，不暴露插件 ID
+  let availableOpen = false;
+  let expandedId = null;
+  const bodyZh = doc.createElement('div');
+  const renderZh = (searchQuery = '') => {
+    bodyZh.innerHTML = '';
+    renderNotificationsTab({
+      doc,
+      body: bodyZh,
+      locale: 'zh-CN',
+      hasBridge: true,
+      loading: false,
+      notificationState: stateWithMixed,
+      drafts: new Map(),
+      expandedChannelId: expandedId,
+      availableChannelsOpen: availableOpen,
+      logsOpen: false,
+      searchQuery,
+      handlers: {
+        onRefresh: () => {},
+        onRender: () => renderZh(searchQuery),
+        onToggleExpandChannel: (id) => { expandedId = expandedId === id ? null : id; renderZh(searchQuery); },
+        onToggleAvailableChannels: () => { availableOpen = !availableOpen; renderZh(searchQuery); },
+        onToggleLogs: () => {},
+        onSaveGlobal: () => {},
+        onSaveChannel: () => {},
+        onTestChannel: () => {}
+      }
+    });
+  };
+
+  renderZh();
+  assert.equal(bodyZh.querySelector('#agy-notify-card-bark'), null);
+  assert.equal(bodyZh.querySelector('#agy-notify-card-telegram'), null);
+  const toggleZh = bodyZh.querySelector('#agy-notify-available-channels-toggle');
+  assert.ok(toggleZh);
+  assert.equal(toggleZh.getAttribute('aria-expanded'), 'false');
+  assert.match(toggleZh.textContent, /全部可用通知通道 \(3\)/);
+
+  toggleZh.click();
+  assert.equal(bodyZh.querySelector('#agy-notify-available-channels-toggle')?.getAttribute('aria-expanded'), 'true');
+  const tgCardZh = bodyZh.querySelector('#agy-notify-card-telegram');
+  assert.ok(tgCardZh);
+  assert.match(tgCardZh.textContent, /来自插件/);
+  assert.doesNotMatch(tgCardZh.textContent, /community\.telegram-notifier/);
+
+  // 2. 搜索关键词时自动展开折叠区以展示匹配通道
+  availableOpen = false;
+  renderZh('telegram');
+  assert.ok(bodyZh.querySelector('#agy-notify-card-telegram'));
+
+  // 3. 英文：显示 All available channels 与 From plugin，不含中文或插件 ID
+  const bodyEn = doc.createElement('div');
+  renderNotificationsTab({
+    doc,
+    body: bodyEn,
+    locale: 'en',
+    hasBridge: true,
+    loading: false,
+    notificationState: stateWithMixed,
+    drafts: new Map(),
+    expandedChannelId: null,
+    availableChannelsOpen: true,
+    logsOpen: false,
+    searchQuery: '',
+    handlers: {
+      onRefresh: () => {},
+      onRender: () => {},
+      onToggleExpandChannel: () => {},
+      onToggleAvailableChannels: () => {},
+      onToggleLogs: () => {},
+      onSaveGlobal: () => {},
+      onSaveChannel: () => {},
+      onTestChannel: () => {}
+    }
+  });
+  assert.match(bodyEn.querySelector('#agy-notify-available-channels-toggle')?.textContent || '', /All available channels \(3\)/);
+  const tgCardEn = bodyEn.querySelector('#agy-notify-card-telegram');
+  assert.ok(tgCardEn);
+  assert.match(tgCardEn.textContent, /From plugin/);
+  assert.doesNotMatch(tgCardEn.textContent, /community\.telegram-notifier/);
 });
 
 test('TaskEventMonitor 回归：历史 error 不压掉后续 turn_completed，>40 步滑窗不重复推送且跨轮询不漏报', async () => {

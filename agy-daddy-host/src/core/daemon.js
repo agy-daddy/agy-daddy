@@ -3859,6 +3859,9 @@ class AgyDaddyDaemon extends EventEmitter {
         trustLevel: item.trustLevel,
         enabled: item.enabled !== false,
         active: Boolean(item.active),
+        hasMain: Boolean(item.hasMain),
+        hasRenderer: Boolean(item.hasRenderer),
+        rendererMounted: Boolean(item.rendererMounted),
         health: item.health || null,
         installHealth: item.installHealth || null,
         hasNative: Boolean(item.hasNative),
@@ -3937,6 +3940,7 @@ class AgyDaddyDaemon extends EventEmitter {
         nodeIsolation: activeEntry?.trustPolicy?.nodeIsolation || rec.nodeIsolation || 'worker',
         enabled: rec.enabled !== false,
         active: Boolean(activeEntry),
+        hasMain: Boolean(manifest?.main),
         hasRenderer: Boolean(manifest?.renderer),
         rendererMounted: Boolean(
           rec.enabled !== false && (
@@ -4008,6 +4012,12 @@ class AgyDaddyDaemon extends EventEmitter {
         nodeIsolation: entry.trustPolicy.nodeIsolation,
         enabled: true,
         active: true,
+        hasMain: Boolean(entry.manifest?.main),
+        hasRenderer: Boolean(entry.manifest?.renderer),
+        rendererMounted: Boolean(
+          Array.from(this.injector?.sessions?.values?.() || []).some((sess) => sess?.mountedPlugins?.has?.(id))
+          || healthMountedIds.has(id)
+        ),
         hasNative: Boolean(entry.manifest?.contributes?.native),
         nativeInfo,
         hasRollback: false,

@@ -791,6 +791,53 @@ test('运行详情统计已挂载数量时正确计入 isolated-world 插件与 
   }
 });
 
+test('运行详情将纯后端正常插件计入已挂载并区分常驻锚点与按需视图锚点', async () => {
+  const { loadAnchorsRegistry, buildResolvedAnchorsMap } = require('../src/core/anchors');
+  const doc = createMockDocument();
+  const resolvedAnchors = buildResolvedAnchorsMap(loadAnchorsRegistry(), '2.43.1');
+  const host = createHostRuntime({
+    document: doc,
+    window: { location: { href: 'https://127.0.0.1:51410/' } },
+    anchorsRegistry: resolvedAnchors,
+    pluginMeta: {
+      'backend.ok': { id: 'backend.ok', displayName: 'Backend Proxy', enabled: true, active: true, hasMain: true, hasRenderer: false, rendererMounted: false },
+      'backend.inactive': { id: 'backend.inactive', displayName: 'Backend Off', enabled: true, active: false, hasMain: true, hasRenderer: false, rendererMounted: false },
+      'dual.ok': { id: 'dual.ok', displayName: 'Dual Plugin', enabled: true, active: true, hasMain: true, hasRenderer: true, rendererMounted: true }
+    }
+  });
+
+  try {
+    await host.openSettings({ tab: 'appearance' });
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    shadow.querySelector('#agy-advanced-settings-toggle').click();
+    const statusText = shadow.querySelector('#agy-diagnostics-export-status').textContent;
+    assert.match(statusText, /已挂载 2\/3/);
+    assert.match(statusText, /常驻锚点 \d+\/8 命中/);
+    assert.match(statusText, /按需视图 \d+\/7 已激活/);
+
+    // 展开明细后校验纯后端芯片与按需锚点三态
+    if (shadow.querySelector('#agy-diagnostics-detail-toggle').getAttribute('aria-expanded') !== 'true') {
+      shadow.querySelector('#agy-diagnostics-detail-toggle').click();
+    }
+    assert.equal(shadow.querySelector('[data-health-plugin="backend.ok"] .ag-chip').textContent, '正常');
+    assert.match(shadow.querySelector('[data-health-plugin="backend.ok"] .ag-sv-row-desc').textContent, /仅后端运行/);
+    assert.equal(shadow.querySelector('[data-health-plugin="backend.inactive"] .ag-chip').textContent, '未激活');
+
+    const fileViewerCell = shadow.querySelector('[data-anchor-name="fileViewer.header"]');
+    assert.equal(fileViewerCell.getAttribute('data-anchor-presence'), 'on-demand');
+    assert.equal(fileViewerCell.getAttribute('data-anchor-status'), 'inactive');
+    assert.equal(fileViewerCell.querySelector('.ag-chip').textContent, '按需未打开');
+    assert.equal(fileViewerCell.querySelector('.ag-chip').getAttribute('data-tone'), 'muted');
+
+    const topbarCell = shadow.querySelector('[data-anchor-name="topbar.rightCluster"]');
+    assert.equal(topbarCell.getAttribute('data-anchor-presence'), 'always');
+    assert.equal(topbarCell.getAttribute('data-anchor-status'), 'ok');
+    assert.equal(topbarCell.querySelector('.ag-chip').textContent, '命中');
+  } finally {
+    await host.dispose();
+  }
+});
+
 test('跨世界通道 __agy_xworld_<nonce> 全量主世界响应与 dispose 零泄漏', async () => {
   const doc = createMockDocument();
   const nonce = 'xworld-full-test-999';

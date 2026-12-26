@@ -622,12 +622,25 @@ function renderDiagnosticsPageHtml(options = {}) {
       // UI Injection & Anchor Probes
       const anchors = inj.anchors || { total: 15, healthyCount: 0, missingCount: 15, items: [] };
       const injBadge = document.getElementById('injection-badge');
+      const alwaysHealthy = Number.isFinite(anchors.alwaysHealthyCount) ? anchors.alwaysHealthyCount : (anchors.healthyCount ?? 0);
+      const alwaysTotal = Number.isFinite(anchors.alwaysTotal) ? anchors.alwaysTotal : (anchors.total ?? 15);
+      const onDemandActive = Number.isFinite(anchors.onDemandActiveCount) ? anchors.onDemandActiveCount : 0;
+      const onDemandTotal = Number.isFinite(anchors.onDemandTotal) ? anchors.onDemandTotal : 0;
+      const hasSplitCounts = Number.isFinite(anchors.alwaysTotal) && anchors.alwaysTotal > 0;
       injBadge.className = 'badge ' + (inj.lastInjectError ? 'err' : (anchors.missingCount > 0 ? 'warn' : 'ok'));
-      injBadge.textContent = t('diag.inj.badgeSummary', {
-        healthy: anchors.healthyCount ?? 0,
-        total: anchors.total ?? 15,
-        source: formatProbeSource(inj.probeSource)
-      });
+      injBadge.textContent = hasSplitCounts
+        ? t('diag.inj.badgeSummarySplit', {
+            alwaysHealthy,
+            alwaysTotal,
+            onDemandActive,
+            onDemandTotal,
+            source: formatProbeSource(inj.probeSource)
+          })
+        : t('diag.inj.badgeSummary', {
+            healthy: anchors.healthyCount ?? 0,
+            total: anchors.total ?? 15,
+            source: formatProbeSource(inj.probeSource)
+          });
       renderKv(document.getElementById('injection-kv'), [
         [t('diag.inj.kvCount'), inj.injectedCount],
         [t('diag.inj.kvSource'), formatProbeSource(inj.probeSource)],
@@ -638,18 +651,27 @@ function renderDiagnosticsPageHtml(options = {}) {
       clear(anchorsWrap);
       const anchorItems = Array.isArray(anchors.items) ? anchors.items : [];
       anchorsWrap.appendChild(makeTable(
-        [t('diag.inj.colAnchor'), t('diag.inj.colStatus'), t('diag.inj.colSelector'), t('diag.inj.colAffected')],
-        anchorItems.map((a) => [
-          { className: 'mono', text: a.name },
-          el('span', { className: 'badge ' + (a.status === 'ok' ? 'ok' : 'err'), text: a.status === 'ok' ? t('diag.inj.statusOk') : t('diag.inj.statusMissing') }),
-          { className: 'mono', text: a.matchedSelector || t('diag.inj.unmatched') },
-          { className: 'mono', text: Array.isArray(a.affectedPlugins) && a.affectedPlugins.length ? a.affectedPlugins.join(', ') : '—' }
-        ]),
+        [t('diag.inj.colAnchor'), t('diag.inj.colKind'), t('diag.inj.colStatus'), t('diag.inj.colSelector'), t('diag.inj.colAffected')],
+        anchorItems.map((a) => {
+          const isOnDemand = a.presence === 'on-demand';
+          const statusClass = a.status === 'ok' ? 'ok' : (a.status === 'inactive' ? 'info' : 'err');
+          const statusLabel = a.status === 'ok'
+            ? t('diag.inj.statusOk')
+            : (a.status === 'inactive' ? t('diag.inj.statusInactive') : t('diag.inj.statusMissing'));
+          return [
+            { className: 'mono', text: a.name },
+            el('span', { className: 'badge ' + (isOnDemand ? 'info' : 'ok'), text: isOnDemand ? t('diag.inj.kindOnDemand') : t('diag.inj.kindAlways') }),
+            el('span', { className: 'badge ' + statusClass, text: statusLabel }),
+            { className: 'mono', text: a.matchedSelector || (a.status === 'inactive' ? t('diag.inj.unopened') : t('diag.inj.unmatched')) },
+            { className: 'mono', text: Array.isArray(a.affectedPlugins) && a.affectedPlugins.length ? a.affectedPlugins.join(', ') : '—' }
+          ];
+        }),
         t('diag.inj.noAnchors')
       ));
 
       // Plugins Health
-      const mountedCount = plugins.filter((p) => p.rendererMounted).length;
+      const isPluginMounted = (p) => (typeof p?.mounted === 'boolean' ? p.mounted : Boolean(p?.rendererMounted));
+      const mountedCount = plugins.filter((p) => isPluginMounted(p)).length;
       const errCount = plugins.filter((p) => p.lastError || p.nodeState === 'error').length;
       const pluginsBadge = document.getElementById('plugins-badge');
       pluginsBadge.className = 'badge ' + (errCount > 0 ? 'err' : 'ok');
@@ -708,7 +730,12 @@ function renderDiagnosticsPageHtml(options = {}) {
             p.enabled ? t('diag.plugins.yes') : t('diag.plugins.no'),
             el('span', { className: 'badge ' + nodeBadgeClass, text: NODE_STATE_LABELS[p.nodeState] || p.nodeState || '—' }),
             permNode,
-            el('span', { className: 'badge ' + (p.rendererMounted ? 'ok' : (p.enabled ? 'warn' : 'info')), text: p.rendererMounted ? t('diag.plugins.mounted') : t('diag.plugins.unmounted') }),
+            el('span', {
+              className: 'badge ' + (isPluginMounted(p) ? 'ok' : (p.enabled ? 'warn' : 'info')),
+              text: isPluginMounted(p)
+                ? (p.hasRenderer === false ? t('diag.plugins.mountedBackendOnly') : t('diag.plugins.mounted'))
+                : t('diag.plugins.unmounted')
+            }),
             { className: 'mono', text: Array.isArray(p.affectedByMissingAnchors) && p.affectedByMissingAnchors.length ? p.affectedByMissingAnchors.join(', ') : '—' },
             errNode
           ];

@@ -32,6 +32,24 @@ test('anchors.json 覆盖全部具名锚点并可检测缺失禁用', () => {
   const missCheck = checkPluginAnchors({ requires: { anchors: ['fileViewer.header'] } }, health);
   assert.equal(missCheck.ok, false);
   assert.deepEqual(missCheck.missing, ['fileViewer.header']);
+
+  // 常驻锚点与按需视图锚点元数据划分校验
+  const alwaysAnchors = Object.entries(registry.anchors).filter(([, def]) => def.presence === 'always').map(([k]) => k);
+  const onDemandAnchors = Object.entries(registry.anchors).filter(([, def]) => def.presence === 'on-demand').map(([k]) => k);
+  assert.equal(alwaysAnchors.length, 8);
+  assert.equal(onDemandAnchors.length, 7);
+  assert.equal(resolveAnchorSelectors('topbar.rightCluster', '2.43.1', registry).presence, 'always');
+  assert.equal(resolveAnchorSelectors('fileViewer.header', '2.43.1', registry).presence, 'on-demand');
+  assert.equal(resolveAnchorSelectors('settings.dialog', '2.43.1', registry).presence, 'on-demand');
+  assert.ok(health.onDemandInactive.includes('fileViewer.header'));
+  const ignoreInactiveCheck = checkPluginAnchors(
+    { requires: { anchors: ['fileViewer.header'] } },
+    { matched: health.matched, statusByAnchor: { 'fileViewer.header': 'inactive' } },
+    { ignoreInactive: true }
+  );
+  assert.equal(ignoreInactiveCheck.ok, true);
+  assert.deepEqual(ignoreInactiveCheck.missing, []);
+  assert.deepEqual(ignoreInactiveCheck.inactive, ['fileViewer.header']);
 });
 
 test('UI 主题色系一致性、去插件化静态门禁与渲染层产物编译', () => {

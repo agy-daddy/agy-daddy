@@ -1027,7 +1027,7 @@ test('审计回归：解除熔断传 resetCircuit 不吞错、topbarPins 显式 
       assert.ok(reloadCall);
       assert.equal(reloadCall.body.pluginId, 'cb.plugin');
       assert.equal(reloadCall.body.resetCircuit, true);
-      assert.match(shadow.querySelector('#agy-manage-toast').textContent, /已解除 cb\.plugin 熔断/);
+      assert.match(shadow.querySelector('#agy-manage-toast').textContent, /已解除 Recovered 熔断/);
 
       // 再次触发熔断并模拟 /host/reload 失败 -> 必须展示 error toast 而非静默吞错
       for (let i = 0; i < 3; i++) {
@@ -4341,5 +4341,189 @@ test('原生设置导航按钮热复用时自动在标题左侧补齐 icon 且�
     assert.ok(icons[0].querySelector('svg'));
   } finally {
     await host.dispose();
+  }
+});
+
+test('插件启停、重载、锁定与卸载提示均解析本地化 displayName（含卸载后保留与无名回退 ID）', async () => {
+  const flush = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+  const createPluginList = (enabled = true, pinned = false) => ([
+    {
+      id: 'community.accounts',
+      displayName: { 'zh-CN': '多账号管理', en: 'Account Manager' },
+      description: { 'zh-CN': '统一管理多个账号', en: 'Manage multiple accounts' },
+      version: '1.0.0',
+      trustLevel: 'T1',
+      enabled,
+      active: enabled,
+      pinned,
+      sourceKind: 'installed'
+    },
+    {
+      id: 'raw.only',
+      version: '1.0.0',
+      trustLevel: 'T2',
+      enabled: true,
+      active: true,
+      pinned: false,
+      sourceKind: 'installed'
+    }
+  ]);
+
+  // 1. 中文环境：toggle（禁用/启用/未激活/需重启/权限确认）、重载、锁定与卸载后均显示「多账号管理」，无 displayName 时回退 raw.only
+  {
+    const doc = createMockDocument();
+    let toggleMode = 'normal';
+    let currentPlugins = createPluginList(true, false);
+    const { fetchFn } = createMockBridgeFetch({
+      '/host/plugins': () => ({ ok: true, plugins: currentPlugins, catalog: [] }),
+      '/host/plugins/toggle': (body) => {
+        if (toggleMode === 'perm') {
+          return {
+            ok: false,
+            needsPermissionConfirm: true,
+            trustPolicy: { trustLevel: 'T2', denied: ['rpc:write'], granted: [], warnings: [] },
+            plugins: currentPlugins,
+            catalog: []
+          };
+        }
+        currentPlugins = currentPlugins.map((p) => (p.id === body.pluginId ? { ...p, enabled: body.enabled, active: body.enabled } : p));
+        if (toggleMode === 'notActive') {
+          return { ok: true, activationError: 'BOOT_ERR', plugins: currentPlugins, catalog: [] };
+        }
+        if (toggleMode === 'restart') {
+          return { ok: true, hostRestartRequired: true, plugins: currentPlugins, catalog: [] };
+        }
+        return { ok: true, plugins: currentPlugins, catalog: [] };
+      },
+      '/host/reload': () => ({ ok: true, plugins: currentPlugins, catalog: [] }),
+      '/host/updates/pin': (body) => {
+        currentPlugins = currentPlugins.map((p) => (p.id === body.pluginId ? { ...p, pinned: body.pinned } : p));
+        return { ok: true, plugins: currentPlugins, catalog: [] };
+      },
+      '/host/plugins/uninstall': (body) => {
+        currentPlugins = currentPlugins.filter((p) => p.id !== body.pluginId);
+        return { ok: true, uninstalled: body.pluginId, plugins: currentPlugins, catalog: [] };
+      }
+    });
+
+    const host = createHostRuntime({
+      document: doc,
+      window: { location: { href: 'https://127.0.0.1:51410/' } },
+      fetch: fetchFn,
+      bridgePort: 19991,
+      hostToken: 'secret-token',
+      locale: 'zh-CN',
+      anchorsRegistry: buildFullAnchorsRegistry()
+    });
+    try {
+      await host.openSettings({ tab: 'plugins' });
+      await flush();
+      const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+
+      // 停用 -> 已停用 多账号管理
+      const toggleOff = shadow.querySelector('[data-plugin-toggle="community.accounts"]');
+      assert.ok(toggleOff);
+      toggleOff.checked = false;
+      toggleOff.dispatchEvent({ type: 'change', target: toggleOff });
+      await flush();
+      assert.equal(shadow.querySelector('#agy-manage-toast')?.textContent, '已停用 多账号管理');
+
+      // 启用 -> 已启用 多账号管理
+      const toggleOn = shadow.querySelector('[data-plugin-toggle="community.accounts"]');
+      toggleOn.checked = true;
+      toggleOn.dispatchEvent({ type: 'change', target: toggleOn });
+      await flush();
+      assert.equal(shadow.querySelector('#agy-manage-toast')?.textContent, '已启用 多账号管理');
+
+      // 启用但未激活
+      toggleMode = 'notActive';
+      const tNotActive = shadow.querySelector('[data-plugin-toggle="community.accounts"]');
+      tNotActive.checked = true;
+      tNotActive.dispatchEvent({ type: 'change', target: tNotActive });
+      await flush();
+      assert.match(shadow.querySelector('#agy-manage-toast')?.textContent || '', /已启用 多账号管理，但尚未激活：BOOT_ERR/);
+
+      // 停用需重启
+      toggleMode = 'restart';
+      const tRestart = shadow.querySelector('[data-plugin-toggle="community.accounts"]');
+      tRestart.checked = false;
+      tRestart.dispatchEvent({ type: 'change', target: tRestart });
+      await flush();
+      assert.match(shadow.querySelector('#agy-manage-toast')?.textContent || '', /已停用 多账号管理，需要重启 Antigravity 生效/);
+
+      // 启用需权限确认
+      toggleMode = 'perm';
+      const tPerm = shadow.querySelector('[data-plugin-toggle="community.accounts"]');
+      tPerm.checked = true;
+      tPerm.dispatchEvent({ type: 'change', target: tPerm });
+      await flush();
+      assert.match(shadow.querySelector('#agy-manage-toast')?.textContent || '', /激活 多账号管理 需要确认授权/);
+      assert.match(shadow.querySelector('#agy-perm-confirm-box')?.textContent || '', /启用「多账号管理」需要授权/);
+
+      // 无 displayName 插件回退原始 ID
+      toggleMode = 'normal';
+      const rawToggle = shadow.querySelector('[data-plugin-toggle="raw.only"]');
+      rawToggle.checked = false;
+      rawToggle.dispatchEvent({ type: 'change', target: rawToggle });
+      await flush();
+      assert.equal(shadow.querySelector('#agy-manage-toast')?.textContent, '已停用 raw.only');
+
+      // 先恢复启用再进入详情页测重载与卸载（卸载后后端已移除列表项，toast 仍须显示「多账号管理」）
+      const reEnable = shadow.querySelector('[data-plugin-toggle="community.accounts"]');
+      reEnable.checked = true;
+      reEnable.dispatchEvent({ type: 'change', target: reEnable });
+      await flush();
+
+      shadow.querySelector('[data-plugin-detail="community.accounts"]').click();
+      await flush();
+      shadow.querySelector('#agy-detail-more-menu-btn').click();
+      shadow.querySelector('[data-plugin-reload="community.accounts"]').click();
+      await flush();
+      assert.equal(shadow.querySelector('#agy-manage-toast')?.textContent, '已重新加载 多账号管理');
+
+      // 二次确认卸载 -> 首次提示与卸载完成提示均应显示「多账号管理」
+      shadow.querySelector('#agy-detail-more-menu-btn').click();
+      shadow.querySelector('[data-plugin-uninstall="community.accounts"]').click();
+      assert.match(shadow.querySelector('#agy-manage-toast')?.textContent || '', /将移除 多账号管理/);
+      shadow.querySelector('[data-plugin-uninstall="community.accounts"]').click();
+      await flush();
+      assert.equal(shadow.querySelector('#agy-manage-toast')?.textContent, '已卸载 多账号管理');
+    } finally {
+      await host.dispose();
+    }
+  }
+
+  // 2. 英文环境：使用英文展示名 Account Manager
+  {
+    const doc = createMockDocument();
+    let currentPlugins = createPluginList(true, false);
+    const { fetchFn } = createMockBridgeFetch({
+      '/host/plugins': () => ({ ok: true, plugins: currentPlugins, catalog: [] }),
+      '/host/plugins/toggle': (body) => {
+        currentPlugins = currentPlugins.map((p) => (p.id === body.pluginId ? { ...p, enabled: body.enabled, active: body.enabled } : p));
+        return { ok: true, plugins: currentPlugins, catalog: [] };
+      }
+    });
+    const host = createHostRuntime({
+      document: doc,
+      window: { location: { href: 'https://127.0.0.1:51410/' } },
+      fetch: fetchFn,
+      bridgePort: 19991,
+      hostToken: 'secret-token',
+      locale: 'en',
+      anchorsRegistry: buildFullAnchorsRegistry()
+    });
+    try {
+      await host.openSettings({ tab: 'plugins' });
+      await flush();
+      const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+      const toggleOff = shadow.querySelector('[data-plugin-toggle="community.accounts"]');
+      toggleOff.checked = false;
+      toggleOff.dispatchEvent({ type: 'change', target: toggleOff });
+      await flush();
+      assert.equal(shadow.querySelector('#agy-manage-toast')?.textContent, 'Disabled Account Manager');
+    } finally {
+      await host.dispose();
+    }
   }
 });

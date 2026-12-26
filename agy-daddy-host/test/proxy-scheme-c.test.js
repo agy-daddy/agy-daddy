@@ -330,7 +330,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
       () => (
         daemon.activePlugins.has('agy-daddy.proxy') &&
         !daemon.getSessionProxyFallbackStatus().active &&
-        /已启用 agy-daddy\.proxy/.test(shadow.querySelector('#agy-manage-toast')?.textContent || '') &&
+        /已启用 免重启网络代理网关/.test(shadow.querySelector('#agy-manage-toast')?.textContent || '') &&
         !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]')?.disabled
       ),
       8000,

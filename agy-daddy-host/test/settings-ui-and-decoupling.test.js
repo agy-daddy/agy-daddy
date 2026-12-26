@@ -4194,6 +4194,15 @@ test('插件详情页与插件市场返回栏作为 .ag-sv-body 直接子节点�
     assert.match(stickyHeaderMatch[0], /flex-shrink:\s*0\b/);
     assert.match(stickyHeaderMatch[0], /z-index:\s*20\b/);
     assert.match(stickyHeaderMatch[0], /background:\s*var\(--ag-bg-panel\)/);
+
+    // 4. 插件详情页 .ag-sv-detail-identity 直接挂在纵向 .ag-sv-detail-hero 下，
+    // 不得带有水平 flex-basis，仅在横向 .ag-sv-detail-head-row 子项上生效
+    const detailIdentityMatch = stylesCss.match(/(^|\n)\.ag-sv-detail-identity\s*\{[^}]*\}/);
+    assert.ok(detailIdentityMatch, 'missing .ag-sv-detail-identity rule in styles.css');
+    assert.doesNotMatch(detailIdentityMatch[0], /\bflex(?:-basis)?\s*:/);
+    const detailHeadRowIdentityMatch = stylesCss.match(/\.ag-sv-detail-head-row\s*>\s*\.ag-sv-detail-identity\s*\{[^}]*\}/);
+    assert.ok(detailHeadRowIdentityMatch, 'missing .ag-sv-detail-head-row > .ag-sv-detail-identity rule in styles.css');
+    assert.match(detailHeadRowIdentityMatch[0], /flex:\s*1\s+1\s+260px\b/);
   } finally {
     await host.dispose();
   }

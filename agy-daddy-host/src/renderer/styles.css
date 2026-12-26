@@ -2104,6 +2104,9 @@
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+}
+
+.ag-sv-detail-head-row > .ag-sv-detail-identity {
   flex: 1 1 260px;
 }
 

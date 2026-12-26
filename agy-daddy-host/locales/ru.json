@@ -1445,5 +1445,18 @@
   "diag.inj.kindOnDemand": "По требованию",
   "diag.inj.statusInactive": "Неактивен",
   "diag.inj.unopened": "Вид не открыт",
-  "diag.plugins.mountedBackendOnly": "Смонтирован (Бэкенд)"
+  "diag.plugins.mountedBackendOnly": "Смонтирован (Бэкенд)",
+  "host.fsGrants.badgeNone": "Нет доступа",
+  "host.fsGrants.autoGrantTitle": "Выдавать чтение и запись новым рабочим областям",
+  "host.fsGrants.autoGrantDesc": "При включении новые локальные рабочие области будут автоматически получать права чтения и записи (кроме системных папок).",
+  "host.fsGrants.autoGrantEnabledToast": "Включено: новым рабочим областям права чтения и записи выдаются автоматически",
+  "host.fsGrants.autoGrantDisabledToast": "Выключено: новые рабочие области потребуют ручного подтверждения",
+  "host.fsGrants.grantAllBtn": "Выдать всем известным",
+  "host.fsGrants.grantingAllBtn": "Выдача прав...",
+  "host.fsGrants.grantAllToast": "Права чтения и записи выданы всем известным рабочим областям ({count})",
+  "host.fsGrants.viewAllBtn": "Показать все области ({count})",
+  "host.fsGrants.previewSummary": "Выдано {granted} из {total} (показаны первые {shown})",
+  "host.fsGrants.allWorkspacesTitle": "Все рабочие области ({count})",
+  "host.fsGrants.backToPlugin": "Назад к {name}",
+  "host.fsGrants.levelReadOnlyToast": "Переключено в режим только чтения: {path}"
 }

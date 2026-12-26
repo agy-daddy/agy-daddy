@@ -1445,5 +1445,18 @@
   "diag.inj.kindOnDemand": "按需视图",
   "diag.inj.statusInactive": "按需未打开",
   "diag.inj.unopened": "视图未打开",
-  "diag.plugins.mountedBackendOnly": "已挂载（仅后端）"
+  "diag.plugins.mountedBackendOnly": "已挂载（仅后端）",
+  "host.fsGrants.badgeNone": "未授权",
+  "host.fsGrants.autoGrantTitle": "新增工作区默认授予读写权限",
+  "host.fsGrants.autoGrantDesc": "开启后，以后新打开或新发现的本地工作区将自动授予该插件读写权限（受保护系统目录除外）。",
+  "host.fsGrants.autoGrantEnabledToast": "已开启：后续新增工作区将默认授予读写权限",
+  "host.fsGrants.autoGrantDisabledToast": "已关闭：后续新增工作区需手动授权",
+  "host.fsGrants.grantAllBtn": "一键授权所有已知工作区",
+  "host.fsGrants.grantingAllBtn": "批量授权中...",
+  "host.fsGrants.grantAllToast": "已授权全部已知工作区读写权限（共 {count} 个）",
+  "host.fsGrants.viewAllBtn": "查看全部工作区（{count}）",
+  "host.fsGrants.previewSummary": "已授权 {granted} / 共 {total} 个工作区（此处仅展示前 {shown} 个）",
+  "host.fsGrants.allWorkspacesTitle": "全部工作区（{count}）",
+  "host.fsGrants.backToPlugin": "返回 {name}",
+  "host.fsGrants.levelReadOnlyToast": "已切换为仅可读权限：{path}"
 }

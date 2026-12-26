@@ -853,6 +853,7 @@
       fsGrantErrors: new Map(),        // pluginId -> error text
       fsGrantBrowsingId: null,         // pluginId while native folder dialog is open
       fsGrantBusyKey: null,            // `${pluginId}:${action}` while grant mutation in flight
+      fsGrantsAllViewPluginId: null,   // pluginId when viewing full workspaces grant list page
       diagnosticsExportInfo: null,
       pluginMeta: new Map(),           // pluginId -> normalized meta
       fieldErrors: new Map(),          // `${pluginId}:${fieldKey}` -> string
@@ -1009,6 +1010,7 @@
         permissions: Array.isArray(rawMeta.permissions) ? [...rawMeta.permissions] : (prev.permissions || []),
         approvedReadPaths: Array.isArray(rawMeta.approvedReadPaths) ? [...rawMeta.approvedReadPaths] : (prev.approvedReadPaths || []),
         approvedWritePaths: Array.isArray(rawMeta.approvedWritePaths) ? [...rawMeta.approvedWritePaths] : (prev.approvedWritePaths || []),
+        autoGrantNewWorkspaces: rawMeta.autoGrantNewWorkspaces !== undefined ? Boolean(rawMeta.autoGrantNewWorkspaces) : Boolean(prev.autoGrantNewWorkspaces),
         settingsSchema: nextSchema,
         settingsValues: sanitized.values,
         settingsSecretState: sanitized.secretState,
@@ -6645,6 +6647,7 @@
     function teardownNativeSettingsMount() {
       closeFieldModal(false);
       state.recordingShortcutKey = null;
+      state.fsGrantsAllViewPluginId = null;
       state.openComboboxKey = null;
       unmountAllSettingsPageInjections();
       if (nativeState.active && nativeState.contentEl) {
@@ -6687,6 +6690,7 @@
     function deactivateNativeSettingsView() {
       closeFieldModal(false);
       state.recordingShortcutKey = null;
+      state.fsGrantsAllViewPluginId = null;
       state.openComboboxKey = null;
       if (nativeState.active && nativeState.contentEl) {
         setInlineDisplay(nativeState.contentEl, nativeState.savedContentDisplay || '');
@@ -7745,6 +7749,7 @@
           settingsValues: values,
           approvedReadPaths: Array.isArray(item.approvedReadPaths) ? item.approvedReadPaths : (meta?.approvedReadPaths || []),
           approvedWritePaths: Array.isArray(item.approvedWritePaths) ? item.approvedWritePaths : (meta?.approvedWritePaths || []),
+          autoGrantNewWorkspaces: item.autoGrantNewWorkspaces !== undefined ? Boolean(item.autoGrantNewWorkspaces) : Boolean(meta?.autoGrantNewWorkspaces),
           commands: Array.isArray(item.commands) ? item.commands : (meta?.commands || []),
           topbarUnits: Array.isArray(item.topbarUnits) ? item.topbarUnits : (meta?.topbarUnits || []),
           hasTopbarUnits
@@ -12036,6 +12041,545 @@
       const metric = getMetric(p.id);
       const crashes = Math.max(metric.crashes, Number(p.health?.crashesInWindow || 0));
 
+      const hasUserFilesPerm = Array.isArray(p.permissions) && p.permissions.includes('fs:user-files');
+      const canManageFsGrants = Boolean(hasBridge && tLevel !== 'T0' && hasUserFilesPerm);
+
+      const buildWorkspaceGrantEntries = () => {
+        const approvedReadPaths = Array.isArray(p.approvedReadPaths) ? p.approvedReadPaths : [];
+        const approvedWritePaths = Array.isArray(p.approvedWritePaths) ? p.approvedWritePaths : [];
+        const knownRoots = Array.isArray(state.knownWorkspaceRoots) ? state.knownWorkspaceRoots : [];
+        const normKey = (x) => String(x || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const extractProjectName = (rawPath) => {
+          const clean = String(rawPath || '').replace(/[\\/]+$/, '');
+          const parts = clean.split(/[\\/]/).filter(Boolean);
+          return parts.length > 0 ? parts[parts.length - 1] : clean || rawPath;
+        };
+        const map = new Map();
+        for (const wp of approvedWritePaths) {
+          const k = normKey(wp);
+          if (!k || map.has(k)) continue;
+          map.set(k, { path: wp, name: extractProjectName(wp), level: 'read-write' });
+        }
+        for (const rp of approvedReadPaths) {
+          const k = normKey(rp);
+          if (!k || map.has(k)) continue;
+          map.set(k, { path: rp, name: extractProjectName(rp), level: 'read-only' });
+        }
+        for (const kr of knownRoots) {
+          const k = normKey(kr);
+          if (!k || map.has(k)) continue;
+          map.set(k, { path: kr, name: extractProjectName(kr), level: 'none' });
+        }
+        const rank = { 'read-write': 0, 'read-only': 1, none: 2 };
+        return Array.from(map.values()).sort((a, b) => rank[a.level] - rank[b.level]);
+      };
+
+      const buildFsGrantHelpers = () => {
+        const isGrantBusy = Boolean(state.manageBusyId) || Boolean(state.fsGrantBusyKey) || state.fsGrantBrowsingId === p.id;
+        const updateLocalGrantPaths = (nextWritePaths, nextKnownRoots, nextReadPaths = null, nextAutoGrant = undefined) => {
+          const cleanWritePaths = Array.isArray(nextWritePaths) ? [...nextWritePaths] : [];
+          const cleanReadPaths = Array.isArray(nextReadPaths)
+            ? [...nextReadPaths]
+            : (Array.isArray(p.approvedReadPaths) ? [...p.approvedReadPaths] : []);
+          const cleanAuto = nextAutoGrant !== undefined ? Boolean(nextAutoGrant) : Boolean(p.autoGrantNewWorkspaces);
+          upsertPluginMeta({
+            id: p.id,
+            approvedReadPaths: cleanReadPaths,
+            approvedWritePaths: cleanWritePaths,
+            autoGrantNewWorkspaces: cleanAuto
+          });
+          if (Array.isArray(state.managePlugins)) {
+            state.managePlugins = state.managePlugins.map((mp) => (
+              mp?.id === p.id
+                ? {
+                    ...mp,
+                    approvedReadPaths: cleanReadPaths,
+                    approvedWritePaths: cleanWritePaths,
+                    autoGrantNewWorkspaces: cleanAuto,
+                    isolationReport: mp.isolationReport && typeof mp.isolationReport === 'object'
+                      ? { ...mp.isolationReport, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths, autoGrantNewWorkspaces: cleanAuto }
+                      : mp.isolationReport
+                  }
+                : mp
+            ));
+          }
+          if (Array.isArray(nextKnownRoots)) {
+            state.knownWorkspaceRoots = nextKnownRoots.filter((r) => typeof r === 'string' && r.trim());
+          }
+          if (win?.__AGYPluginPermissionsCache instanceof Map) {
+            const cached = win.__AGYPluginPermissionsCache.get(p.id);
+            if (cached) {
+              win.__AGYPluginPermissionsCache.set(p.id, {
+                ...cached,
+                approvedReadPaths: cleanReadPaths,
+                approvedWritePaths: cleanWritePaths,
+                autoGrantNewWorkspaces: cleanAuto,
+                isolationReport: cached.isolationReport && typeof cached.isolationReport === 'object'
+                  ? { ...cached.isolationReport, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths, autoGrantNewWorkspaces: cleanAuto }
+                  : cached.isolationReport
+              });
+              if (typeof win.__AGYPluginPermissionsOnUpdate === 'function') {
+                win.__AGYPluginPermissionsOnUpdate();
+              }
+            }
+          }
+        };
+
+        const submitFsGrantAdd = (rawTargetPath, access = 'write') => {
+          const targetPath = String(rawTargetPath || '').trim();
+          if (!targetPath) {
+            state.fsGrantErrors.set(p.id, t('host.fsGrants.errEmpty'));
+            renderSettingsBody();
+            return;
+          }
+          state.fsGrantErrors.delete(p.id);
+          state.fsGrantBusyKey = `${p.id}:add`;
+          renderSettingsBody();
+          void (async () => {
+            try {
+              const res = await hostBridgePost('/host/plugins/fs-grants', {
+                pluginId: p.id,
+                action: 'add',
+                access,
+                path: targetPath,
+                confirm: true
+              });
+              if (res && res.ok) {
+                state.fsGrantDrafts.set(p.id, '');
+                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null, res.autoGrantNewWorkspaces);
+                state.manageToast = {
+                  tone: 'info',
+                  spinning: false,
+                  text: res.reloaded
+                    ? t('host.fsGrants.addedReloadedToast', { path: targetPath })
+                    : t('host.fsGrants.addedToast', { path: targetPath })
+                };
+              } else {
+                const errMsg = res?.error === 'FORBIDDEN_WRITE_PATH'
+                  ? t('host.fsGrants.errForbidden')
+                  : t('host.fsGrants.errFailed', { error: res?.error || 'UNKNOWN_ERROR' });
+                state.fsGrantErrors.set(p.id, errMsg);
+              }
+            } catch (err) {
+              state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: err?.message || String(err) }));
+            } finally {
+              state.fsGrantBusyKey = null;
+              if (!state.disposed) renderSettingsBody();
+            }
+          })();
+        };
+
+        const submitFsGrantSetLevel = (targetPath, nextLevel) => {
+          state.fsGrantErrors.delete(p.id);
+          state.fsGrantBusyKey = `${p.id}:level:${targetPath}`;
+          renderSettingsBody();
+          void (async () => {
+            try {
+              const res = await hostBridgePost('/host/plugins/fs-grants', {
+                pluginId: p.id,
+                action: 'set-level',
+                path: targetPath,
+                level: nextLevel,
+                confirm: true
+              });
+              if (res && res.ok) {
+                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null, res.autoGrantNewWorkspaces);
+                const toastKey = nextLevel === 'none'
+                  ? (res.reloaded ? 'host.fsGrants.removedReloadedToast' : 'host.fsGrants.removedToast')
+                  : (nextLevel === 'read-only' ? 'host.fsGrants.levelReadOnlyToast' : (res.reloaded ? 'host.fsGrants.addedReloadedToast' : 'host.fsGrants.addedToast'));
+                state.manageToast = {
+                  tone: 'info',
+                  spinning: false,
+                  text: t(toastKey, { path: targetPath })
+                };
+              } else {
+                const errMsg = res?.error === 'FORBIDDEN_WRITE_PATH'
+                  ? t('host.fsGrants.errForbidden')
+                  : t('host.fsGrants.errFailed', { error: res?.error || 'UNKNOWN_ERROR' });
+                state.fsGrantErrors.set(p.id, errMsg);
+              }
+            } catch (err) {
+              state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: err?.message || String(err) }));
+            } finally {
+              state.fsGrantBusyKey = null;
+              if (!state.disposed) renderSettingsBody();
+            }
+          })();
+        };
+
+        const submitFsGrantAllKnown = () => {
+          state.fsGrantErrors.delete(p.id);
+          state.fsGrantBusyKey = `${p.id}:grant-all`;
+          renderSettingsBody();
+          void (async () => {
+            try {
+              const res = await hostBridgePost('/host/plugins/fs-grants', {
+                pluginId: p.id,
+                action: 'grant-all-known',
+                confirm: true
+              });
+              if (res && res.ok) {
+                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null, res.autoGrantNewWorkspaces);
+                state.manageToast = {
+                  tone: 'info',
+                  spinning: false,
+                  text: t('host.fsGrants.grantAllToast', { count: (res.writePaths || res.paths || []).length })
+                };
+              } else {
+                state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: res?.error || 'UNKNOWN_ERROR' }));
+              }
+            } catch (err) {
+              state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: err?.message || String(err) }));
+            } finally {
+              state.fsGrantBusyKey = null;
+              if (!state.disposed) renderSettingsBody();
+            }
+          })();
+        };
+
+        const submitFsGrantAutoPolicy = (enabled) => {
+          state.fsGrantErrors.delete(p.id);
+          state.fsGrantBusyKey = `${p.id}:policy`;
+          renderSettingsBody();
+          void (async () => {
+            try {
+              const res = await hostBridgePost('/host/plugins/fs-grants', {
+                pluginId: p.id,
+                action: 'set-policy',
+                autoGrantNewWorkspaces: Boolean(enabled),
+                confirm: true
+              });
+              if (res && res.ok) {
+                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null, res.autoGrantNewWorkspaces);
+                state.manageToast = {
+                  tone: 'info',
+                  spinning: false,
+                  text: res.autoGrantNewWorkspaces
+                    ? t('host.fsGrants.autoGrantEnabledToast')
+                    : t('host.fsGrants.autoGrantDisabledToast')
+                };
+              } else {
+                state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: res?.error || 'UNKNOWN_ERROR' }));
+              }
+            } catch (err) {
+              state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: err?.message || String(err) }));
+            } finally {
+              state.fsGrantBusyKey = null;
+              if (!state.disposed) renderSettingsBody();
+            }
+          })();
+        };
+
+        const createAutoGrantRow = () => {
+          const row = doc.createElement('div');
+          row.className = 'settings-pref-row ag-fs-grants-policy-row';
+          const info = doc.createElement('div');
+          info.className = 'ag-sv-row-info';
+          const titleEl = doc.createElement('span');
+          titleEl.className = 'ag-sv-row-title';
+          titleEl.textContent = t('host.fsGrants.autoGrantTitle');
+          const descEl = doc.createElement('span');
+          descEl.className = 'ag-sv-row-desc';
+          descEl.textContent = t('host.fsGrants.autoGrantDesc');
+          info.appendChild(titleEl);
+          info.appendChild(descEl);
+
+          const wrap = doc.createElement('label');
+          wrap.className = 'ag-toggle-label';
+          const chk = doc.createElement('input');
+          chk.type = 'checkbox';
+          chk.id = 'agy-fs-grant-auto-toggle';
+          chk.checked = Boolean(p.autoGrantNewWorkspaces);
+          chk.disabled = isGrantBusy;
+          chk.setAttribute('aria-label', t('host.fsGrants.autoGrantTitle'));
+          chk.addEventListener('change', () => {
+            if (chk.disabled) return;
+            submitFsGrantAutoPolicy(Boolean(chk.checked));
+          });
+          wrap.appendChild(chk);
+          row.appendChild(info);
+          row.appendChild(wrap);
+          return row;
+        };
+
+        const createGrantAllButton = (allEntries) => {
+          const ungrantedKnownCount = allEntries.filter((e) => e.level !== 'read-write').length;
+          const isGrantingAll = state.fsGrantBusyKey === `${p.id}:grant-all`;
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.id = 'agy-fs-grant-all-btn';
+          btn.className = 'ag-btn';
+          btn.disabled = isGrantBusy || allEntries.length === 0 || ungrantedKnownCount === 0;
+          if (isGrantingAll) {
+            const sp = doc.createElement('span');
+            sp.className = 'ag-spinner';
+            btn.appendChild(sp);
+          }
+          const lbl = doc.createElement('span');
+          lbl.textContent = isGrantingAll
+            ? t('host.fsGrants.grantingAllBtn')
+            : t('host.fsGrants.grantAllBtn');
+          btn.appendChild(lbl);
+          btn.addEventListener('click', () => {
+            if (btn.disabled) return;
+            submitFsGrantAllKnown();
+          });
+          return btn;
+        };
+
+        const createWorkspaceGrantRow = (entry) => {
+          const grantPath = entry.path;
+          const itemRow = doc.createElement('div');
+          itemRow.className = 'ag-fs-grants-item ag-fs-ws-row';
+          itemRow.setAttribute('data-fs-ws-row', grantPath);
+          itemRow.setAttribute('data-fs-grant-level', entry.level);
+          if (entry.level !== 'none') {
+            itemRow.setAttribute('data-fs-grant-item', grantPath);
+          }
+
+          const metaCol = doc.createElement('div');
+          metaCol.className = 'ag-fs-ws-meta';
+
+          const nameLine = doc.createElement('div');
+          nameLine.className = 'ag-fs-ws-name-line';
+          const nameEl = doc.createElement('span');
+          nameEl.className = 'ag-fs-ws-name';
+          nameEl.textContent = entry.name;
+          nameEl.setAttribute('title', entry.name);
+          nameLine.appendChild(nameEl);
+
+          const lvlBadge = doc.createElement('span');
+          lvlBadge.className = `ag-fs-grant-badge ag-fs-grant-badge-${entry.level === 'read-write' ? 'rw' : (entry.level === 'read-only' ? 'ro' : 'none')}`;
+          lvlBadge.setAttribute('data-fs-ws-badge', entry.level);
+          lvlBadge.textContent = entry.level === 'read-write'
+            ? t('host.fsGrants.badgeReadWrite')
+            : (entry.level === 'read-only' ? t('host.fsGrants.badgeReadOnly') : t('host.fsGrants.badgeNone'));
+          nameLine.appendChild(lvlBadge);
+          metaCol.appendChild(nameLine);
+
+          const pathText = doc.createElement('code');
+          pathText.className = 'ag-fs-grants-path ag-fs-ws-path';
+          pathText.textContent = grantPath;
+          pathText.setAttribute('title', grantPath);
+          metaCol.appendChild(pathText);
+          itemRow.appendChild(metaCol);
+
+          const rowBusy = state.fsGrantBusyKey === `${p.id}:level:${grantPath}` || state.fsGrantBusyKey === `${p.id}:remove:${grantPath}`;
+          const seg = doc.createElement('div');
+          seg.className = 'ag-fs-ws-seg';
+          seg.setAttribute('role', 'radiogroup');
+          seg.setAttribute('aria-label', `${entry.name} ${t('host.fsGrants.sectionTitle')}`);
+
+          const levelSpecs = [
+            { level: 'none', label: t('host.fsGrants.badgeNone') },
+            { level: 'read-only', label: t('host.fsGrants.badgeReadOnly') },
+            { level: 'read-write', label: t('host.fsGrants.badgeReadWrite') }
+          ];
+          for (const spec of levelSpecs) {
+            const active = entry.level === spec.level;
+            const segBtn = doc.createElement('button');
+            segBtn.type = 'button';
+            segBtn.className = `ag-fs-ws-seg-btn${active ? ' ag-fs-ws-seg-btn-active' : ''}`;
+            segBtn.setAttribute('role', 'radio');
+            segBtn.setAttribute('aria-checked', active ? 'true' : 'false');
+            segBtn.setAttribute('data-fs-ws-set-level', spec.level);
+            segBtn.setAttribute('data-fs-ws-target', grantPath);
+            if (spec.level === 'none' && entry.level !== 'none') {
+              segBtn.setAttribute('data-fs-grant-remove', grantPath);
+            }
+            if (spec.level === 'read-write' && entry.level === 'none') {
+              segBtn.setAttribute('data-fs-grant-quick-add', grantPath);
+            }
+            segBtn.disabled = isGrantBusy || active;
+            segBtn.textContent = rowBusy && !active ? '…' : spec.label;
+            segBtn.addEventListener('click', () => {
+              if (segBtn.disabled) return;
+              submitFsGrantSetLevel(grantPath, spec.level);
+            });
+            seg.appendChild(segBtn);
+          }
+          itemRow.appendChild(seg);
+          return itemRow;
+        };
+
+        const createAddPathRow = () => {
+          const addRow = doc.createElement('div');
+          addRow.className = 'settings-pref-row ag-fs-grants-add-row';
+
+          const pathInput = doc.createElement('input');
+          pathInput.type = 'text';
+          pathInput.id = 'agy-fs-grant-path-input';
+          pathInput.className = 'settings-input ag-fs-grants-input';
+          pathInput.placeholder = t('host.fsGrants.placeholder');
+          pathInput.value = state.fsGrantDrafts.get(p.id) || '';
+          pathInput.disabled = isGrantBusy;
+          pathInput.addEventListener('input', () => {
+            state.fsGrantDrafts.set(p.id, pathInput.value);
+            if (state.fsGrantErrors.has(p.id)) {
+              state.fsGrantErrors.delete(p.id);
+            }
+          });
+          pathInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !isGrantBusy) {
+              e.preventDefault();
+              submitFsGrantAdd(pathInput.value);
+            }
+          });
+          addRow.appendChild(pathInput);
+
+          const isBrowsingGrant = state.fsGrantBrowsingId === p.id;
+          const browseGrantBtn = doc.createElement('button');
+          browseGrantBtn.type = 'button';
+          browseGrantBtn.id = 'agy-fs-grant-browse-btn';
+          browseGrantBtn.className = 'ag-btn ag-install-browse-btn';
+          browseGrantBtn.setAttribute('title', t('host.fsGrants.browseTip'));
+          browseGrantBtn.setAttribute('aria-label', t('host.fsGrants.browseTip'));
+          browseGrantBtn.disabled = isGrantBusy;
+          if (isBrowsingGrant) {
+            const sp = doc.createElement('span');
+            sp.className = 'ag-spinner';
+            browseGrantBtn.appendChild(sp);
+          } else {
+            browseGrantBtn.appendChild(createIconEl('folder'));
+          }
+          const browseGrantLbl = doc.createElement('span');
+          browseGrantLbl.textContent = isBrowsingGrant ? t('host.installBar.browsing') : t('host.installBar.browse');
+          browseGrantBtn.appendChild(browseGrantLbl);
+          browseGrantBtn.addEventListener('click', () => {
+            if (browseGrantBtn.disabled || state.fsGrantBrowsingId) return;
+            const currentDraft = String(pathInput.value || state.fsGrantDrafts.get(p.id) || '').trim();
+            state.fsGrantDrafts.set(p.id, pathInput.value);
+            state.fsGrantBrowsingId = p.id;
+            renderSettingsBody();
+            void (async () => {
+              try {
+                const res = await hostBridgePost('/host/plugins/browse', {
+                  prompt: t('host.fsGrants.browsePrompt'),
+                  defaultPath: currentDraft
+                });
+                if (res && res.ok && !res.cancelled && typeof res.path === 'string' && res.path.trim()) {
+                  state.fsGrantDrafts.set(p.id, res.path.trim());
+                  state.fsGrantErrors.delete(p.id);
+                } else if (res && res.ok === false && res.error) {
+                  state.fsGrantErrors.set(p.id, t('host.installBar.browseFailed', { error: res.error }));
+                }
+              } catch (err) {
+                state.fsGrantErrors.set(p.id, t('host.installBar.browseFailed', { error: err?.message || String(err) }));
+              } finally {
+                state.fsGrantBrowsingId = null;
+                if (!state.disposed) renderSettingsBody();
+              }
+            })();
+          });
+          addRow.appendChild(browseGrantBtn);
+
+          const isAddingGrant = state.fsGrantBusyKey === `${p.id}:add`;
+          const addGrantBtn = doc.createElement('button');
+          addGrantBtn.type = 'button';
+          addGrantBtn.id = 'agy-fs-grant-add-btn';
+          addGrantBtn.className = 'ag-btn ag-btn-primary';
+          addGrantBtn.disabled = isGrantBusy;
+          if (isAddingGrant) {
+            const sp = doc.createElement('span');
+            sp.className = 'ag-spinner';
+            addGrantBtn.appendChild(sp);
+          }
+          const addGrantLbl = doc.createElement('span');
+          addGrantLbl.textContent = isAddingGrant ? t('host.fsGrants.addingBtn') : t('host.fsGrants.addBtn');
+          addGrantBtn.appendChild(addGrantLbl);
+          addGrantBtn.addEventListener('click', () => {
+            if (addGrantBtn.disabled) return;
+            submitFsGrantAdd(pathInput.value);
+          });
+          addRow.appendChild(addGrantBtn);
+          return addRow;
+        };
+
+        return {
+          createAutoGrantRow,
+          createGrantAllButton,
+          createWorkspaceGrantRow,
+          createAddPathRow
+        };
+      };
+
+      // 子视图：全部工作区读写授权列表页
+      if (canManageFsGrants && state.fsGrantsAllViewPluginId === p.id) {
+        const allEntries = buildWorkspaceGrantEntries();
+        const helpers = buildFsGrantHelpers();
+        const allView = doc.createElement('div');
+        allView.id = 'agy-fs-grants-all-view';
+        allView.className = 'ag-fs-grants-all-view';
+
+        const allCrumb = doc.createElement('div');
+        allCrumb.className = 'ag-sv-breadcrumb';
+        const backToDetailBtn = doc.createElement('button');
+        backToDetailBtn.type = 'button';
+        backToDetailBtn.id = 'agy-fs-grants-all-back-btn';
+        backToDetailBtn.className = 'ag-btn ag-btn-ghost';
+        backToDetailBtn.appendChild(createIconEl('chevronLeft'));
+        const backToDetailLbl = doc.createElement('span');
+        backToDetailLbl.textContent = t('host.fsGrants.backToPlugin', { name: p.displayName || p.id });
+        backToDetailBtn.appendChild(backToDetailLbl);
+        backToDetailBtn.addEventListener('click', () => {
+          state.fsGrantsAllViewPluginId = null;
+          renderSettingsBody();
+        });
+        allCrumb.appendChild(backToDetailBtn);
+
+        const allCrumbRight = doc.createElement('div');
+        allCrumbRight.className = 'ag-sv-detail-toolbar';
+        allCrumbRight.appendChild(helpers.createGrantAllButton(allEntries));
+        allCrumb.appendChild(allCrumbRight);
+        allView.appendChild(allCrumb);
+
+        if (state.manageToast) {
+          const toastEl = doc.createElement('div');
+          toastEl.className = `ag-inline-toast ag-inline-toast-${state.manageToast.tone || 'info'}`;
+          toastEl.textContent = state.manageToast.text || '';
+          allView.appendChild(toastEl);
+        }
+
+        const headerSection = createSectionBlock(t('host.fsGrants.allWorkspacesTitle', { count: allEntries.length }));
+        const policyCard = doc.createElement('div');
+        policyCard.className = 'settings-card-box ag-fs-grants-card';
+        policyCard.appendChild(helpers.createAutoGrantRow());
+        policyCard.appendChild(helpers.createAddPathRow());
+        const grantErr = state.fsGrantErrors.get(p.id);
+        if (grantErr) {
+          const errEl = doc.createElement('div');
+          errEl.className = 'ag-fs-grants-error';
+          errEl.id = 'agy-fs-grant-error';
+          errEl.setAttribute('role', 'alert');
+          errEl.textContent = grantErr;
+          policyCard.appendChild(errEl);
+        }
+        headerSection.appendChild(policyCard);
+        allView.appendChild(headerSection);
+
+        const allListCard = doc.createElement('div');
+        allListCard.className = 'settings-card-box ag-fs-grants-card';
+        const allListWrap = doc.createElement('div');
+        allListWrap.className = 'ag-fs-grants-list ag-fs-grants-all-list';
+        allListWrap.id = 'agy-fs-grants-all-list';
+        if (allEntries.length === 0) {
+          const emptyEl = doc.createElement('div');
+          emptyEl.className = 'ag-sv-row-desc ag-fs-grants-empty';
+          emptyEl.id = 'agy-fs-grant-empty';
+          emptyEl.textContent = t('host.fsGrants.empty');
+          allListWrap.appendChild(emptyEl);
+        } else {
+          for (const entry of allEntries) {
+            allListWrap.appendChild(helpers.createWorkspaceGrantRow(entry));
+          }
+        }
+        allListCard.appendChild(allListWrap);
+        allView.appendChild(allListCard);
+
+        body.appendChild(allView);
+        return;
+      }
+
       // 1. 详情页头部：吸顶返回栏 + 主开关 + ⋯ 更多菜单
       const crumb = doc.createElement('div');
       crumb.className = 'ag-sv-breadcrumb';
@@ -12049,6 +12593,7 @@
       backBtn.appendChild(backLbl);
       backBtn.addEventListener('click', () => {
         state.selectedPluginId = null;
+        state.fsGrantsAllViewPluginId = null;
         state.detailMoreOpen = false;
         state.detailMenuOpen = false;
         state.focusPluginDiagnostics = null;
@@ -16306,9 +16851,14 @@
         }
       }
 
-      // 5.5 非 T0 worker 且持有 fs:user-files 权限时：工作区动态读写授权入口
-      const hasUserFilesPerm = Array.isArray(p.permissions) && p.permissions.includes('fs:user-files');
-      if (hasBridge && tLevel !== 'T0' && hasUserFilesPerm) {
+      // 5.5 非 T0 worker 且持有 fs:user-files 权限时：工作区动态读写授权入口（列表仅显示前 4 个，可进入全部工作区列表页）
+      if (canManageFsGrants) {
+        const FS_GRANTS_PREVIEW_LIMIT = 4;
+        const allEntries = buildWorkspaceGrantEntries();
+        const previewEntries = allEntries.slice(0, FS_GRANTS_PREVIEW_LIMIT);
+        const grantedCount = allEntries.filter((e) => e.level !== 'none').length;
+        const helpers = buildFsGrantHelpers();
+
         const fsGrantSection = createSectionBlock(t('host.fsGrants.sectionTitle'));
         fsGrantSection.id = 'agy-plugin-fs-write-grants-section';
         const fsGrantCard = doc.createElement('div');
@@ -16324,290 +16874,52 @@
         descRow.appendChild(descText);
         fsGrantCard.appendChild(descRow);
 
-        const approvedReadPaths = Array.isArray(p.approvedReadPaths) ? p.approvedReadPaths : [];
-        const approvedPaths = Array.isArray(p.approvedWritePaths) ? p.approvedWritePaths : [];
-        const isGrantBusy = Boolean(state.manageBusyId) || Boolean(state.fsGrantBusyKey) || state.fsGrantBrowsingId === p.id;
+        fsGrantCard.appendChild(helpers.createAutoGrantRow());
 
-        const updateLocalGrantPaths = (nextWritePaths, nextKnownRoots, nextReadPaths = null) => {
-          const cleanWritePaths = Array.isArray(nextWritePaths) ? [...nextWritePaths] : [];
-          const cleanReadPaths = Array.isArray(nextReadPaths)
-            ? [...nextReadPaths]
-            : (Array.isArray(p.approvedReadPaths) ? [...p.approvedReadPaths] : []);
-          upsertPluginMeta({ id: p.id, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths });
-          if (Array.isArray(state.managePlugins)) {
-            state.managePlugins = state.managePlugins.map((mp) => (
-              mp?.id === p.id
-                ? {
-                    ...mp,
-                    approvedReadPaths: cleanReadPaths,
-                    approvedWritePaths: cleanWritePaths,
-                    isolationReport: mp.isolationReport && typeof mp.isolationReport === 'object'
-                      ? { ...mp.isolationReport, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths }
-                      : mp.isolationReport
-                  }
-                : mp
-            ));
-          }
-          if (Array.isArray(nextKnownRoots)) {
-            state.knownWorkspaceRoots = nextKnownRoots.filter((r) => typeof r === 'string' && r.trim());
-          }
-          if (win?.__AGYPluginPermissionsCache instanceof Map) {
-            const cached = win.__AGYPluginPermissionsCache.get(p.id);
-            if (cached) {
-              win.__AGYPluginPermissionsCache.set(p.id, {
-                ...cached,
-                approvedReadPaths: cleanReadPaths,
-                approvedWritePaths: cleanWritePaths,
-                isolationReport: cached.isolationReport && typeof cached.isolationReport === 'object'
-                  ? { ...cached.isolationReport, approvedReadPaths: cleanReadPaths, approvedWritePaths: cleanWritePaths }
-                  : cached.isolationReport
-              });
-              if (typeof win.__AGYPluginPermissionsOnUpdate === 'function') {
-                win.__AGYPluginPermissionsOnUpdate();
-              }
-            }
-          }
-        };
+        const toolbarRow = doc.createElement('div');
+        toolbarRow.className = 'ag-fs-grants-toolbar';
+        const summarySpan = doc.createElement('span');
+        summarySpan.className = 'ag-sv-row-desc';
+        summarySpan.textContent = t('host.fsGrants.previewSummary', {
+          shown: previewEntries.length,
+          total: allEntries.length,
+          granted: grantedCount
+        });
+        toolbarRow.appendChild(summarySpan);
 
-        const submitFsGrantAdd = (rawTargetPath, access = 'write') => {
-          const targetPath = String(rawTargetPath || '').trim();
-          if (!targetPath) {
-            state.fsGrantErrors.set(p.id, t('host.fsGrants.errEmpty'));
-            renderSettingsBody();
-            return;
-          }
-          state.fsGrantErrors.delete(p.id);
-          state.fsGrantBusyKey = `${p.id}:add`;
+        const toolbarActions = doc.createElement('div');
+        toolbarActions.className = 'ag-fs-grants-toolbar-actions';
+        toolbarActions.appendChild(helpers.createGrantAllButton(allEntries));
+
+        const viewAllBtn = doc.createElement('button');
+        viewAllBtn.type = 'button';
+        viewAllBtn.id = 'agy-fs-grant-view-all-btn';
+        viewAllBtn.className = 'ag-btn';
+        viewAllBtn.textContent = t('host.fsGrants.viewAllBtn', { count: allEntries.length });
+        viewAllBtn.addEventListener('click', () => {
+          state.fsGrantsAllViewPluginId = p.id;
           renderSettingsBody();
-          void (async () => {
-            try {
-              const res = await hostBridgePost('/host/plugins/fs-grants', {
-                pluginId: p.id,
-                action: 'add',
-                access,
-                path: targetPath,
-                confirm: true
-              });
-              if (res && res.ok) {
-                state.fsGrantDrafts.set(p.id, '');
-                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null);
-                state.manageToast = {
-                  tone: 'info',
-                  spinning: false,
-                  text: res.reloaded
-                    ? t('host.fsGrants.addedReloadedToast', { path: targetPath })
-                    : t('host.fsGrants.addedToast', { path: targetPath })
-                };
-              } else {
-                const errMsg = res?.error === 'FORBIDDEN_WRITE_PATH'
-                  ? t('host.fsGrants.errForbidden')
-                  : t('host.fsGrants.errFailed', { error: res?.error || 'UNKNOWN_ERROR' });
-                state.fsGrantErrors.set(p.id, errMsg);
-              }
-            } catch (err) {
-              state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: err?.message || String(err) }));
-            } finally {
-              state.fsGrantBusyKey = null;
-              if (!state.disposed) renderSettingsBody();
-            }
-          })();
-        };
-
-        const submitFsGrantRemove = (targetPath, access = 'all') => {
-          state.fsGrantErrors.delete(p.id);
-          state.fsGrantBusyKey = `${p.id}:remove:${targetPath}`;
-          renderSettingsBody();
-          void (async () => {
-            try {
-              const res = await hostBridgePost('/host/plugins/fs-grants', {
-                pluginId: p.id,
-                action: 'remove',
-                access,
-                path: targetPath,
-                confirm: true
-              });
-              if (res && res.ok) {
-                updateLocalGrantPaths(res.writePaths ?? res.paths, res.knownWorkspaceRoots, res.readPaths ?? null);
-                state.manageToast = {
-                  tone: 'info',
-                  spinning: false,
-                  text: res.reloaded
-                    ? t('host.fsGrants.removedReloadedToast', { path: targetPath })
-                    : t('host.fsGrants.removedToast', { path: targetPath })
-                };
-              } else {
-                state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: res?.error || 'UNKNOWN_ERROR' }));
-              }
-            } catch (err) {
-              state.fsGrantErrors.set(p.id, t('host.fsGrants.errFailed', { error: err?.message || String(err) }));
-            } finally {
-              state.fsGrantBusyKey = null;
-              if (!state.disposed) renderSettingsBody();
-            }
-          })();
-        };
-
-        const normGrantKey = (x) => String(x || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-        const writeKeySet = new Set(approvedPaths.map(normGrantKey));
-        const combinedGrants = [];
-        const seenGrantKeys = new Set();
-        for (const wp of approvedPaths) {
-          const k = normGrantKey(wp);
-          if (!k || seenGrantKeys.has(k)) continue;
-          seenGrantKeys.add(k);
-          combinedGrants.push({ path: wp, level: 'read-write' });
-        }
-        for (const rp of approvedReadPaths) {
-          const k = normGrantKey(rp);
-          if (!k || seenGrantKeys.has(k) || writeKeySet.has(k)) continue;
-          seenGrantKeys.add(k);
-          combinedGrants.push({ path: rp, level: 'read-only' });
-        }
+        });
+        toolbarActions.appendChild(viewAllBtn);
+        toolbarRow.appendChild(toolbarActions);
+        fsGrantCard.appendChild(toolbarRow);
 
         const listWrap = doc.createElement('div');
         listWrap.className = 'ag-fs-grants-list';
         listWrap.id = 'agy-fs-grant-list';
-        if (combinedGrants.length === 0) {
+        if (grantedCount === 0) {
           const emptyEl = doc.createElement('div');
           emptyEl.className = 'ag-sv-row-desc ag-fs-grants-empty';
           emptyEl.id = 'agy-fs-grant-empty';
           emptyEl.textContent = t('host.fsGrants.empty');
           listWrap.appendChild(emptyEl);
-        } else {
-          for (const entry of combinedGrants) {
-            const grantPath = entry.path;
-            const itemRow = doc.createElement('div');
-            itemRow.className = 'ag-fs-grants-item';
-            itemRow.setAttribute('data-fs-grant-item', grantPath);
-            itemRow.setAttribute('data-fs-grant-level', entry.level);
-
-            const pathText = doc.createElement('code');
-            pathText.className = 'ag-fs-grants-path';
-            pathText.textContent = grantPath;
-            pathText.setAttribute('title', grantPath);
-            itemRow.appendChild(pathText);
-
-            const lvlBadge = doc.createElement('span');
-            lvlBadge.className = `ag-fs-grant-badge ag-fs-grant-badge-${entry.level === 'read-write' ? 'rw' : 'ro'}`;
-            lvlBadge.textContent = entry.level === 'read-write'
-              ? t('host.fsGrants.badgeReadWrite')
-              : t('host.fsGrants.badgeReadOnly');
-            itemRow.appendChild(lvlBadge);
-
-            const rmBusy = state.fsGrantBusyKey === `${p.id}:remove:${grantPath}`;
-            const rmBtn = doc.createElement('button');
-            rmBtn.type = 'button';
-            rmBtn.className = 'ag-btn';
-            rmBtn.setAttribute('data-fs-grant-remove', grantPath);
-            rmBtn.disabled = isGrantBusy;
-            if (rmBusy) {
-              const sp = doc.createElement('span');
-              sp.className = 'ag-spinner';
-              rmBtn.appendChild(sp);
-            }
-            const rmLbl = doc.createElement('span');
-            rmLbl.textContent = rmBusy ? t('host.fsGrants.removingBtn') : t('host.fsGrants.removeBtn');
-            rmBtn.appendChild(rmLbl);
-            rmBtn.addEventListener('click', () => {
-              if (rmBtn.disabled) return;
-              submitFsGrantRemove(grantPath, 'all');
-            });
-            itemRow.appendChild(rmBtn);
-            listWrap.appendChild(itemRow);
-          }
+        }
+        for (const entry of previewEntries) {
+          listWrap.appendChild(helpers.createWorkspaceGrantRow(entry));
         }
         fsGrantCard.appendChild(listWrap);
 
-        const addRow = doc.createElement('div');
-        addRow.className = 'settings-pref-row ag-fs-grants-add-row';
-
-        const pathInput = doc.createElement('input');
-        pathInput.type = 'text';
-        pathInput.id = 'agy-fs-grant-path-input';
-        pathInput.className = 'settings-input ag-fs-grants-input';
-        pathInput.placeholder = t('host.fsGrants.placeholder');
-        pathInput.value = state.fsGrantDrafts.get(p.id) || '';
-        pathInput.disabled = isGrantBusy;
-        pathInput.addEventListener('input', () => {
-          state.fsGrantDrafts.set(p.id, pathInput.value);
-          if (state.fsGrantErrors.has(p.id)) {
-            state.fsGrantErrors.delete(p.id);
-          }
-        });
-        pathInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && !isGrantBusy) {
-            e.preventDefault();
-            submitFsGrantAdd(pathInput.value);
-          }
-        });
-        addRow.appendChild(pathInput);
-
-        const isBrowsingGrant = state.fsGrantBrowsingId === p.id;
-        const browseGrantBtn = doc.createElement('button');
-        browseGrantBtn.type = 'button';
-        browseGrantBtn.id = 'agy-fs-grant-browse-btn';
-        browseGrantBtn.className = 'ag-btn ag-install-browse-btn';
-        browseGrantBtn.setAttribute('title', t('host.fsGrants.browseTip'));
-        browseGrantBtn.setAttribute('aria-label', t('host.fsGrants.browseTip'));
-        browseGrantBtn.disabled = isGrantBusy;
-        if (isBrowsingGrant) {
-          const sp = doc.createElement('span');
-          sp.className = 'ag-spinner';
-          browseGrantBtn.appendChild(sp);
-        } else {
-          browseGrantBtn.appendChild(createIconEl('folder'));
-        }
-        const browseGrantLbl = doc.createElement('span');
-        browseGrantLbl.textContent = isBrowsingGrant ? t('host.installBar.browsing') : t('host.installBar.browse');
-        browseGrantBtn.appendChild(browseGrantLbl);
-        browseGrantBtn.addEventListener('click', () => {
-          if (browseGrantBtn.disabled || state.fsGrantBrowsingId) return;
-          const currentDraft = String(pathInput.value || state.fsGrantDrafts.get(p.id) || '').trim();
-          state.fsGrantDrafts.set(p.id, pathInput.value);
-          state.fsGrantBrowsingId = p.id;
-          renderSettingsBody();
-          void (async () => {
-            try {
-              const res = await hostBridgePost('/host/plugins/browse', {
-                prompt: t('host.fsGrants.browsePrompt'),
-                defaultPath: currentDraft
-              });
-              if (res && res.ok && !res.cancelled && typeof res.path === 'string' && res.path.trim()) {
-                state.fsGrantDrafts.set(p.id, res.path.trim());
-                state.fsGrantErrors.delete(p.id);
-              } else if (res && res.ok === false && res.error) {
-                state.fsGrantErrors.set(p.id, t('host.installBar.browseFailed', { error: res.error }));
-              }
-            } catch (err) {
-              state.fsGrantErrors.set(p.id, t('host.installBar.browseFailed', { error: err?.message || String(err) }));
-            } finally {
-              state.fsGrantBrowsingId = null;
-              if (!state.disposed) renderSettingsBody();
-            }
-          })();
-        });
-        addRow.appendChild(browseGrantBtn);
-
-        const isAddingGrant = state.fsGrantBusyKey === `${p.id}:add`;
-        const addGrantBtn = doc.createElement('button');
-        addGrantBtn.type = 'button';
-        addGrantBtn.id = 'agy-fs-grant-add-btn';
-        addGrantBtn.className = 'ag-btn ag-btn-primary';
-        addGrantBtn.disabled = isGrantBusy;
-        if (isAddingGrant) {
-          const sp = doc.createElement('span');
-          sp.className = 'ag-spinner';
-          addGrantBtn.appendChild(sp);
-        }
-        const addGrantLbl = doc.createElement('span');
-        addGrantLbl.textContent = isAddingGrant ? t('host.fsGrants.addingBtn') : t('host.fsGrants.addBtn');
-        addGrantBtn.appendChild(addGrantLbl);
-        addGrantBtn.addEventListener('click', () => {
-          if (addGrantBtn.disabled) return;
-          submitFsGrantAdd(pathInput.value);
-        });
-        addRow.appendChild(addGrantBtn);
-        fsGrantCard.appendChild(addRow);
+        fsGrantCard.appendChild(helpers.createAddPathRow());
 
         const grantErr = state.fsGrantErrors.get(p.id);
         if (grantErr) {
@@ -16617,41 +16929,6 @@
           errEl.setAttribute('role', 'alert');
           errEl.textContent = grantErr;
           fsGrantCard.appendChild(errEl);
-        }
-
-        const approvedSet = new Set(approvedPaths.map((x) => String(x || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()));
-        const suggestedRoots = (Array.isArray(state.knownWorkspaceRoots) ? state.knownWorkspaceRoots : []).filter((root) => {
-          const norm = String(root || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-          return Boolean(norm) && !approvedSet.has(norm);
-        });
-        if (suggestedRoots.length > 0) {
-          const sugRow = doc.createElement('div');
-          sugRow.className = 'ag-fs-grants-suggestions';
-          sugRow.id = 'agy-fs-grant-suggestions';
-
-          const sugLabel = doc.createElement('span');
-          sugLabel.className = 'ag-sv-row-desc';
-          sugLabel.textContent = t('host.fsGrants.suggestionsLabel');
-          sugRow.appendChild(sugLabel);
-
-          const sugChips = doc.createElement('div');
-          sugChips.className = 'ag-channels-row';
-          for (const wsRoot of suggestedRoots) {
-            const quickBtn = doc.createElement('button');
-            quickBtn.type = 'button';
-            quickBtn.className = 'ag-btn ag-fs-grant-quick-btn';
-            quickBtn.setAttribute('data-fs-grant-quick-add', wsRoot);
-            quickBtn.setAttribute('title', wsRoot);
-            quickBtn.disabled = isGrantBusy;
-            quickBtn.textContent = `+ ${wsRoot}`;
-            quickBtn.addEventListener('click', () => {
-              if (quickBtn.disabled) return;
-              submitFsGrantAdd(wsRoot);
-            });
-            sugChips.appendChild(quickBtn);
-          }
-          sugRow.appendChild(sugChips);
-          fsGrantCard.appendChild(sugRow);
         }
 
         fsGrantSection.appendChild(fsGrantCard);
@@ -19024,6 +19301,7 @@
       resetDragReorderState();
       state.pendingFlipReorder = null;
       state.recordingShortcutKey = null;
+      state.fsGrantsAllViewPluginId = null;
       state.openComboboxKey = null;
       state.commandEdits.clear();
       state.safeModeViewOpen = false;

@@ -1827,3 +1827,140 @@ module.exports = {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Regression #14: 一键授权所有已知工作区、新增工作区默认授予读写权限与三态 set-level 切换', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bulk-auto-'));
+  const stateDir = path.join(tmp, 'state');
+  const pluginsDir = path.join(tmp, 'plugins');
+  const pluginDir = path.join(pluginsDir, 'community.bulk-auto');
+  const ws1 = path.join(tmp, 'ws-one');
+  const ws2 = path.join(tmp, 'ws-two');
+  const ws3 = path.join(tmp, 'ws-three-new');
+  fs.mkdirSync(path.join(pluginDir, 'src'), { recursive: true });
+  fs.mkdirSync(ws1, { recursive: true });
+  fs.mkdirSync(ws2, { recursive: true });
+  fs.mkdirSync(ws3, { recursive: true });
+
+  fs.writeFileSync(path.join(pluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'community.bulk-auto',
+    publisher: 'community',
+    displayName: 'Bulk Auto Probe',
+    version: '1.0.0',
+    engines: { agyDaddy: '^1.0.0' },
+    world: 'isolated',
+    main: './src/node.js',
+    permissions: ['fs:user-files'],
+    provides: { services: { bulkprobe: { version: '1.0.0', realm: 'node' } } }
+  }));
+  fs.writeFileSync(path.join(pluginDir, 'src', 'node.js'), `
+module.exports = {
+  async activate(host) {
+    await host.services.provide('bulkprobe', {
+      check(dir) {
+        return {
+          read: Boolean(process.permission && process.permission.has('fs.read', dir)),
+          write: Boolean(process.permission && process.permission.has('fs.write', dir))
+        };
+      }
+    });
+  }
+};
+`);
+
+  async function postHostBridge(daemonRef, routePath, payload) {
+    const resp = await fetch(`http://127.0.0.1:${daemonRef.bridge.port}${routePath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-agy-host-token': daemonRef.bridge.hostToken
+      },
+      body: JSON.stringify(payload)
+    });
+    return { status: resp.status, body: await resp.json() };
+  }
+
+  const dynamicRoots = [ws1, ws2];
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    dataDir: path.join(stateDir, 'data'),
+    pluginsDir,
+    homeDir: tmp,
+    workspaceRoots: dynamicRoots,
+    retryTransientOnStart: false,
+    plugins: [{
+      id: 'community.bulk-auto',
+      installPath: pluginDir,
+      enabled: true,
+      trustLevel: 'T1',
+      grantedPermissions: ['fs:plugin-data', 'fs:user-files']
+    }]
+  });
+
+  try {
+    await daemon.start();
+    assert.equal(daemon.activePlugins.has('community.bulk-auto'), true);
+
+    // 1. 开启「新增工作区默认授予读写权限」：不应静默把已存在的 ws1/ws2 授权，仅记录快照
+    const polOn = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.bulk-auto',
+      action: 'set-policy',
+      autoGrantNewWorkspaces: true,
+      confirm: true
+    });
+    assert.equal(polOn.status, 200);
+    assert.equal(polOn.body.ok, true);
+    assert.equal(polOn.body.autoGrantNewWorkspaces, true);
+    assert.deepEqual(polOn.body.writePaths, []);
+
+    // 2. 模拟新出现一个工作区 ws3 -> 同步后 ws3 自动获得读写权限，而 ws1/ws2 仍未自动升写
+    dynamicRoots.push(ws3);
+    const synced = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.bulk-auto',
+      action: 'get'
+    });
+    assert.equal(synced.body.ok, true);
+    assert.deepEqual(synced.body.writePaths, [path.resolve(ws3)]);
+    const c3 = await daemon.bus.callService('bulkprobe', 'check', [ws3]);
+    assert.equal(c3.value.write, true);
+    const c1Before = await daemon.bus.callService('bulkprobe', 'check', [ws1]);
+    assert.equal(c1Before.value.write, false);
+
+    // 3. 一键授权所有已知工作区 -> ws1/ws2/ws3 全部获得读写权限
+    const grantAll = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.bulk-auto',
+      action: 'grant-all-known',
+      confirm: true
+    });
+    assert.equal(grantAll.status, 200);
+    assert.equal(grantAll.body.ok, true);
+    assert.equal(grantAll.body.reloaded, true);
+    assert.equal(grantAll.body.writePaths.length, 3);
+    const c1After = await daemon.bus.callService('bulkprobe', 'check', [ws1]);
+    const c2After = await daemon.bus.callService('bulkprobe', 'check', [ws2]);
+    assert.equal(c1After.value.write, true);
+    assert.equal(c2After.value.write, true);
+
+    // 4. set-level 将 ws2 降级为 read-only -> 真 Worker 可读不可写，且不会再被 auto-grant 覆盖回写权限
+    const roRes = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.bulk-auto',
+      action: 'set-level',
+      path: ws2,
+      level: 'read-only',
+      confirm: true
+    });
+    assert.equal(roRes.body.ok, true);
+    assert.equal(roRes.body.level, 'read-only');
+    const c2Ro = await daemon.bus.callService('bulkprobe', 'check', [ws2]);
+    assert.equal(c2Ro.value.read, true);
+    assert.equal(c2Ro.value.write, false);
+    const reSync = await postHostBridge(daemon, '/host/plugins/fs-grants', {
+      pluginId: 'community.bulk-auto',
+      action: 'get'
+    });
+    assert.equal(reSync.body.writePaths.includes(path.resolve(ws2)), false);
+  } finally {
+    await daemon.stop().catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

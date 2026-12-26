@@ -1445,5 +1445,18 @@
   "diag.inj.kindOnDemand": "À la demande",
   "diag.inj.statusInactive": "Inactif",
   "diag.inj.unopened": "Vue non ouverte",
-  "diag.plugins.mountedBackendOnly": "Monté (Backend)"
+  "diag.plugins.mountedBackendOnly": "Monté (Backend)",
+  "host.fsGrants.badgeNone": "Non autorisé",
+  "host.fsGrants.autoGrantTitle": "Accorder lecture/écriture par défaut aux nouveaux espaces",
+  "host.fsGrants.autoGrantDesc": "Lorsque cette option est activée, les nouveaux espaces locaux détectés reçoivent automatiquement l’accès lecture/écriture.",
+  "host.fsGrants.autoGrantEnabledToast": "Activé : les futurs nouveaux espaces recevront lecture/écriture",
+  "host.fsGrants.autoGrantDisabledToast": "Désactivé : les futurs nouveaux espaces nécessiteront une autorisation manuelle",
+  "host.fsGrants.grantAllBtn": "Tout autoriser (espaces connus)",
+  "host.fsGrants.grantingAllBtn": "Autorisation...",
+  "host.fsGrants.grantAllToast": "Accès lecture/écriture accordé à tous les espaces connus ({count})",
+  "host.fsGrants.viewAllBtn": "Voir tous les espaces ({count})",
+  "host.fsGrants.previewSummary": "{granted} autorisés / {total} espaces ({shown} affichés)",
+  "host.fsGrants.allWorkspacesTitle": "Tous les espaces ({count})",
+  "host.fsGrants.backToPlugin": "Retour à {name}",
+  "host.fsGrants.levelReadOnlyToast": "Passé en lecture seule : {path}"
 }

@@ -1445,5 +1445,18 @@
   "diag.inj.kindOnDemand": "Sob demanda",
   "diag.inj.statusInactive": "Inativa",
   "diag.inj.unopened": "Vista não aberta",
-  "diag.plugins.mountedBackendOnly": "Montado (Backend)"
+  "diag.plugins.mountedBackendOnly": "Montado (Backend)",
+  "host.fsGrants.badgeNone": "Não autorizado",
+  "host.fsGrants.autoGrantTitle": "Conceder leitura/escrita por padrão a novos workspaces",
+  "host.fsGrants.autoGrantDesc": "Quando ativado, novos workspaces locais detectados receberão permissão de leitura e escrita automaticamente.",
+  "host.fsGrants.autoGrantEnabledToast": "Ativado: novos workspaces receberão leitura/escrita automaticamente",
+  "host.fsGrants.autoGrantDisabledToast": "Desativado: novos workspaces exigirão autorização manual",
+  "host.fsGrants.grantAllBtn": "Autorizar todos os conhecidos",
+  "host.fsGrants.grantingAllBtn": "Autorizando...",
+  "host.fsGrants.grantAllToast": "Leitura/escrita concedida a todos os workspaces conhecidos ({count})",
+  "host.fsGrants.viewAllBtn": "Ver todos os workspaces ({count})",
+  "host.fsGrants.previewSummary": "{granted} autorizados / {total} workspaces (mostrando {shown})",
+  "host.fsGrants.allWorkspacesTitle": "Todos os workspaces ({count})",
+  "host.fsGrants.backToPlugin": "Voltar para {name}",
+  "host.fsGrants.levelReadOnlyToast": "Alterado para somente leitura: {path}"
 }

@@ -5885,6 +5885,13 @@
   border-top: 1px solid var(--ag-border-card);
 }
 
+.ag-notify-available-body {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .ag-diag-subcard {
   border-top: 1px solid var(--ag-border-card);
 }

@@ -1884,15 +1884,28 @@
       return orderList.length + 1000 + (Number.isFinite(Number(unit.order)) ? Number(unit.order) : 50);
     }
 
+    function getPluginDisplayName(pluginId, explicitDisplayName = '') {
+      const id = String(pluginId || '').trim();
+      const explicit = explicitDisplayName ? pickLocaleText(explicitDisplayName, '') : '';
+      if (explicit && explicit !== id) return explicit;
+      if (id) {
+        const fromManage = state.managePlugins.find((p) => p && p.id === id);
+        const fromManageName = fromManage?.displayName ? pickLocaleText(fromManage.displayName, '') : '';
+        if (fromManageName && fromManageName !== id) return fromManageName;
+        const meta = state.pluginMeta.get(id);
+        const fromMeta = meta?.displayName ? pickLocaleText(meta.displayName, '') : '';
+        if (fromMeta && fromMeta !== id) return fromMeta;
+        const fromCatalog = (state.manageCatalog || []).find((p) => p && p.id === id);
+        const fromCatalogName = fromCatalog?.displayName ? pickLocaleText(fromCatalog.displayName, '') : '';
+        if (fromCatalogName && fromCatalogName !== id) return fromCatalogName;
+        return fromManageName || fromMeta || fromCatalogName || explicit || id;
+      }
+      return explicit;
+    }
+
     function getUnitPluginDisplayName(unit) {
       if (!unit) return '';
-      const meta = state.pluginMeta.get(unit.pluginId);
-      const fromMeta = meta?.displayName ? pickLocaleText(meta.displayName, '') : '';
-      if (fromMeta && fromMeta !== unit.pluginId) return fromMeta;
-      const fromManage = state.managePlugins.find((p) => p && p.id === unit.pluginId);
-      const fromManageName = fromManage?.displayName ? pickLocaleText(fromManage.displayName, '') : '';
-      if (fromManageName) return fromManageName;
-      return fromMeta || unit.pluginId || String(unit.id || '');
+      return getPluginDisplayName(unit.pluginId) || String(unit.id || '');
     }
 
     function getOrderedUnits() {
@@ -8367,7 +8380,8 @@
       if (!pluginId) return;
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, t('host.manage.activating', { id: pluginId }), async () => {
+      const initialLabel = getPluginDisplayName(pluginId);
+      void runManageAction(pluginId, t('host.manage.activating', { id: initialLabel }), async () => {
         const res = await hostBridgePost('/host/plugins/activate', {
           pluginId,
           resetCircuit: opts.resetCircuit !== false,
@@ -8391,7 +8405,8 @@
             warnings: res.trustPolicy?.warnings || []
           };
           applyManagePayload(res);
-          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginId }) };
+          const pluginLabel = getPluginDisplayName(pluginId, initialLabel);
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginLabel }) };
           return;
         }
         api.reEnablePlugin(pluginId);
@@ -8400,13 +8415,14 @@
           state.managePendingPerm = null;
         }
         applyManagePayload(res);
+        const pluginLabel = getPluginDisplayName(pluginId, initialLabel);
         if (res?.ok && res?.active) {
-          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.activated', { id: pluginId }) };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.activated', { id: pluginLabel }) };
         } else {
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: t('host.manage.activateFailed', { id: pluginId, error: res?.error || res?.health?.lastError || t('host.common.unknownError') })
+            text: t('host.manage.activateFailed', { id: pluginLabel, error: res?.error || res?.health?.lastError || t('host.common.unknownError') })
           };
         }
       });
@@ -8446,7 +8462,8 @@
       if (!pluginId) return;
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, t('host.manage.repairing', { id: pluginId }), async () => {
+      const initialLabel = getPluginDisplayName(pluginId);
+      void runManageAction(pluginId, t('host.manage.repairing', { id: initialLabel }), async () => {
         const res = await hostBridgePost('/host/plugins/repair', {
           pluginId,
           mode: repairOpts.mode || 'auto',
@@ -8473,7 +8490,8 @@
             repairOpts
           };
           applyManagePayload(res);
-          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginId }) };
+          const pluginLabel = getPluginDisplayName(pluginId, initialLabel);
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginLabel }) };
           return;
         }
         if (res?.ok && res?.active) {
@@ -8483,19 +8501,20 @@
           state.managePendingPerm = null;
         }
         applyManagePayload(res);
+        const pluginLabel = getPluginDisplayName(pluginId, initialLabel);
         if (res?.ok && res?.active) {
-          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.repairedAndActivated', { id: pluginId }) };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.repairedAndActivated', { id: pluginLabel }) };
         } else if (res?.repaired) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: t('host.manage.repairedActivateFailed', { id: pluginId, error: res?.error || t('host.manage.seeDiagBelow') })
+            text: t('host.manage.repairedActivateFailed', { id: pluginLabel, error: res?.error || t('host.manage.seeDiagBelow') })
           };
         } else {
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: t('host.manage.repairFailed', { id: pluginId, error: res?.error || t('host.manage.noAvailableDir') })
+            text: t('host.manage.repairFailed', { id: pluginLabel, error: res?.error || t('host.manage.noAvailableDir') })
           };
         }
       });
@@ -8503,15 +8522,16 @@
 
     function removeBrokenPluginFromUi(pluginId) {
       if (!pluginId) return;
+      const pluginLabel = getPluginDisplayName(pluginId);
       if (state.manageConfirmUninstallId !== pluginId) {
         state.manageConfirmUninstallId = pluginId;
-        state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.confirmRemoveMissing', { id: pluginId }) };
+        state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.confirmRemoveMissing', { id: pluginLabel }) };
         renderSettingsBody();
         return;
       }
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, t('host.manage.removingMissing', { id: pluginId }), async () => {
+      void runManageAction(pluginId, t('host.manage.removingMissing', { id: pluginLabel }), async () => {
         const res = await hostBridgePost('/host/plugins/uninstall', {
           pluginId,
           confirmNativeDelete: true
@@ -8527,7 +8547,7 @@
           state.selectedPluginId = null;
           state.focusPluginDiagnostics = null;
         }
-        state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.removedMissing', { id: pluginId }) };
+        state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.removedMissing', { id: pluginLabel }) };
       });
     }
 
@@ -8821,7 +8841,7 @@
       const busyId = extra.busyId || (singleTarget === 'host' ? '__host_update__' : (singleTarget && singleTarget !== 'all' ? singleTarget : '__apply_updates__'));
       const pendingText = singleTarget === 'host'
         ? t('host.updates.applyingHost')
-        : (singleTarget ? t('host.updates.applyingTarget', { target: singleTarget }) : t('host.updates.applyingBatch', { count: targetList.length }));
+        : (singleTarget ? t('host.updates.applyingTarget', { target: getPluginDisplayName(singleTarget) }) : t('host.updates.applyingBatch', { count: targetList.length }));
 
       void runManageAction(busyId, pendingText, async () => {
         const payload = {
@@ -8884,7 +8904,7 @@
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: t('host.updates.rolledBack', { id: first.targetId, error: formatUpdateErrorText(first.errorCode, first.errorMessage) })
+            text: t('host.updates.rolledBack', { id: getPluginDisplayName(first.targetId), error: formatUpdateErrorText(first.errorCode, first.errorMessage) })
           };
         } else if (failed.length > 0 && succeeded.length === 0) {
           const first = failed[0];
@@ -8904,7 +8924,7 @@
             tone: 'info',
             spinning: false,
             text: singleTarget
-              ? t('host.updates.updatedSingle', { id: succeeded[0].targetId, ver: succeeded[0].toVersion || '' })
+              ? t('host.updates.updatedSingle', { id: getPluginDisplayName(succeeded[0].targetId), ver: succeeded[0].toVersion || '' })
               : t('host.updates.updatedBatch', { count: succeeded.length })
           };
         } else {
@@ -8916,7 +8936,8 @@
     function rollbackUpdateFromUi(target) {
       if (!hasBridgeAvailable() || !target) return;
       const busyId = target === 'host' ? '__host_rollback__' : target;
-      const pendingText = target === 'host' ? t('host.updates.rollingBackHost') : t('host.updates.rollingBackTarget', { target });
+      const initialTargetLabel = target === 'host' ? target : getPluginDisplayName(target);
+      const pendingText = target === 'host' ? t('host.updates.rollingBackHost') : t('host.updates.rollingBackTarget', { target: initialTargetLabel });
       void runManageAction(busyId, pendingText, async () => {
         const res = await hostBridgePost('/host/updates/rollback', { target, trigger: 'ui' });
         applyManagePayload(res);
@@ -8929,26 +8950,29 @@
           return;
         }
         void fetchUpdateStatus();
+        const targetLabel = target === 'host' ? target : getPluginDisplayName(target, initialTargetLabel);
         state.manageToast = {
           tone: 'info',
           spinning: false,
           text: res?.restoredVersion
-            ? t('host.updates.rolledBackTo', { target, ver: res.restoredVersion })
-            : t('host.updates.rolledBackTarget', { target })
+            ? t('host.updates.rolledBackTo', { target: targetLabel, ver: res.restoredVersion })
+            : t('host.updates.rolledBackTarget', { target: targetLabel })
         };
       }, 'rollback');
     }
 
     function togglePluginPinFromUi(pluginId, pinned) {
       if (!hasBridgeAvailable() || !pluginId) return;
-      void runManageAction(pluginId, pinned ? t('host.updates.pinning', { id: pluginId }) : t('host.updates.unpinning', { id: pluginId }), async () => {
+      const initialLabel = getPluginDisplayName(pluginId);
+      void runManageAction(pluginId, pinned ? t('host.updates.pinning', { id: initialLabel }) : t('host.updates.unpinning', { id: initialLabel }), async () => {
         const res = await hostBridgePost('/host/updates/pin', { pluginId, pinned: Boolean(pinned) });
         applyManagePayload(res);
         void fetchUpdateStatus();
+        const pluginLabel = getPluginDisplayName(pluginId, initialLabel);
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: pinned ? t('host.updates.pinned', { id: pluginId }) : t('host.updates.unpinned', { id: pluginId })
+          text: pinned ? t('host.updates.pinned', { id: pluginLabel }) : t('host.updates.unpinned', { id: pluginLabel })
         };
       }, 'pin');
     }
@@ -10188,7 +10212,8 @@
     function togglePluginFromUi(pluginId, want, opts = {}) {
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, want ? t('host.toggle.enabling', { id: pluginId }) : t('host.toggle.disabling', { id: pluginId }), async () => {
+      const initialLabel = getPluginDisplayName(pluginId);
+      void runManageAction(pluginId, want ? t('host.toggle.enabling', { id: initialLabel }) : t('host.toggle.disabling', { id: initialLabel }), async () => {
         const res = await hostBridgePost('/host/plugins/toggle', {
           pluginId,
           enabled: want,
@@ -10210,49 +10235,52 @@
             warnings: res.trustPolicy?.warnings || []
           };
           applyManagePayload(res);
-          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginId }) };
+          const pluginLabel = getPluginDisplayName(pluginId, initialLabel);
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginLabel }) };
           return;
         }
         if (want && res?.reload?.active !== false) {
           state.managePendingPerm = null;
         }
         applyManagePayload(res);
+        const pluginLabel = getPluginDisplayName(pluginId, initialLabel);
         if (want && (res?.activationError || res?.reload?.active === false)) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: t('host.toggle.enabledNotActive', { id: pluginId, error: res?.activationError || res?.reload?.error || t('host.manage.seeDiagBelow') })
+            text: t('host.toggle.enabledNotActive', { id: pluginLabel, error: res?.activationError || res?.reload?.error || t('host.manage.seeDiagBelow') })
           };
         } else if (!want && res?.proxyFallback?.active) {
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: t('host.toggle.proxyFallback', { id: pluginId, port: res.proxyFallback.port })
+            text: t('host.toggle.proxyFallback', { id: pluginLabel, port: res.proxyFallback.port })
           };
         } else if (res?.hostRestartRequired || res?.hostRestartNotice?.required) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: res?.hostRestartNotice?.message || (want ? t('host.toggle.enabledRestart', { id: pluginId }) : t('host.toggle.disabledRestart', { id: pluginId }))
+            text: res?.hostRestartNotice?.message || (want ? t('host.toggle.enabledRestart', { id: pluginLabel }) : t('host.toggle.disabledRestart', { id: pluginLabel }))
           };
         } else {
-          state.manageToast = { tone: 'info', spinning: false, text: want ? t('host.toggle.enabled', { id: pluginId }) : t('host.toggle.disabled', { id: pluginId }) };
+          state.manageToast = { tone: 'info', spinning: false, text: want ? t('host.toggle.enabled', { id: pluginLabel }) : t('host.toggle.disabled', { id: pluginLabel }) };
         }
       });
     }
 
-    function applyUninstallSuccessToast(pluginId, res) {
+    function applyUninstallSuccessToast(pluginId, res, explicitDisplayName = '') {
+      const pluginLabel = getPluginDisplayName(pluginId, explicitDisplayName);
       if (res?.hostRestartRequired || res?.hostRestartNotice?.required) {
         state.manageToast = {
           tone: 'warn',
           spinning: false,
-          text: res?.hostRestartNotice?.message || t('host.uninstall.restartRequired', { id: pluginId })
+          text: res?.hostRestartNotice?.message || t('host.uninstall.restartRequired', { id: pluginLabel })
         };
       } else {
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: t('host.uninstall.done', { id: pluginId, native: res?.nativeCleanup?.removed ? t('host.uninstall.nativeCleaned') : '' })
+          text: t('host.uninstall.done', { id: pluginLabel, native: res?.nativeCleanup?.removed ? t('host.uninstall.nativeCleaned') : '' })
         };
       }
     }
@@ -10305,7 +10333,7 @@
       permBox.className = 'ag-perm-confirm-box';
       permBox.setAttribute('role', 'alertdialog');
       const modalTitle = isActivateMode
-        ? t('host.permModal.activateTitle', { level: pInfo.trustLevel, id: pInfo.pluginId || pInfo.spec })
+        ? t('host.permModal.activateTitle', { level: pInfo.trustLevel, id: getPluginDisplayName(pInfo.pluginId, pInfo.displayName) || pInfo.spec })
         : t('host.permModal.title', { level: pInfo.trustLevel, spec: pInfo.spec });
       permBox.setAttribute('aria-label', modalTitle);
       const permTitle = doc.createElement('div');
@@ -10593,7 +10621,8 @@
       confirmDelBtn.disabled = Boolean(state.manageBusyId);
       confirmDelBtn.addEventListener('click', () => {
         state.managePendingNativeUninstall = null;
-        void runManageAction(pending.pluginId, t('host.nativeUninstall.uninstalling', { id: pending.pluginId }), async () => {
+        const pluginLabel = getPluginDisplayName(pending.pluginId, pending.displayName);
+        void runManageAction(pending.pluginId, t('host.nativeUninstall.uninstalling', { id: pluginLabel }), async () => {
           const res = await hostBridgePost('/host/plugins/uninstall', {
             pluginId: pending.pluginId,
             confirmNativeDelete: true
@@ -10605,7 +10634,7 @@
           if (typeof opts.onAfterUninstall === 'function') {
             opts.onAfterUninstall(pending.pluginId, res);
           }
-          applyUninstallSuccessToast(pending.pluginId, res);
+          applyUninstallSuccessToast(pending.pluginId, res, pluginLabel);
         });
       });
 
@@ -10982,15 +11011,16 @@
               renderSettingsBody();
               return;
             }
+            const entryLabel = getPluginDisplayName(entry.id, entry.displayName);
             if (!confirmingUninstall) {
               state.manageConfirmUninstallId = entry.id;
-              state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: entry.id }) };
+              state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: entryLabel }) };
               renderSettingsBody();
               return;
             }
             state.manageConfirmUninstallId = null;
             state.managePendingNativeUninstall = null;
-            void runManageAction(entry.id, t('host.market.uninstalling', { id: entry.id }), async () => {
+            void runManageAction(entry.id, t('host.market.uninstalling', { id: entryLabel }), async () => {
               const res = await hostBridgePost('/host/plugins/uninstall', { pluginId: entry.id });
               if (res?.needsNativeUninstallConfirm) {
                 state.managePendingNativeUninstall = {
@@ -11005,7 +11035,7 @@
                 state.pluginMeta.delete(entry.id);
               }
               applyManagePayload(res);
-              applyUninstallSuccessToast(entry.id, res);
+              applyUninstallSuccessToast(entry.id, res, entryLabel);
             });
           });
           actionsWrap.appendChild(unBtn);
@@ -11137,14 +11167,15 @@
           if (typeof extraOpts.onSuccess === 'function') {
             extraOpts.onSuccess(res);
           }
+          const installedLabel = getPluginDisplayName(res.plugin?.id || '', res.plugin?.displayName) || spec;
           if (res?.hostRestartRequired || res?.hostRestartNotice?.required) {
             state.manageToast = {
               tone: 'warn',
               spinning: false,
-              text: res?.hostRestartNotice?.message || t('host.market.installedRestart', { id: res.plugin?.id || spec })
+              text: res?.hostRestartNotice?.message || t('host.market.installedRestart', { id: installedLabel })
             };
           } else {
-            state.manageToast = { tone: 'info', spinning: false, text: t('host.market.installedAndEnabled', { id: res.plugin?.id || spec }) };
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.market.installedAndEnabled', { id: installedLabel }) };
           }
         });
       };
@@ -12653,10 +12684,12 @@
             state.detailMenuOpen = false;
             state.manageConfirmUninstallId = null;
             state.managePendingNativeUninstall = null;
-            void runManageAction(p.id, t('host.detail.reloading', { id: p.id }), async () => {
+            const initialLabel = getPluginDisplayName(p.id, p.displayName);
+            void runManageAction(p.id, t('host.detail.reloading', { id: initialLabel }), async () => {
               const res = await hostBridgePost('/host/reload', { pluginId: p.id });
               applyManagePayload(res);
-              state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.reloaded', { id: p.id }) };
+              const pluginLabel = getPluginDisplayName(p.id, initialLabel);
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.reloaded', { id: pluginLabel }) };
             });
           });
           menu.appendChild(reloadItem);
@@ -12726,16 +12759,17 @@
                 renderSettingsBody();
                 return;
               }
+              const pluginLabel = getPluginDisplayName(p.id, p.displayName);
               if (!confirming) {
                 state.manageConfirmUninstallId = p.id;
-                state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: p.id }) };
+                state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: pluginLabel }) };
                 renderSettingsBody();
                 return;
               }
               state.detailMenuOpen = false;
               state.manageConfirmUninstallId = null;
               state.managePendingNativeUninstall = null;
-              void runManageAction(p.id, t('host.market.uninstalling', { id: p.id }), async () => {
+              void runManageAction(p.id, t('host.market.uninstalling', { id: pluginLabel }), async () => {
                 const res = await hostBridgePost('/host/plugins/uninstall', { pluginId: p.id });
                 if (res?.needsNativeUninstallConfirm) {
                   state.managePendingNativeUninstall = {
@@ -12751,7 +12785,7 @@
                 }
                 applyManagePayload(res);
                 state.selectedPluginId = null;
-                applyUninstallSuccessToast(p.id, res);
+                applyUninstallSuccessToast(p.id, res, pluginLabel);
               });
             });
             menu.appendChild(unItem);
@@ -18537,21 +18571,23 @@
             resetBtn.textContent = t('host.diag.resetCircuitBtn');
             resetBtn.addEventListener('click', () => {
               api.reEnablePlugin(id);
+              const initialLabel = getPluginDisplayName(id);
               if (hasBridge) {
-                void runManageAction(id, t('host.diag.resettingCircuit', { id }), async () => {
+                void runManageAction(id, t('host.diag.resettingCircuit', { id: initialLabel }), async () => {
                   const res = await hostBridgePost('/host/reload', { pluginId: id, resetCircuit: true });
                   applyManagePayload(res);
                   if (meta?.health) {
                     meta.health = { ...meta.health, crashesInWindow: 0, circuitOpen: false };
                   }
-                  state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.resetCircuitDone', { id }) };
+                  const pluginLabel = getPluginDisplayName(id, initialLabel);
+                  state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.resetCircuitDone', { id: pluginLabel }) };
                 });
                 return;
               }
               if (meta?.health) {
                 meta.health = { ...meta.health, crashesInWindow: 0, circuitOpen: false };
               }
-              state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.resetCircuitCountDone', { id }) };
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.resetCircuitCountDone', { id: initialLabel }) };
               renderSettingsBody();
             });
             right.appendChild(resetBtn);

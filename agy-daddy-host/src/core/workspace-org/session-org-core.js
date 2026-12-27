@@ -229,18 +229,30 @@ function sanitizeSessionWorktreeBindings(raw) {
   for (const [cid, entry] of Object.entries(raw)) {
     const cleanCid = String(cid || '').trim();
     if (!cleanCid || !isPlainObject(entry)) continue;
+    const cleanGroupId = typeof entry.groupId === 'string' && entry.groupId.trim() && entry.groupId.trim() !== '__ungrouped__'
+      ? entry.groupId.trim()
+      : null;
+    const cleanScope = typeof entry.targetScope === 'string' && ['worktree', 'repo', 'group'].includes(entry.targetScope.trim().toLowerCase())
+      ? entry.targetScope.trim().toLowerCase()
+      : null;
+    const workspaceUris = Array.isArray(entry.workspaceUris)
+      ? dedupeStrings(entry.workspaceUris.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean))
+      : [];
     const workspacePath = normalizeLocalPath(entry.workspacePath || entry.workspaceUri);
     const workspaceUri = typeof entry.workspaceUri === 'string' && entry.workspaceUri.trim()
       ? entry.workspaceUri.trim()
-      : (workspacePath ? pathToFileUri(workspacePath) : '');
-    if (!workspacePath && !workspaceUri) continue;
+      : (workspacePath ? pathToFileUri(workspacePath) : (workspaceUris[0] || ''));
+    if (!workspacePath && !workspaceUri && workspaceUris.length === 0 && !cleanGroupId) continue;
     out[cleanCid] = {
       projectId: typeof entry.projectId === 'string' && entry.projectId.trim() ? entry.projectId.trim() : null,
+      ...(cleanGroupId ? { groupId: cleanGroupId } : {}),
+      ...(cleanScope ? { targetScope: cleanScope } : {}),
       worktreeId: typeof entry.worktreeId === 'string' && entry.worktreeId.trim()
         ? entry.worktreeId.trim()
-        : (workspacePath ? makeWorktreeId(workspacePath) : null),
+        : (cleanScope === 'group' ? null : (workspacePath ? makeWorktreeId(workspacePath) : null)),
       workspacePath: workspacePath || '',
-      workspaceUri: workspaceUri || ''
+      workspaceUri: workspaceUri || '',
+      ...(workspaceUris.length > 0 ? { workspaceUris } : {})
     };
   }
   return out;
@@ -2811,31 +2823,73 @@ function createSessionOrgCore(options = {}) {
     });
   }
 
-  function bindSessionWorkspace(cascadeId, { projectId = null, worktreeId = null, workspacePath = '', workspaceUri = '' } = {}) {
+  function bindSessionWorkspace(cascadeId, {
+    projectId = null,
+    groupId = null,
+    targetScope = null,
+    worktreeId = null,
+    workspacePath = '',
+    workspaceUri = '',
+    workspaceUris = null
+  } = {}) {
     const cleanCid = String(cascadeId || '').trim();
     if (!cleanCid) {
       return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
     }
+    const cleanGroupId = typeof groupId === 'string' && groupId.trim() && groupId.trim() !== '__ungrouped__'
+      ? groupId.trim()
+      : null;
+    const cleanScope = typeof targetScope === 'string' && ['worktree', 'repo', 'group'].includes(targetScope.trim().toLowerCase())
+      ? targetScope.trim().toLowerCase()
+      : null;
+    const normalizedUris = Array.isArray(workspaceUris)
+      ? dedupeStrings(workspaceUris.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean))
+      : [];
     const normPath = normalizeLocalPath(workspacePath || workspaceUri);
     const cleanUri = typeof workspaceUri === 'string' && workspaceUri.trim()
       ? workspaceUri.trim()
-      : (normPath ? pathToFileUri(normPath) : '');
+      : (normPath ? pathToFileUri(normPath) : (normalizedUris[0] || ''));
+    if (cleanUri && !normalizedUris.includes(cleanUri)) {
+      normalizedUris.unshift(cleanUri);
+    }
     const resolvedWtId = (typeof worktreeId === 'string' && worktreeId.trim())
       ? worktreeId.trim()
-      : (normPath ? makeWorktreeId(normPath) : null);
+      : (cleanScope === 'group' ? null : (normPath ? makeWorktreeId(normPath) : null));
 
     return mutateOrgAtomically((org) => {
+      if (cleanGroupId && (!Array.isArray(org.groups) || !org.groups.some((g) => g.id === cleanGroupId))) {
+        return {
+          skipWrite: true,
+          result: { ok: false, statusCode: 404, error: 'GROUP_NOT_FOUND' }
+        };
+      }
       if (!org.sessionWorktreeBindings) org.sessionWorktreeBindings = {};
-      if (normPath || cleanUri) {
+      if (normPath || cleanUri || normalizedUris.length > 0 || cleanGroupId) {
         org.sessionWorktreeBindings[cleanCid] = {
           projectId: projectId ? String(projectId).trim() : null,
+          ...(cleanGroupId ? { groupId: cleanGroupId } : {}),
+          ...(cleanScope ? { targetScope: cleanScope } : {}),
           worktreeId: resolvedWtId,
           workspacePath: normPath || '',
-          workspaceUri: cleanUri || ''
+          workspaceUri: cleanUri || '',
+          ...(normalizedUris.length > 0 ? { workspaceUris: normalizedUris } : {})
         };
       }
       if (projectId) {
         org.sessionProjectOverrides[cleanCid] = String(projectId).trim();
+      }
+      if (cleanGroupId && Array.isArray(org.groups)) {
+        for (const g of org.groups) {
+          if (Array.isArray(g.sessionIds)) {
+            g.sessionIds = g.sessionIds.filter((sid) => sid !== cleanCid);
+          }
+        }
+        const targetGroup = org.groups.find((g) => g.id === cleanGroupId);
+        if (targetGroup) {
+          org.sessionGroupMap[cleanCid] = cleanGroupId;
+          if (!Array.isArray(targetGroup.sessionIds)) targetGroup.sessionIds = [];
+          targetGroup.sessionIds.push(cleanCid);
+        }
       }
       return {
         buildResult: (saved) => ({

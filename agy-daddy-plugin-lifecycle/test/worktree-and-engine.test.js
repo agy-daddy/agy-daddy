@@ -150,7 +150,7 @@ test('Worktree derivation is idempotent, writes CURRENT_TASK.md, excludes via .g
     (err) => err.code === 'FORBIDDEN_BYPASS_FLAG'
   );
 
-  // 6. Push (ApprovalQueue) + createPull (reads PR template + fills Closes #17)
+  // 6. Push (ApprovalQueue) + createPull (reads PR template + fills Refs #17 by default)
   // Point origin to bareDir for push test while keeping github remote name or using bare remote
   execFileSync('git', ['-C', wt1.worktreePath, 'remote', 'set-url', 'origin', execFileSync('git', ['-C', repoDir, 'remote', 'get-url', 'bare'], { encoding: 'utf8' }).trim()], { stdio: 'ignore' });
   // Re-add github remote as upstream so detectGitHubRemote still sees github.com
@@ -170,7 +170,8 @@ test('Worktree derivation is idempotent, writes CURRENT_TASK.md, excludes via .g
   assert.equal(prRes.ok, true);
   assert.equal(prRes.pull.number, 99);
   assert.ok(prRes.pull.body.includes('## Changes'));
-  assert.ok(prRes.pull.body.includes('Closes #17'));
+  assert.ok(prRes.pull.body.includes('Refs #17'));
+  assert.ok(!prRes.pull.body.includes('Closes #17'));
 
   // 7. mergePull delegates to github service + optional removeWorktree (ApprovalQueue)
   const mergePromise = engine.mergePull({
@@ -265,17 +266,21 @@ test('createPullRequest respects autoCloseIssue setting/override (Refs #N vs Clo
   const engine = new LifecycleEngine({ host });
   t.after(async () => engine.dispose());
 
-  // 1. Default autoCloseIssue=true -> Closes #42
+  // 1. Default autoCloseIssue=false -> Refs #42 (no Closes #42)
   const prDefault = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Initial body' });
-  assert.match(prDefault.pull.body, /Closes #42/);
-  assert.doesNotMatch(prDefault.pull.body, /Refs #42/);
+  assert.match(prDefault.pull.body, /Refs #42/);
+  assert.doesNotMatch(prDefault.pull.body, /Closes #42/);
 
-  // 2. Per-call override autoCloseIssue=false -> Refs #42 only
-  const prRefs = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Verify first', autoCloseIssue: false });
-  assert.match(prRefs.pull.body, /Refs #42/);
-  assert.doesNotMatch(prRefs.pull.body, /Closes #42/);
+  // 2. Per-call override autoCloseIssue=true -> Closes #42
+  const prCloses = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Auto close', autoCloseIssue: true });
+  assert.match(prCloses.pull.body, /Closes #42/);
+  assert.doesNotMatch(prCloses.pull.body, /Refs #42/);
 
-  // 3. Plugin setting autoCloseIssue=false applies when not overridden and neutralizes existing closing keywords while preserving original targets
+  // 3. Plugin setting autoCloseIssue=true -> Closes #42; switching back to false neutralizes existing closing keywords while preserving original targets
+  engine.applySettings({ autoCloseIssue: true });
+  const prSettingOn = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Setting on' });
+  assert.match(prSettingOn.pull.body, /Closes #42/);
+
   engine.applySettings({ autoCloseIssue: false });
   const prSettingOff = await engine.createPullRequest({
     repoPath: repoDir,

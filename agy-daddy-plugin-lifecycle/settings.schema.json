@@ -80,7 +80,7 @@
     {
       "key": "autoCloseIssue",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "group": { "zh-CN": "PR 与交付策略", "en": "PR & Delivery" },
       "label": { "zh-CN": "创建 PR 时自动追加 Closes #N", "en": "Append Closes #N When Creating PR" },
       "description": { "zh-CN": "开启时在 PR 正文自动追加 Closes #N（合并时自动关闭 Issue）；关闭时改写 Refs #N，保留 Issue 至本机实测完成后手动关闭", "en": "When enabled, appends Closes #N to PR bodies (auto-closes issue on merge). When disabled, writes Refs #N so the issue stays open for manual local verification." }

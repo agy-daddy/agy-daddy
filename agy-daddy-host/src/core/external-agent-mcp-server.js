@@ -28,6 +28,14 @@ const SAFE_READ_ONLY_ACP_MODES = new Set([
   'plan'
 ]);
 
+const ALLOWED_CONFIG_OPTION_KEYS = new Set([
+  'model',
+  'reasoning_effort',
+  'reasoningEffort',
+  'profile',
+  'effort'
+]);
+
 const FORBIDDEN_PARAMS = Object.freeze([
   'bypassPermissions',
   'allowMainWorkspace',
@@ -83,7 +91,18 @@ const TOOLS = Object.freeze([
         mode: { type: 'string', enum: ['read-only', 'workspace-write', 'agent', 'plan', 'ask', 'default'], description: 'Optional safe ACP mode (permission-elevating modes are rejected)' },
         readOnly: { type: 'boolean', description: 'If true, prepends strict read-only review constraints to the prompt' },
         timeoutMs: { type: 'number', minimum: 200, maximum: MAX_RUN_TIMEOUT_MS, description: 'Turn timeout in milliseconds' },
-        configOptions: { type: 'object', description: 'Optional per-turn adapter config overrides (e.g. model, reasoning_effort, profile)' }
+        configOptions: {
+          type: 'object',
+          properties: {
+            model: { type: 'string' },
+            reasoning_effort: { type: 'string' },
+            reasoningEffort: { type: 'string' },
+            profile: { type: 'string' },
+            effort: { type: 'string' }
+          },
+          additionalProperties: false,
+          description: 'Optional per-turn model/effort/profile overrides only (mode and permission keys are forbidden)'
+        }
       },
       required: ['adapterId', 'prompt'],
       additionalProperties: false
@@ -252,6 +271,19 @@ function createAgentsMcpDispatcher(manager) {
             );
           }
         }
+        let safeConfigOptions = null;
+        if (params.configOptions !== undefined) {
+          if (!params.configOptions || typeof params.configOptions !== 'object' || Array.isArray(params.configOptions)) {
+            throw makeError('INVALID_INPUT', 'configOptions must be an object');
+          }
+          safeConfigOptions = {};
+          for (const [k, v] of Object.entries(params.configOptions)) {
+            if (!ALLOWED_CONFIG_OPTION_KEYS.has(k)) {
+              throw makeError('FORBIDDEN_CONFIG_OPTION', `configOptions key "${k}" is not allowed in external-agent MCP`);
+            }
+            safeConfigOptions[k] = v;
+          }
+        }
         const rawTimeout = Number(params.timeoutMs);
         const effectiveTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0
           ? Math.min(MAX_RUN_TIMEOUT_MS, Math.max(200, Math.round(rawTimeout)))
@@ -272,9 +304,7 @@ function createAgentsMcpDispatcher(manager) {
           adapterId: started.adapterId,
           prompt,
           ...(requestedMode ? { mode: requestedMode } : {}),
-          ...(params.configOptions && typeof params.configOptions === 'object' && !Array.isArray(params.configOptions)
-            ? { configOptions: params.configOptions }
-            : {}),
+          ...(safeConfigOptions ? { configOptions: safeConfigOptions } : {}),
           timeoutMs: effectiveTimeoutMs
         });
 

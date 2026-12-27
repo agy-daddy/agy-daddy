@@ -237,6 +237,15 @@ test('external-agent MCP bridge supports list, read-only run with handoffReport,
   assert.equal(writeModeOnReadOnly.result.isError, true);
   assert.equal(writeModeOnReadOnly.result.structuredContent.errorCode, 'FORBIDDEN_MODE');
 
+  const configModeBypass = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 921,
+    method: 'tools/call',
+    params: { name: 'external_agent_run', arguments: { adapterId: 'codex', prompt: 'hi', readOnly: true, configOptions: { mode: 'bypassPermissions' } } }
+  }, { stateDir: tmpDir });
+  assert.equal(configModeBypass.result.isError, true);
+  assert.equal(configModeBypass.result.structuredContent.errorCode, 'FORBIDDEN_CONFIG_OPTION');
+
   // 7c. Failed run result propagates isError=true
   manager.registerPluginAdapter('community.codex-agent', {
     id: 'failing',

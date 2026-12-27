@@ -243,7 +243,8 @@ test('All 18 service methods work with schema parity across gh & pat, ordinary w
       if (url.endsWith('/pulls') && m === 'POST') return jsonResponse({ number: 11, html_url: 'u', draft: false }, 201);
       if (url.endsWith('/issues/10/comments') && m === 'POST') return jsonResponse({ html_url: 'u' }, 201);
       if (url.endsWith('/pulls/10/reviews') && m === 'POST') return jsonResponse({ id: 1 }, 200);
-      if (url.endsWith('/commits/sha1/check-runs')) return jsonResponse({ check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] });
+      if (url.includes('/commits/sha1/check-runs')) return jsonResponse({ check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] });
+      if (url.includes('/commits/sha1/status')) return jsonResponse({ statuses: [] });
       if (url.includes('/actions/runs?')) return jsonResponse({ workflow_runs: [{ id: 500, name: 'CI', head_branch: 'main', head_sha: 'sha', status: 'completed', conclusion: 'failure', event: 'push', created_at: 't1', updated_at: 't2', html_url: 'u' }] });
       if (url.endsWith('/actions/runs/500/jobs')) return jsonResponse({ jobs: [{ id: 700, name: 'unit-test', conclusion: 'failure' }] });
       if (url.endsWith('/actions/jobs/700/logs')) {
@@ -318,5 +319,92 @@ test('All 18 service methods work with schema parity across gh & pat, ordinary w
   assert.deepEqual(Object.keys(pullsPat.pulls[0]).sort(), Object.keys(pullsGh.pulls[0]).sort());
 
   // Clean up
+  await deactivate();
+});
+
+test('PAT mode mergePull with requireChecksPassing=true fails closed on failing/pending/unknown before ApprovalQueue', async () => {
+  let checkPayload = { check_runs: [{ name: 'ci', status: 'completed', conclusion: 'failure' }] };
+  let mergeCalled = 0;
+  const mock = createMockHost({
+    settings: { defaultMode: 'pat', defaultPatSource: 'env', defaultEnvVar: 'TEST_PAT' },
+    fetchHandler: async (url, init) => {
+      if (url.endsWith('/pulls/10')) {
+        return jsonResponse({ number: 10, title: 'Demo PR', base: { ref: 'main' }, head: { ref: 'feat/x', sha: 'deadbeef' } });
+      }
+      if (url.includes('/commits/deadbeef/check-runs')) {
+        return jsonResponse(checkPayload);
+      }
+      if (url.includes('/commits/deadbeef/status')) {
+        return jsonResponse({ statuses: [] });
+      }
+      if (url.endsWith('/pulls/10/merge') && init?.method === 'PUT') {
+        mergeCalled += 1;
+        return jsonResponse({ merged: true, sha: 'mergedsha' });
+      }
+      return jsonResponse({});
+    }
+  });
+  await activate(mock.host, { env: { TEST_PAT: 'ghp_test_token' } });
+  const svc = mock.providedServices.get('github').methods;
+
+  // Failing -> blocked before ApprovalQueue
+  await assert.rejects(
+    () => svc.mergePull({ repo: 'agy-daddy/agy-daddy', number: 10, requireChecksPassing: true }),
+    (err) => err.code === 'GITHUB_CI_NOT_PASSING'
+  );
+  assert.equal(mock.approvalsCalls.length, 0);
+  assert.equal(mergeCalled, 0);
+
+  // Pending -> blocked before ApprovalQueue
+  checkPayload = { check_runs: [{ name: 'ci', status: 'in_progress', conclusion: null }] };
+  await assert.rejects(
+    () => svc.mergePull({ repo: 'agy-daddy/agy-daddy', number: 10, requireChecksPassing: true }),
+    (err) => err.code === 'GITHUB_CI_NOT_PASSING'
+  );
+  assert.equal(mock.approvalsCalls.length, 0);
+  assert.equal(mergeCalled, 0);
+
+  // Passing -> proceeds to ApprovalQueue and merges
+  checkPayload = { check_runs: [{ name: 'ci', status: 'completed', conclusion: 'success' }] };
+  const okRes = await svc.mergePull({ repo: 'agy-daddy/agy-daddy', number: 10, requireChecksPassing: true });
+  assert.equal(okRes.merged, true);
+  assert.equal(mock.approvalsCalls.length, 1);
+  assert.equal(mergeCalled, 1);
+
+  // Passing check-run + failing legacy commit status -> blocked before ApprovalQueue
+  let statusPayload = { total_count: 1, state: 'failure', statuses: [{ context: 'legacy/ci', state: 'failure', description: 'failed' }] };
+  let statusHttpCode = 200;
+  const statusMock = createMockHost({
+    settings: { defaultMode: 'pat', defaultPatSource: 'env', defaultEnvVar: 'TEST_PAT' },
+    fetchHandler: async (url) => {
+      if (url.endsWith('/pulls/10')) {
+        return jsonResponse({ number: 10, title: 'Demo PR', base: { ref: 'main' }, head: { ref: 'feat/x', sha: 'deadbeef' } });
+      }
+      if (url.includes('/commits/deadbeef/check-runs')) {
+        return jsonResponse({ total_count: 1, check_runs: [{ name: 'ci', status: 'completed', conclusion: 'success' }] });
+      }
+      if (url.includes('/commits/deadbeef/status')) {
+        if (statusHttpCode >= 400) return jsonResponse({ message: 'server error' }, statusHttpCode);
+        return jsonResponse(statusPayload);
+      }
+      return jsonResponse({});
+    }
+  });
+  await activate(statusMock.host, { env: { TEST_PAT: 'ghp_test_token' } });
+  const statusSvc = statusMock.providedServices.get('github').methods;
+  await assert.rejects(
+    () => statusSvc.mergePull({ repo: 'agy-daddy/agy-daddy', number: 10, requireChecksPassing: true }),
+    (err) => err.code === 'GITHUB_CI_NOT_PASSING'
+  );
+  assert.equal(statusMock.approvalsCalls.length, 0);
+
+  // Passing check-run + /status HTTP 500 -> fails closed (blocked before ApprovalQueue)
+  statusHttpCode = 500;
+  await assert.rejects(
+    () => statusSvc.mergePull({ repo: 'agy-daddy/agy-daddy', number: 10, requireChecksPassing: true }),
+    (err) => err.code === 'GITHUB_CI_NOT_PASSING'
+  );
+  assert.equal(statusMock.approvalsCalls.length, 0);
+
   await deactivate();
 });

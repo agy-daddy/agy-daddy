@@ -201,7 +201,7 @@ class GitHubRestClient {
     };
   }
 
-  async updateIssue({ token, repo, number, title, body, state, labels, addLabels, removeLabels }) {
+  async updateIssue({ token, repo, number, title, body, state, stateReason, labels, addLabels, removeLabels, assignees, addAssignees, removeAssignees }) {
     const slug = this._requireRepo(repo);
     const num = assertPositiveInt(number, 'issue number');
     const patch = {};
@@ -213,15 +213,32 @@ class GitHubRestClient {
         throw makeError('GITHUB_INVALID_STATE', `Invalid issue state: ${state}`);
       }
       patch.state = cleanState;
+      if (cleanState === 'closed' && (stateReason === 'completed' || stateReason === 'not_planned')) {
+        patch.state_reason = stateReason;
+      }
+    }
+    const needLabelMerge = !Array.isArray(labels) && ((Array.isArray(addLabels) && addLabels.length) || (Array.isArray(removeLabels) && removeLabels.length));
+    const needAssigneeMerge = !Array.isArray(assignees) && ((Array.isArray(addAssignees) && addAssignees.length) || (Array.isArray(removeAssignees) && removeAssignees.length));
+    let currentData = null;
+    if (needLabelMerge || needAssigneeMerge) {
+      const current = await this._request(`/repos/${slug}/issues/${num}`, { token });
+      currentData = current.data || {};
     }
     if (Array.isArray(labels)) {
       patch.labels = labels;
-    } else if ((Array.isArray(addLabels) && addLabels.length) || (Array.isArray(removeLabels) && removeLabels.length)) {
-      const current = await this._request(`/repos/${slug}/issues/${num}`, { token });
-      const curSet = new Set((current.data?.labels || []).map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean));
+    } else if (needLabelMerge) {
+      const curSet = new Set((currentData?.labels || []).map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean));
       for (const l of (addLabels || [])) curSet.add(String(l));
       for (const l of (removeLabels || [])) curSet.delete(String(l));
       patch.labels = [...curSet];
+    }
+    if (Array.isArray(assignees)) {
+      patch.assignees = assignees;
+    } else if (needAssigneeMerge) {
+      const curAssignees = new Set((currentData?.assignees || []).map((a) => (typeof a === 'string' ? a : a?.login)).filter(Boolean));
+      for (const a of (addAssignees || [])) curAssignees.add(String(a));
+      for (const a of (removeAssignees || [])) curAssignees.delete(String(a));
+      patch.assignees = [...curAssignees];
     }
 
     if (Object.keys(patch).length === 0) {
@@ -379,10 +396,71 @@ class GitHubRestClient {
         checks: []
       };
     }
-    const { data: checkRunsData } = await this._request(`/repos/${slug}/commits/${sha}/check-runs`, { token });
-    const checks = (Array.isArray(checkRunsData?.check_runs) ? checkRunsData.check_runs : []).map(normalizeCheckItem);
+    const checks = [];
+    const perPage = 100;
+    const maxPages = 10;
+    for (let page = 1; page <= maxPages; page += 1) {
+      const { data: checkRunsData } = await this._request(
+        `/repos/${slug}/commits/${sha}/check-runs?per_page=${perPage}&page=${page}`,
+        { token }
+      );
+      const batch = Array.isArray(checkRunsData?.check_runs) ? checkRunsData.check_runs : [];
+      for (const run of batch) checks.push(normalizeCheckItem(run));
+      const totalCount = Number(checkRunsData?.total_count);
+      if (batch.length < perPage || (Number.isFinite(totalCount) && checks.length >= totalCount)) {
+        break;
+      }
+    }
+    let statusCount = 0;
+    let statusTotal = NaN;
+    let combinedStatusState = '';
+    for (let page = 1; page <= maxPages; page += 1) {
+      const { data: statusData } = await this._request(
+        `/repos/${slug}/commits/${sha}/status?per_page=${perPage}&page=${page}`,
+        { token }
+      );
+      if (page === 1) {
+        statusTotal = Number(statusData?.total_count);
+        combinedStatusState = String(statusData?.state || '').toLowerCase();
+      }
+      const statuses = Array.isArray(statusData?.statuses) ? statusData.statuses : [];
+      for (const st of statuses) {
+        statusCount += 1;
+        const sState = String(st?.state || '').toLowerCase();
+        const bucket = sState === 'success'
+          ? 'pass'
+          : (sState === 'failure' || sState === 'error' ? 'fail' : 'pending');
+        checks.push({
+          name: String(st?.context || 'status'),
+          bucket,
+          state: sState.toUpperCase(),
+          description: String(st?.description || ''),
+          link: String(st?.target_url || ''),
+          workflow: '',
+          event: 'status',
+          startedAt: String(st?.created_at || ''),
+          completedAt: String(st?.updated_at || '')
+        });
+      }
+      if (statuses.length < perPage || (Number.isFinite(statusTotal) && statusCount >= statusTotal)) {
+        break;
+      }
+    }
+    if (Number.isFinite(statusTotal) && statusCount < statusTotal && ['failure', 'error', 'pending'].includes(combinedStatusState)) {
+      checks.push({
+        name: 'combined-status',
+        bucket: combinedStatusState === 'pending' ? 'pending' : 'fail',
+        state: combinedStatusState.toUpperCase(),
+        description: `Truncated combined commit status (${statusCount}/${statusTotal})`,
+        link: '',
+        workflow: '',
+        event: 'status',
+        startedAt: '',
+        completedAt: ''
+      });
+    }
     const { overallState, summary } = summarizeChecks(checks);
-    return { ok: true, number: num, overallState, summary, checks };
+    return { ok: true, number: num, headSha: sha, overallState, summary, checks };
   }
 
   /** @param {{ token?: string; repo?: string; branch?: string; status?: string; limit?: number }} params */
@@ -466,7 +544,8 @@ class GitHubRestClient {
     deleteBranch = false,
     worktreePath = null,
     sessionId = null,
-    approvalTimeoutMs
+    approvalTimeoutMs,
+    requireChecksPassing = false
   }) {
     const slug = this._requireRepo(repo);
     const num = assertPositiveInt(number, 'pull number');
@@ -484,12 +563,21 @@ class GitHubRestClient {
     const prTitle = this.redactFn(prData?.title || `PR #${num}`, [token]);
     const baseBranch = prData?.base?.ref || 'unknown';
     const headBranch = prData?.head?.ref || null;
+    const approvedSha = typeof prData?.head?.sha === 'string' && prData.head.sha.trim() ? prData.head.sha.trim() : null;
 
     let ciState = { overallState: 'unknown', summary: { total: 0, passed: 0, failed: 0, pending: 0, skipped: 0 } };
     try {
       const checksRes = await this.getPullChecks({ token, repo: slug, number: num });
       ciState = { overallState: checksRes.overallState, summary: checksRes.summary };
     } catch {}
+
+    if (requireChecksPassing === true && ciState.overallState !== 'passing') {
+      throw makeError(
+        'GITHUB_CI_NOT_PASSING',
+        `Merge blocked: PR #${num} CI state is "${ciState.overallState}" (requireChecksPassing=true)`,
+        { ciState }
+      );
+    }
 
     const ciText = ciState.overallState === 'unknown'
       ? (this.t ? this.t('node.mergePullCiUnknown') : 'unknown')
@@ -515,6 +603,7 @@ class GitHubRestClient {
         number: num,
         title: prTitle,
         headBranch,
+        headSha: approvedSha,
         baseBranch,
         mergeMethod: method,
         deleteBranch: Boolean(deleteBranch),
@@ -540,7 +629,35 @@ class GitHubRestClient {
       });
     }
 
-    const mergeBody = { merge_method: method };
+    if (requireChecksPassing === true) {
+      const { data: rePrData } = await this._request(`/repos/${slug}/pulls/${num}`, { token });
+      const currentSha = typeof rePrData?.head?.sha === 'string' && rePrData.head.sha.trim() ? rePrData.head.sha.trim() : null;
+      if (approvedSha && currentSha && currentSha !== approvedSha) {
+        throw makeError(
+          'GITHUB_PR_HEAD_CHANGED',
+          `Merge blocked: PR #${num} head changed during approval (${approvedSha} -> ${currentSha})`,
+          { approvedSha, currentSha }
+        );
+      }
+      let reCiState = { overallState: 'unknown', summary: { total: 0, passed: 0, failed: 0, pending: 0, skipped: 0 } };
+      try {
+        const reChecks = await this.getPullChecks({ token, repo: slug, number: num });
+        reCiState = { overallState: reChecks.overallState, summary: reChecks.summary };
+      } catch {}
+      if (reCiState.overallState !== 'passing') {
+        throw makeError(
+          'GITHUB_CI_NOT_PASSING',
+          `Merge blocked after approval: PR #${num} CI state is "${reCiState.overallState}"`,
+          { ciState: reCiState }
+        );
+      }
+    }
+
+    /** @type {Record<string, unknown>} */
+    const mergeBody = {
+      merge_method: method,
+      ...(approvedSha ? { sha: approvedSha } : {})
+    };
     if (typeof commitTitle === 'string' && commitTitle.trim()) mergeBody.commit_title = commitTitle.trim();
     if (typeof commitMessage === 'string' && commitMessage.trim()) mergeBody.commit_message = commitMessage.trim();
 

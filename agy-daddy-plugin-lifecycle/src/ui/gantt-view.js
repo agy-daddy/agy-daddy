@@ -63,6 +63,7 @@ function renderGanttView({
     ['Work', 'Work'],
     ['Review', 'Review'],
     ['Ship', 'Ship'],
+    ['Verify', 'Verify'],
     ['Done', 'Done']
   ];
   for (const [val, label] of filterOpts) {

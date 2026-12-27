@@ -227,3 +227,130 @@ test('Worktree derivation keeps .gitignore untouched and git status clean under 
   const porcelain = execFileSync('git', ['-C', wt.worktreePath, 'status', '--porcelain'], { encoding: 'utf8' });
   assert.equal(porcelain.trim(), '');
 });
+
+test('createPullRequest respects autoCloseIssue setting/override (Refs #N vs Closes #N) and mergePull passes mergeMethod', async (t) => {
+  const { baseDir, repoDir } = setupGitRepoWithBareRemote('https://github.com/agy-daddy/demo.git');
+  const queue = new ApprovalQueue();
+  const gitService = new HostGitService({ approvalQueue: queue, recoveryDir: path.join(baseDir, 'recovery'), allowFileProtocol: true });
+
+  t.after(() => {
+    queue.dispose();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const capturedCalls = [];
+  const host = {
+    git: {
+      ...gitService.createScopedApi('agy-daddy.lifecycle', { permissions: ['git:read', 'git:write'] }),
+      async push() { return { ok: true }; }
+    },
+    approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
+    services: {
+      async call(_svc, method, params) {
+        capturedCalls.push({ method, params });
+        if (method === 'getIssue') {
+          return { ok: true, issue: { number: 42, title: 'Keep open until verified', body: 'details', state: 'open' } };
+        }
+        if (method === 'createPull') {
+          return { ok: true, pull: { number: 100, body: params.body } };
+        }
+        if (method === 'mergePull') {
+          return { ok: true, merged: true, mergeMethod: params.mergeMethod };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  const engine = new LifecycleEngine({ host });
+  t.after(async () => engine.dispose());
+
+  // 1. Default autoCloseIssue=true -> Closes #42
+  const prDefault = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Initial body' });
+  assert.match(prDefault.pull.body, /Closes #42/);
+  assert.doesNotMatch(prDefault.pull.body, /Refs #42/);
+
+  // 2. Per-call override autoCloseIssue=false -> Refs #42 only
+  const prRefs = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Verify first', autoCloseIssue: false });
+  assert.match(prRefs.pull.body, /Refs #42/);
+  assert.doesNotMatch(prRefs.pull.body, /Closes #42/);
+
+  // 3. Plugin setting autoCloseIssue=false applies when not overridden and neutralizes existing closing keywords while preserving original targets
+  engine.applySettings({ autoCloseIssue: false });
+  const prSettingOff = await engine.createPullRequest({
+    repoPath: repoDir,
+    taskId: '#42',
+    body: 'Setting off\n\nFixes #42\nCloses: #42\nResolves other-org/other-repo#42\nFixes https://github.com/other-org/other-repo/issues/42#issuecomment-99'
+  });
+  assert.match(prSettingOff.pull.body, /Refs #42/);
+  assert.match(prSettingOff.pull.body, /Refs other-org\/other-repo#42/);
+  assert.match(prSettingOff.pull.body, /Refs https:\/\/github\.com\/other-org\/other-repo\/issues\/42#issuecomment-99/);
+  assert.doesNotMatch(
+    prSettingOff.pull.body,
+    /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*(?:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+#42|https?:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/42|#42)\b/i
+  );
+
+  // Foreign-only reference must still append current-repo Refs #42
+  const prForeignOnly = await engine.createPullRequest({
+    repoPath: repoDir,
+    taskId: '#42',
+    body: 'Fixes other-org/other-repo#42'
+  });
+  assert.match(prForeignOnly.pull.body, /Refs other-org\/other-repo#42/);
+  assert.match(prForeignOnly.pull.body, /(?:^|\n)Refs #42$/m);
+
+  // 4. mergePull forwards legacy `method` and explicit `mergeMethod` as `mergeMethod`
+  await engine.mergePull({ repoPath: repoDir, number: 100, method: 'squash' });
+  await engine.mergePull({ repoPath: repoDir, number: 101, mergeMethod: 'rebase' });
+  const mergeCalls = capturedCalls.filter((c) => c.method === 'mergePull');
+  assert.equal(mergeCalls.length, 2);
+  assert.equal(mergeCalls[0].params.mergeMethod, 'squash');
+  assert.equal('method' in mergeCalls[0].params, false);
+  assert.equal(mergeCalls[1].params.mergeMethod, 'rebase');
+});
+
+test('deriveTaskStage transitions merged PR with open GitHub issue to Verify, and closed issue to Done', () => {
+  const { deriveTaskStage } = require('../src/lifecycle-engine');
+  assert.equal(
+    deriveTaskStage({ source: 'github', state: 'open' }, { pull: { state: 'merged', merged: true } }),
+    'Verify'
+  );
+  assert.equal(
+    deriveTaskStage({ source: 'github', state: 'closed' }, { pull: { state: 'merged', merged: true } }),
+    'Done'
+  );
+  assert.equal(
+    deriveTaskStage({ source: 'local', state: 'open' }, { pull: { state: 'merged', merged: true } }),
+    'Done'
+  );
+});
+
+test('LifecycleEngine mergePull forwards requireChecksPassing from settings or call override', async (t) => {
+  const { baseDir, repoDir } = setupGitRepoWithBareRemote('https://github.com/agy-daddy/demo.git');
+  t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
+
+  const mergeCalls = [];
+  const host = {
+    services: {
+      async call(_svc, method, params) {
+        if (method === 'mergePull') {
+          mergeCalls.push(params);
+          return { ok: true, merged: true };
+        }
+        return { ok: true };
+      }
+    }
+  };
+  const engine = new LifecycleEngine({ host });
+  t.after(async () => engine.dispose());
+
+  await engine.mergePull({ repoPath: repoDir, number: 1 });
+  assert.equal(Boolean(mergeCalls[0].requireChecksPassing), false);
+
+  engine.applySettings({ requireChecksPassing: true });
+  await engine.mergePull({ repoPath: repoDir, number: 2 });
+  assert.equal(mergeCalls[1].requireChecksPassing, true);
+
+  await engine.mergePull({ repoPath: repoDir, number: 3, requireChecksPassing: false });
+  assert.equal(Boolean(mergeCalls[2].requireChecksPassing), false);
+});

@@ -98,6 +98,80 @@
         "key": "watchEnabled",
         "equals": true
       }
+    },
+    {
+      "key": "autoCloseIssue",
+      "type": "boolean",
+      "default": true,
+      "label": {
+        "zh-CN": "PR 自动关闭 Issue",
+        "en": "Auto-close issue on PR"
+      },
+      "advanced": true
+    },
+    {
+      "key": "requireChecksPassing",
+      "type": "boolean",
+      "default": false,
+      "label": {
+        "zh-CN": "合并前要求 CI 全绿",
+        "en": "Require CI green to merge"
+      },
+      "advanced": true
+    },
+    {
+      "key": "prWatchEnabled",
+      "type": "boolean",
+      "default": false,
+      "label": {
+        "zh-CN": "监听 PR CI 状态",
+        "en": "Watch PR CI status"
+      },
+      "advanced": true
+    },
+    {
+      "key": "prWatchAction",
+      "type": "enum",
+      "default": "notify",
+      "visibleWhen": {
+        "key": "prWatchEnabled",
+        "equals": true
+      },
+      "options": [
+        {
+          "value": "notify",
+          "label": {
+            "zh-CN": "仅通知",
+            "en": "Notify only"
+          }
+        },
+        {
+          "value": "codex_review",
+          "label": {
+            "zh-CN": "触发只读 Review",
+            "en": "Trigger read-only review"
+          }
+        }
+      ],
+      "label": {
+        "zh-CN": "CI 通过后动作",
+        "en": "On CI pass"
+      },
+      "advanced": true
+    },
+    {
+      "key": "prWatchReviewAdapterId",
+      "type": "string",
+      "default": "codex",
+      "visibleWhen": {
+        "key": "prWatchAction",
+        "equals": "codex_review"
+      },
+      "label": {
+        "zh-CN": "审阅 Agent",
+        "en": "Review agent"
+      },
+      "advanced": true
     }
   ]
 }

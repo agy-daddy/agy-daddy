@@ -259,3 +259,52 @@ test('未授予 capability 的插件调用 Git / GitHub 写接口被拒绝并记
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test("HostGitHubService mergePull with requireChecksPassing=true fails closed on failing/pending/unknown before ApprovalQueue", async (t) => {
+  const { ApprovalQueue } = require("../src/core/approval-queue");
+  const { HostGitHubService } = require("../src/core/github-service");
+  const queue = new ApprovalQueue();
+  t.after(() => queue.dispose());
+
+  let checksReturn = { ok: true, stdout: JSON.stringify([{ name: "ci", bucket: "fail", state: "FAILURE" }]), stderr: "" };
+  let mergeInvoked = 0;
+  let approvalRequested = 0;
+  const origReq = queue.requestAndWait.bind(queue);
+  queue.requestAndWait = async (...args) => {
+    approvalRequested += 1;
+    const p = origReq(...args);
+    const list = queue.list({ status: "pending" });
+    if (list.length > 0) queue.resolve(list[0].approvalId, { decision: "approved", actor: "tester" });
+    return p;
+  };
+
+  const svc = new HostGitHubService({
+    approvalQueue: queue,
+    execGhFn: async (args) => {
+      if (args[0] === "pr" && args[1] === "view") {
+        return { ok: true, stdout: JSON.stringify({ number: 5, title: "Gate test", baseRefName: "main", headRefName: "feat/g" }), stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "checks") return checksReturn;
+      if (args[0] === "pr" && args[1] === "merge") { mergeInvoked += 1; return { ok: true, stdout: "merged", stderr: "" }; }
+      return { ok: true, stdout: "{}", stderr: "" };
+    }
+  });
+
+  await assert.rejects(() => svc.mergePull({ repo: "agy-daddy/agy-daddy", number: 5, requireChecksPassing: true }), (err) => err.code === "GITHUB_CI_NOT_PASSING");
+  assert.equal(approvalRequested, 0);
+  assert.equal(mergeInvoked, 0);
+
+  checksReturn = { ok: true, stdout: JSON.stringify([{ name: "ci", bucket: "pending", state: "IN_PROGRESS" }]), stderr: "" };
+  await assert.rejects(() => svc.mergePull({ repo: "agy-daddy/agy-daddy", number: 5, requireChecksPassing: true }), (err) => err.code === "GITHUB_CI_NOT_PASSING");
+  assert.equal(approvalRequested, 0);
+
+  checksReturn = { ok: false, stdout: "", stderr: "network error" };
+  await assert.rejects(() => svc.mergePull({ repo: "agy-daddy/agy-daddy", number: 5, requireChecksPassing: true }), (err) => err.code === "GITHUB_CI_NOT_PASSING");
+  assert.equal(approvalRequested, 0);
+
+  checksReturn = { ok: true, stdout: JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]), stderr: "" };
+  const merged = await svc.mergePull({ repo: "agy-daddy/agy-daddy", number: 5, requireChecksPassing: true });
+  assert.equal(merged.merged, true);
+  assert.equal(approvalRequested, 1);
+  assert.equal(mergeInvoked, 1);
+});

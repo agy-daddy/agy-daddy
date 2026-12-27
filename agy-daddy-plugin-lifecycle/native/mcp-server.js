@@ -14,7 +14,7 @@ const TOOLS = [
       properties: {
         repoPath: { type: 'string', description: 'Absolute path to the git repository' },
         state: { type: 'string', enum: ['open', 'closed', 'all'], default: 'open' },
-        stage: { type: 'string', enum: ['Plan', 'Work', 'Review', 'Ship', 'Done'] }
+        stage: { type: 'string', enum: ['Plan', 'Work', 'Review', 'Ship', 'Verify', 'Done'] }
       },
       required: ['repoPath'],
       additionalProperties: false
@@ -56,6 +56,9 @@ const TOOLS = [
       properties: {
         repoPath: { type: 'string' },
         taskId: { type: 'string' },
+        role: { type: 'string', enum: ['code', 'review'], default: 'code', description: 'Session role so code and review sessions for the same task do not collide' },
+        runner: { type: 'string', enum: ['agy', 'external'], description: 'Optional per-session runner override' },
+        adapterId: { type: 'string', description: 'Optional external agent adapter id when runner=external (e.g. codex)' },
         prompt: { type: 'string' }
       },
       required: ['repoPath', 'taskId'],
@@ -68,7 +71,8 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        taskId: { type: 'string' }
+        taskId: { type: 'string' },
+        role: { type: 'string', enum: ['code', 'review'], default: 'code' }
       },
       required: ['taskId'],
       additionalProperties: false
@@ -123,7 +127,8 @@ const TOOLS = [
         title: { type: 'string' },
         body: { type: 'string' },
         base: { type: 'string' },
-        draft: { type: 'boolean' }
+        draft: { type: 'boolean' },
+        autoCloseIssue: { type: 'boolean', description: 'If true (default), append Closes #N; if false, append Refs #N so the issue stays open for local verification' }
       },
       required: ['repoPath', 'taskId'],
       additionalProperties: false
@@ -151,7 +156,9 @@ const TOOLS = [
       properties: {
         repoPath: { type: 'string' },
         number: { type: 'number' },
-        method: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
+        mergeMethod: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
+        method: { type: 'string', enum: ['merge', 'squash', 'rebase'], description: 'Deprecated alias for mergeMethod' },
+        requireChecksPassing: { type: 'boolean', description: 'When true, fail-closed block merge unless all PR checks are passing' },
         cleanupWorktree: { type: 'boolean' },
         worktreePath: { type: 'string' },
         taskId: { type: 'string' }
@@ -170,6 +177,99 @@ const TOOLS = [
         limit: { type: 'number' }
       },
       required: ['repoPath'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_create_issue',
+    description: 'Create a GitHub Issue via agy-daddy.github service.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        title: { type: 'string' },
+        body: { type: 'string' },
+        labels: { type: 'array', items: { type: 'string' } },
+        assignees: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['repoPath', 'title'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_update_issue',
+    description: 'Update or close/reopen a GitHub Issue via agy-daddy.github service.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        number: { type: 'number' },
+        title: { type: 'string' },
+        body: { type: 'string' },
+        state: { type: 'string', enum: ['open', 'closed'] },
+        stateReason: { type: 'string', enum: ['completed', 'not_planned'] },
+        addLabels: { type: 'array', items: { type: 'string' } },
+        removeLabels: { type: 'array', items: { type: 'string' } },
+        addAssignees: { type: 'array', items: { type: 'string' } },
+        removeAssignees: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['repoPath', 'number'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_comment_issue',
+    description: 'Post a comment on a GitHub Issue via agy-daddy.github service.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        number: { type: 'number' },
+        body: { type: 'string' }
+      },
+      required: ['repoPath', 'number', 'body'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_get_pull_diff',
+    description: 'Fetch unified diff for a Pull Request via agy-daddy.github service.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        number: { type: 'number' }
+      },
+      required: ['repoPath', 'number'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_comment_pull',
+    description: 'Post a comment on a Pull Request via agy-daddy.github service.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        number: { type: 'number' },
+        body: { type: 'string' }
+      },
+      required: ['repoPath', 'number', 'body'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_review_pull',
+    description: 'Submit a Pull Request review (approve, comment, request_changes) via agy-daddy.github service.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        number: { type: 'number' },
+        event: { type: 'string', enum: ['approve', 'comment', 'request_changes'] },
+        body: { type: 'string' }
+      },
+      required: ['repoPath', 'number', 'event'],
       additionalProperties: false
     }
   }

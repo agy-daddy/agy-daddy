@@ -7,8 +7,9 @@ const { LifecycleDataSource, makeError } = require('./data-source');
 const { deriveOrReuseWorktree, buildBranchName } = require('./worktree-context');
 const { HeadlessScheduler } = require('./headless-scheduler');
 const { IssueWatcher } = require('./issue-watcher');
+const { PrCiWatcher } = require('./pr-ci-watcher');
 
-const LIFECYCLE_STAGES = Object.freeze(['Plan', 'Work', 'Review', 'Ship', 'Done']);
+const LIFECYCLE_STAGES = Object.freeze(['Plan', 'Work', 'Review', 'Ship', 'Verify', 'Done']);
 
 function assertNoBypassFlags(params = {}) {
   const forbidden = ['noVerify', 'no-verify', 'force', 'forcePush', 'skipApproval', 'bypassApproval'];
@@ -56,7 +57,7 @@ function readLocalPrTemplate(repoPath) {
   return '';
 }
 
-function buildPullBody({ task, customBody, repoPath }) {
+function buildPullBody({ task, customBody, repoPath, autoCloseIssue = true }) {
   const parts = [];
   if (customBody && String(customBody).trim()) {
     parts.push(String(customBody).trim());
@@ -69,10 +70,25 @@ function buildPullBody({ task, customBody, repoPath }) {
     }
   }
   if (task?.number && Number.isInteger(Number(task.number))) {
-    const closesLine = `Closes #${Number(task.number)}`;
+    const num = Number(task.number);
     const joined = parts.join('\n\n');
-    if (!new RegExp(`Closes\\s+#${Number(task.number)}\\b`, 'i').test(joined)) {
-      parts.push(closesLine);
+    if (autoCloseIssue === false) {
+      const closingRe = new RegExp(
+        `\\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\\s*:?\\s*([a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+#${num}\\b|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/${num}\\b(?:\\/|[?#][^\\s)\\]]*)?|#${num}\\b)`,
+        'gi'
+      );
+      const neutralized = parts.map((p) => p.replace(closingRe, 'Refs $1'));
+      parts.length = 0;
+      parts.push(...neutralized);
+      const updatedJoined = parts.join('\n\n');
+      if (!new RegExp(`\\bRefs\\s+#${num}\\b`, 'i').test(updatedJoined)) {
+        parts.push(`Refs #${num}`);
+      }
+    } else {
+      const closesLine = `Closes #${num}`;
+      if (!new RegExp(`Closes\\s+#${num}\\b`, 'i').test(joined)) {
+        parts.push(closesLine);
+      }
     }
   }
   return parts.join('\n\n').trim();
@@ -84,7 +100,12 @@ function deriveTaskStage(task = {}, ctx = {}) {
   }
   if (ctx.pull) {
     const prState = String(ctx.pull.state || '').toLowerCase();
-    if (prState === 'merged' || ctx.pull.merged) return 'Done';
+    if (prState === 'merged' || ctx.pull.merged) {
+      if (task.source === 'github' && String(task.state || 'open').toLowerCase() === 'open') {
+        return 'Verify';
+      }
+      return 'Done';
+    }
     if (prState === 'open') return 'Ship';
   }
   if (
@@ -111,6 +132,8 @@ function deriveTaskStage(task = {}, ctx = {}) {
 class LifecycleEngine {
   constructor(options = {}) {
     this.host = options.host;
+    this.autoCloseIssue = options.autoCloseIssue !== undefined ? Boolean(options.autoCloseIssue) : true;
+    this.requireChecksPassing = Boolean(options.requireChecksPassing);
     this._knownRepoPaths = new Set();
     this.dataSource = options.dataSource || new LifecycleDataSource({
       host: options.host,
@@ -143,6 +166,73 @@ class LifecycleEngine {
         }
       }
     });
+    this.prWatcher = options.prWatcher || new PrCiWatcher({
+      host: options.host,
+      dataSource: this.dataSource,
+      pollIntervalMs: options.pollIntervalMs,
+      onCiStateChanged: (payload) => {
+        this._emitEvent('lifecycle:pr-ci-changed@1', {
+          ...payload,
+          notification: {
+            title: `PR #${payload.number} CI ${payload.overallState}`,
+            body: `${payload.title || ''} (${String(payload.headSha || '').slice(0, 7)})`.trim(),
+            level: payload.overallState === 'failing' ? 'error' : 'info'
+          }
+        });
+      },
+      onCiPassingReview: async ({ repoPath, pull, headSha, adapterId }) => {
+        const prNum = Number(pull?.number);
+        const baseRef = pull?.baseRefName || 'main';
+        const shortSha = String(headSha || '').slice(0, 7);
+        const taskId = `PR-${prNum}@${shortSha || 'head'}`;
+        let wtPath = pull?.worktreePath || '';
+
+        if (!wtPath && headSha && this.host?.git && typeof this.host.git.listWorktrees === 'function') {
+          try {
+            const wtRes = await this.host.git.listWorktrees({ repoPath });
+            const list = Array.isArray(wtRes?.worktrees) ? wtRes.worktrees : [];
+            const matched = list.find((w) => (
+              w?.head === headSha &&
+              w?.exists !== false &&
+              !w?.prunable
+            ));
+            if (matched?.path) wtPath = matched.path;
+          } catch {}
+        }
+
+        if (!wtPath && headSha && this.host?.git && typeof this.host.git.createWorktree === 'function') {
+          const targetWt = path.join(path.dirname(path.resolve(repoPath)), '.worktrees', `${path.basename(path.resolve(repoPath))}-pr-${prNum}-${shortSha}`);
+          const created = await this.host.git.createWorktree({
+            repoPath,
+            worktreePath: targetWt,
+            detach: true,
+            startPoint: headSha
+          });
+          wtPath = created?.worktreePath || targetWt;
+        }
+
+        if (!wtPath) {
+          throw makeError('REVIEW_WORKTREE_REQUIRED', `No checkout matching PR #${prNum} commit ${headSha} could be resolved`);
+        }
+
+        await this.scheduler.enqueue({
+          taskId,
+          role: 'review',
+          mode: 'read-only',
+          repoPath,
+          worktreePath: wtPath,
+          branch: pull?.headRefName || '',
+          runner: 'external',
+          adapterId: adapterId || 'codex',
+          prompt: [
+            '[READ-ONLY REVIEW CONSTRAINT]',
+            'Operate strictly in read-only review mode. Do NOT modify files, commit, push, or merge.',
+            `Review PR #${prNum} (${pull?.title || ''}) against ${baseRef} at commit ${headSha}.`,
+            'Report prioritized actionable findings.'
+          ].join('\n')
+        });
+      }
+    });
   }
 
   _emitEvent(topic, payload) {
@@ -165,6 +255,12 @@ class LifecycleEngine {
             requiredLabel: this.watcher.defaults.requiredLabel,
             projectCount: this.watcher.projects.size
           },
+          prWatcher: {
+            enabled: this.prWatcher.defaults.enabled,
+            action: this.prWatcher.defaults.action,
+            reviewAdapterId: this.prWatcher.defaults.reviewAdapterId,
+            projectCount: this.prWatcher.projects.size
+          },
           updatedAt: new Date().toISOString(),
           ...extra
         };
@@ -179,6 +275,9 @@ class LifecycleEngine {
     this._knownRepoPaths.add(clean);
     if (this.watcher.defaults.enabled && !this.watcher.projects.has(clean)) {
       this.watcher.configureProject(clean, this.watcher.getDefaultConfig());
+    }
+    if (this.prWatcher.defaults.enabled && !this.prWatcher.projects.has(clean)) {
+      this.prWatcher.configureProject(clean, this.prWatcher.getDefaultConfig());
     }
   }
 
@@ -224,6 +323,12 @@ class LifecycleEngine {
   /** @param {Record<string, any>} [settings] @param {Record<string, any>} [options] */
   applySettings(settings = {}, options = {}) {
     if (!settings || typeof settings !== 'object') return;
+    if (typeof settings.autoCloseIssue === 'boolean') {
+      this.autoCloseIssue = settings.autoCloseIssue;
+    }
+    if (typeof settings.requireChecksPassing === 'boolean') {
+      this.requireChecksPassing = settings.requireChecksPassing;
+    }
     this.scheduler.setConfig({
       maxConcurrency: settings.maxConcurrency,
       runner: settings.headlessRunner,
@@ -238,6 +343,7 @@ class LifecycleEngine {
       if (typeof p === 'string' && p.trim()) this._knownRepoPaths.add(p.trim());
     }
     this.watcher.applySettings(settings, { repoPaths: extraRepoPaths });
+    this.prWatcher.applySettings(settings, { repoPaths: extraRepoPaths });
   }
 
   async syncWatcherFromWorkspace(settings = null, options = {}) {
@@ -246,6 +352,7 @@ class LifecycleEngine {
       ...(Array.isArray(settings?.watchRepoPaths) ? settings.watchRepoPaths : [])
     ];
     const repoPaths = await this._discoverWorkspaceRepos(extra);
+    this.prWatcher.applySettings(settings || {}, { repoPaths });
     return this.watcher.applySettings(settings || {}, { repoPaths });
   }
 
@@ -397,6 +504,7 @@ class LifecycleEngine {
   async startTask({
     repoPath,
     taskId,
+    role = 'code',
     branch,
     worktreePath,
     startPoint,
@@ -412,6 +520,7 @@ class LifecycleEngine {
     if (startHeadless) {
       session = await this.scheduler.enqueue({
         taskId,
+        role,
         repoPath,
         worktreePath: wtRes.worktreePath,
         branch: wtRes.branch,
@@ -430,8 +539,8 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
-  async pauseTask({ taskId } = {}) {
-    return this.scheduler.pause(taskId);
+  async pauseTask({ taskId, role = 'code' } = {}) {
+    return this.scheduler.pause(taskId, role);
   }
 
   /** @param {Record<string, any>} [opts] */
@@ -467,7 +576,7 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
-  async createPullRequest({ repoPath, taskId, worktreePath, branch, title, body, base, draft = false, ...rest } = {}) {
+  async createPullRequest({ repoPath, taskId, worktreePath, branch, title, body, base, draft = false, autoCloseIssue, ...rest } = {}) {
     assertNoBypassFlags(rest);
     this._trackRepoPath(repoPath);
     const taskRes = await this.dataSource.getTask({ repoPath, taskId });
@@ -486,7 +595,8 @@ class LifecycleEngine {
     });
 
     const prTitle = (title && String(title).trim()) || task.title || targetBranch;
-    const prBody = buildPullBody({ task, customBody: body, repoPath });
+    const effectiveAutoClose = autoCloseIssue !== undefined ? Boolean(autoCloseIssue) : this.autoCloseIssue;
+    const prBody = buildPullBody({ task, customBody: body, repoPath, autoCloseIssue: effectiveAutoClose });
 
     const prRes = await this.dataSource.callGitHubService('createPull', {
       repoPath,
@@ -526,6 +636,73 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
+  async createIssue({ repoPath, title, body, labels, assignees } = {}) {
+    this._trackRepoPath(repoPath);
+    const res = await this.dataSource.callGitHubService('createIssue', {
+      repoPath,
+      title,
+      ...(body !== undefined ? { body } : {}),
+      ...(labels !== undefined ? { labels } : {}),
+      ...(assignees !== undefined ? { assignees } : {})
+    });
+    this._emitEvent('lifecycle:tasks-changed@1', { repoPath, taskId: res?.number ? `#${res.number}` : null, reason: 'issue_created' });
+    return res;
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async updateIssue({ repoPath, number, title, body, state, stateReason, addLabels, removeLabels, addAssignees, removeAssignees } = {}) {
+    this._trackRepoPath(repoPath);
+    const res = await this.dataSource.callGitHubService('updateIssue', {
+      repoPath,
+      number,
+      ...(title !== undefined ? { title } : {}),
+      ...(body !== undefined ? { body } : {}),
+      ...(state !== undefined ? { state } : {}),
+      ...(stateReason !== undefined ? { stateReason } : {}),
+      ...(addLabels !== undefined ? { addLabels } : {}),
+      ...(removeLabels !== undefined ? { removeLabels } : {}),
+      ...(addAssignees !== undefined ? { addAssignees } : {}),
+      ...(removeAssignees !== undefined ? { removeAssignees } : {})
+    });
+    this._emitEvent('lifecycle:tasks-changed@1', {
+      repoPath,
+      taskId: number ? `#${number}` : null,
+      ...(state === 'closed' ? { stage: 'Done' } : {}),
+      reason: 'issue_updated'
+    });
+    return res;
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async commentIssue({ repoPath, number, body } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('commentIssue', { repoPath, number, body });
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async getPullDiff({ repoPath, number } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('getPullDiff', { repoPath, number });
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async commentPull({ repoPath, number, body } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('commentPull', { repoPath, number, body });
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async reviewPull({ repoPath, number, event, body } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('reviewPull', {
+      repoPath,
+      number,
+      event,
+      ...(body !== undefined ? { body } : {})
+    });
+  }
+
+  /** @param {Record<string, any>} [opts] */
   async mergeLocal({ repoPath, taskId, sourceBranch, targetBranch, ...rest } = {}) {
     assertNoBypassFlags(rest);
     const mergeRes = await this.host.git.merge({
@@ -547,13 +724,18 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
-  async mergePull({ repoPath, number, method, cleanupWorktree = false, worktreePath, taskId, ...rest } = {}) {
+  async mergePull({ repoPath, number, mergeMethod, method, cleanupWorktree = false, worktreePath, taskId, requireChecksPassing, ...rest } = {}) {
     assertNoBypassFlags(rest);
+    const resolvedMethod = mergeMethod || method;
+    const enforceChecks = requireChecksPassing !== undefined
+      ? Boolean(requireChecksPassing)
+      : this.requireChecksPassing;
     // Approval is strictly enforced by agy-daddy.github / host.github; do not duplicate approval here
     const mergeRes = await this.dataSource.callGitHubService('mergePull', {
       repoPath,
       number,
-      ...(method ? { method } : {})
+      ...(resolvedMethod ? { mergeMethod: resolvedMethod } : {}),
+      ...(enforceChecks ? { requireChecksPassing: true } : {})
     });
 
     let cleanupRes = null;
@@ -574,6 +756,7 @@ class LifecycleEngine {
 
   async dispose() {
     this.watcher.dispose();
+    this.prWatcher.dispose();
     await this.scheduler.dispose();
   }
 }

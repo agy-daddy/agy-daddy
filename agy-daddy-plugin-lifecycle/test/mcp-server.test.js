@@ -182,3 +182,150 @@ test('main MCP server connects to live plugin bridge, executes lifecycle tools, 
   await deactivate();
   assert.equal(readBridgeInfo(dataDir), null);
 });
+
+test('MCP server forwards autoCloseIssue and mergeMethod/method correctly', async (t) => {
+  const { baseDir, repoDir } = makeTempGitRepo('https://github.com/agy-daddy/demo.git');
+  const dataDir = path.join(baseDir, 'plugin-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const queue = new ApprovalQueue();
+  const gitService = new HostGitService({ approvalQueue: queue, recoveryDir: path.join(baseDir, 'recovery') });
+  const captured = [];
+
+  t.after(async () => {
+    await deactivate();
+    queue.dispose();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const host = {
+    git: {
+      ...gitService.createScopedApi('agy-daddy.lifecycle', { permissions: ['git:read', 'git:write'] }),
+      async push() { return { ok: true }; }
+    },
+    approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
+    settings: { get: () => ({ maxConcurrency: 2 }), onChange: () => () => {} },
+    storage: {
+      async writeJson(name, data) { fs.writeFileSync(path.join(dataDir, name), JSON.stringify(data), 'utf8'); },
+      async remove(name) { fs.rmSync(path.join(dataDir, name), { force: true }); }
+    },
+    services: {
+      async provide() {},
+      async call(_svc, method, params) {
+        captured.push({ method, params });
+        if (method === 'getIssue') {
+          return { ok: true, issue: { number: 8, title: 'MCP PR body', body: 'Desc', state: 'open' } };
+        }
+        if (method === 'createPull') {
+          return { ok: true, pull: { number: 22, body: params.body } };
+        }
+        if (method === 'mergePull') {
+          return { ok: true, merged: true, mergeMethod: params.mergeMethod };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  await activate(host, { cliCommand: process.execPath, disableMcpBridge: false });
+
+  const prRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 10,
+    method: 'tools/call',
+    params: {
+      name: 'lifecycle_create_pull',
+      arguments: { repoPath: repoDir, taskId: '#8', body: 'Manual verify first', autoCloseIssue: false }
+    }
+  }, { dataDir });
+  assert.equal(prRes.result.structuredContent.ok, true);
+  assert.match(prRes.result.structuredContent.result.pull.body, /Refs #8/);
+  assert.doesNotMatch(prRes.result.structuredContent.result.pull.body, /Closes #8/);
+
+  const mergeRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 11,
+    method: 'tools/call',
+    params: {
+      name: 'lifecycle_merge_pull',
+      arguments: { repoPath: repoDir, number: 22, method: 'squash' }
+    }
+  }, { dataDir });
+  assert.equal(mergeRes.result.structuredContent.ok, true);
+  const mergeCall = captured.find((c) => c.method === 'mergePull');
+  assert.equal(mergeCall.params.mergeMethod, 'squash');
+  assert.equal('method' in mergeCall.params, false);
+});
+
+test('MCP server exposes Issue CRUD and PR review tools plus role-scoped start_session', async (t) => {
+  const { baseDir, repoDir } = makeTempGitRepo('https://github.com/agy-daddy/demo.git');
+  const dataDir = path.join(baseDir, 'plugin-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const queue = new ApprovalQueue();
+  const gitService = new HostGitService({ approvalQueue: queue, recoveryDir: path.join(baseDir, 'recovery') });
+  const captured = [];
+
+  t.after(async () => {
+    await deactivate();
+    queue.dispose();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const host = {
+    git: gitService.createScopedApi('agy-daddy.lifecycle', { permissions: ['git:read', 'git:write'] }),
+    approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
+    agents: {
+      async startSession() { return { sessionId: 'ext-1' }; },
+      async sendMessage() { return { status: 'completed', outputText: 'LGTM' }; },
+      async stopSession() {}
+    },
+    settings: { get: () => ({ maxConcurrency: 2 }), onChange: () => () => {} },
+    storage: {
+      async writeJson(name, data) { fs.writeFileSync(path.join(dataDir, name), JSON.stringify(data), 'utf8'); },
+      async remove(name) { fs.rmSync(path.join(dataDir, name), { force: true }); }
+    },
+    services: {
+      async provide() {},
+      async call(_svc, method, params) {
+        captured.push({ method, params });
+        if (method === 'getIssue') return { ok: true, issue: { number: 33, title: 'T', body: 'B', state: 'open' } };
+        if (method === 'createIssue') return { ok: true, number: 33, url: 'https://github.com/agy-daddy/demo/issues/33' };
+        if (method === 'updateIssue') return { ok: true, number: params.number, state: params.state, updated: true };
+        if (method === 'commentIssue') return { ok: true, number: params.number };
+        if (method === 'getPullDiff') return { ok: true, number: params.number, rawDiff: 'diff --git a/x b/x' };
+        if (method === 'commentPull') return { ok: true, number: params.number };
+        if (method === 'reviewPull') return { ok: true, number: params.number, event: params.event };
+        return { ok: true };
+      }
+    }
+  };
+
+  await activate(host, { cliCommand: process.execPath, disableMcpBridge: false });
+
+  const calls = [
+    ['lifecycle_create_issue', { repoPath: repoDir, title: 'New issue', body: 'Body', labels: ['bug'] }],
+    ['lifecycle_update_issue', { repoPath: repoDir, number: 33, state: 'closed', stateReason: 'completed' }],
+    ['lifecycle_comment_issue', { repoPath: repoDir, number: 33, body: 'Verified' }],
+    ['lifecycle_get_pull_diff', { repoPath: repoDir, number: 44 }],
+    ['lifecycle_comment_pull', { repoPath: repoDir, number: 44, body: 'Nice' }],
+    ['lifecycle_review_pull', { repoPath: repoDir, number: 44, event: 'comment', body: 'Check edge case' }],
+    ['lifecycle_start_session', { repoPath: repoDir, taskId: '#33', role: 'review', runner: 'external', adapterId: 'codex', prompt: 'Review PR #44' }]
+  ];
+
+  for (let i = 0; i < calls.length; i++) {
+    const [name, args] = calls[i];
+    const res = await handleRpcMessage({
+      jsonrpc: '2.0',
+      id: 200 + i,
+      method: 'tools/call',
+      params: { name, arguments: args }
+    }, { dataDir });
+    assert.equal(res.result.isError, false, `tool ${name} should succeed`);
+  }
+
+  assert.deepEqual(
+    captured.filter((c) => c.method !== 'getIssue').map((c) => c.method),
+    ['createIssue', 'updateIssue', 'commentIssue', 'getPullDiff', 'commentPull', 'reviewPull']
+  );
+  assert.equal(captured.find((c) => c.method === 'updateIssue').params.state, 'closed');
+  assert.equal(captured.find((c) => c.method === 'reviewPull').params.event, 'comment');
+});

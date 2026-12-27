@@ -27,6 +27,12 @@ function killProcessTree(child, signal = 'SIGTERM') {
   }
 }
 
+function resolveSessionKey(taskId, role = 'code') {
+  const cleanTaskId = String(taskId || '').trim();
+  const cleanRole = String(role || 'code').trim().toLowerCase() || 'code';
+  return cleanRole !== 'code' ? `${cleanTaskId}:${cleanRole}` : cleanTaskId;
+}
+
 class HeadlessScheduler {
   constructor(options = {}) {
     this.host = options.host || null;
@@ -88,7 +94,9 @@ class HeadlessScheduler {
   _serializeSession(s) {
     if (!s) return null;
     return {
+      sessionKey: s.sessionKey || s.taskId,
       taskId: s.taskId,
+      role: s.role || 'code',
       repoPath: s.repoPath,
       worktreePath: s.worktreePath,
       branch: s.branch,
@@ -110,8 +118,9 @@ class HeadlessScheduler {
     return Array.from(this.sessions.values()).map((s) => this._serializeSession(s));
   }
 
-  getSession(taskId) {
-    return this._serializeSession(this.sessions.get(String(taskId)));
+  getSession(taskId, role = 'code') {
+    const key = resolveSessionKey(taskId, role);
+    return this._serializeSession(this.sessions.get(key));
   }
 
   async enqueue(params = {}) {
@@ -120,23 +129,28 @@ class HeadlessScheduler {
     }
     const taskId = String(params.taskId || '').trim();
     if (!taskId) throw new Error('taskId is required');
+    const role = String(params.role || 'code').trim().toLowerCase() || 'code';
+    const sessionKey = resolveSessionKey(taskId, role);
     const worktreePath = String(params.worktreePath || '').trim();
     if (!worktreePath) throw new Error('worktreePath is required');
 
-    const existing = this.sessions.get(taskId);
+    const existing = this.sessions.get(sessionKey);
     if (existing && (existing.status === 'running' || existing.status === 'queued')) {
       return this._serializeSession(existing);
     }
 
     const runner = params.runner === 'external' || params.runner === 'agy' ? params.runner : this.runner;
     const session = {
+      sessionKey,
       taskId,
+      role,
       repoPath: params.repoPath || '',
       worktreePath,
       branch: params.branch || '',
       prompt: params.prompt || `Work on task ${taskId} described in ${path.join(worktreePath, '.agents', 'CURRENT_TASK.md')}`,
       runner,
       adapterId: params.adapterId || this.externalAdapterId || '',
+      mode: typeof params.mode === 'string' && params.mode.trim() ? params.mode.trim() : null,
       cliCommand: params.cliCommand || this.cliCommand,
       cliArgs: Array.isArray(params.cliArgs) ? params.cliArgs : null,
       externalSessionId: null,
@@ -150,9 +164,9 @@ class HeadlessScheduler {
       logs: []
     };
 
-    this.sessions.set(taskId, session);
-    if (!this.queue.includes(taskId)) {
-      this.queue.push(taskId);
+    this.sessions.set(sessionKey, session);
+    if (!this.queue.includes(sessionKey)) {
+      this.queue.push(sessionKey);
     }
     this._emitChange(session);
     this._drainQueue();
@@ -187,12 +201,23 @@ class HeadlessScheduler {
         this._emitChange(session);
         const reply = await this.host.agents.sendMessage({
           sessionId: session.externalSessionId,
-          prompt: session.prompt
+          prompt: session.prompt,
+          ...(session.mode ? { mode: session.mode } : {})
         });
         if (session.status === 'running') {
-          if (reply?.text) this._appendLog(session, 'stdout', reply.text);
-          session.status = 'completed';
-          session.exitCode = 0;
+          const outText = reply?.outputText || reply?.lastHandoff?.summary || reply?.text || '';
+          if (outText) this._appendLog(session, 'stdout', outText);
+          const replyStatus = String(reply?.status || '').toLowerCase();
+          if (replyStatus === 'error' || replyStatus === 'timed_out' || replyStatus === 'cancelled' || replyStatus === 'stopped') {
+            const errMsg = reply?.error || `External agent session ${replyStatus}`;
+            session.status = 'failed';
+            session.error = errMsg;
+            session.exitCode = 1;
+            this._appendLog(session, 'stderr', errMsg);
+          } else {
+            session.status = 'completed';
+            session.exitCode = 0;
+          }
           session.endedAt = new Date().toISOString();
           this._emitChange(session);
         }
@@ -234,7 +259,8 @@ class HeadlessScheduler {
 
     session.pid = child.pid || null;
     const procRec = { child, killTimer: null };
-    this._processes.set(session.taskId, procRec);
+    const procKey = session.sessionKey || session.taskId;
+    this._processes.set(procKey, procRec);
     this._emitChange(session);
 
     if (child.stdout) {
@@ -249,7 +275,7 @@ class HeadlessScheduler {
         clearTimeout(procRec.killTimer);
         procRec.killTimer = null;
       }
-      this._processes.delete(session.taskId);
+      this._processes.delete(procKey);
       session.pid = null;
       if (session.status === 'running') {
         session.status = nextStatus;
@@ -275,8 +301,11 @@ class HeadlessScheduler {
     });
   }
 
-  async pause(taskId) {
-    const key = String(taskId || '').trim();
+  async pause(taskId, role) {
+    const rawKey = String(taskId || '').trim();
+    const key = role !== undefined
+      ? resolveSessionKey(rawKey, role)
+      : (this.sessions.has(rawKey) ? rawKey : resolveSessionKey(rawKey, 'code'));
     const session = this.sessions.get(key);
     if (!session) {
       return { ok: false, errorCode: 'SESSION_NOT_FOUND', taskId: key };

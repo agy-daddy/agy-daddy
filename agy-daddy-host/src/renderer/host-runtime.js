@@ -799,6 +799,7 @@
       detailMenuOpen: false,
       advancedSettingsExpanded: false,
       notificationsExpandedChannelId: null,
+      notificationsAvailableOpen: false,
       notificationsLogsOpen: false,
       notificationsState: null,
       notificationsLoading: false,
@@ -17342,6 +17343,7 @@
         testResults: state.notificationsTestResults,
         drafts: state.notificationsDrafts,
         expandedChannelId: state.notificationsExpandedChannelId,
+        availableChannelsOpen: state.notificationsAvailableOpen,
         logsOpen: state.notificationsLogsOpen,
         searchQuery: state.settingsSearchQuery,
         locale: state.locale,
@@ -17350,6 +17352,10 @@
           onRender: () => { renderSettingsBody(); },
           onToggleExpandChannel: (channelId) => {
             state.notificationsExpandedChannelId = state.notificationsExpandedChannelId === channelId ? null : channelId;
+            renderSettingsBody();
+          },
+          onToggleAvailableChannels: () => {
+            state.notificationsAvailableOpen = !state.notificationsAvailableOpen;
             renderSettingsBody();
           },
           onToggleLogs: () => {

@@ -10,6 +10,8 @@ const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHos
 const { NotificationManager } = require('./notification-manager');
 const { TaskEventMonitor } = require('./task-event-monitor');
 const { ExternalAgentManager, listWslDistros } = require('./external-agent-manager');
+const { startAgentsMcpBridge } = require('./external-agent-mcp-server');
+const { syncHostAgentsMcp } = require('./native-sync');
 const { HostGitService } = require('./git-service');
 const { HostGitHubService } = require('./github-service');
 const { ApprovalQueue } = require('./approval-queue');
@@ -6160,6 +6162,20 @@ class AgyDaddyDaemon extends EventEmitter {
 
       this.publishUpdatesState();
       this.updateScheduler?.start?.();
+      if (this.options.disableAgentsMcpBridge !== true) {
+        try {
+          this.agentsMcpBridge = await startAgentsMcpBridge({
+            manager: this.externalAgentManager,
+            stateDir: this.stateDir
+          });
+          syncHostAgentsMcp({
+            ...this.options,
+            stateDir: this.stateDir
+          });
+        } catch (err) {
+          this.hostLogger?.warn?.('daemon', 'Failed to start external-agent MCP bridge', { error: err?.message || String(err) });
+        }
+      }
       if (!isTestMode() || this.options.enableTaskMonitor === true) {
         this.taskEventMonitor?.start?.();
       }
@@ -6664,6 +6680,10 @@ class AgyDaddyDaemon extends EventEmitter {
 
       const bridgeRes = await runWithTimeout(() => this.bridge.stop(), stageTimeoutMs);
       stageTimings.bridgeStopMs = bridgeRes.durationMs;
+      if (this.agentsMcpBridge) {
+        await runWithTimeout(() => this.agentsMcpBridge.close(), stageTimeoutMs).catch(() => {});
+        this.agentsMcpBridge = null;
+      }
       try { this.rpcTransport?.destroy?.(); } catch {}
       try { destroyCdpAgents(); } catch {}
     } finally {

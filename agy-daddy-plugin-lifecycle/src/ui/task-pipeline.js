@@ -96,7 +96,7 @@ function renderTaskPipeline({
 
   // 4-step stepper
   const stage = task.stage || 'Plan';
-  const currentIdx = stage === 'Done' ? PIPELINE_STEPS.length : PIPELINE_STEPS.indexOf(stage);
+  const currentIdx = (stage === 'Done' || stage === 'Verify') ? PIPELINE_STEPS.length : PIPELINE_STEPS.indexOf(stage);
   const stepper = doc.createElement('div');
   stepper.className = 'agy-lc-stepper';
   stepper.setAttribute('role', 'list');
@@ -113,20 +113,31 @@ function renderTaskPipeline({
   });
   wrap.appendChild(stepper);
 
-  // Post-merge wrapup bar
-  if (showWrapup || (stage === 'Done' && task.worktreePath)) {
+  // Post-merge verify / wrapup bar
+  if (stage === 'Verify' || showWrapup || (stage === 'Done' && task.worktreePath)) {
     const wrapup = doc.createElement('div');
     wrapup.className = 'agy-lc-wrapup';
-    wrapup.setAttribute('data-testid', 'post-merge-wrapup');
+    wrapup.setAttribute('data-testid', stage === 'Verify' ? 'post-merge-verify' : 'post-merge-wrapup');
 
     const title = doc.createElement('div');
     title.style.fontWeight = '600';
-    title.textContent = t('pipeline.wrapup.title');
+    title.textContent = stage === 'Verify' ? t('pipeline.verify.title') : t('pipeline.wrapup.title');
     wrapup.appendChild(title);
 
     const row = doc.createElement('div');
     row.className = 'agy-lc-action-row';
     row.style.alignItems = 'center';
+
+    if (stage === 'Verify' && snapshot.dataSource === 'github' && task.number) {
+      const closeBtn = doc.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'agy-lc-btn agy-lc-btn-primary';
+      closeBtn.setAttribute('data-action', 'close-issue');
+      closeBtn.textContent = t('pipeline.action.closeIssue');
+      closeBtn.disabled = Boolean(busyAction);
+      closeBtn.addEventListener('click', () => onAction?.(task, 'close_issue'));
+      row.appendChild(closeBtn);
+    }
 
     if (snapshot.dataSource === 'github' && task.worktreePath) {
       const label = doc.createElement('label');

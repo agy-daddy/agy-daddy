@@ -203,6 +203,7 @@ function createAgentsMcpDispatcher(manager) {
   if (!manager) throw new Error('ExternalAgentManager instance is required');
 
   return async function dispatchAgentsMcp(action, rawParams = {}) {
+    /** @type {Record<string, any>} */
     const params = rawParams && typeof rawParams === 'object' && !Array.isArray(rawParams) ? rawParams : {};
     assertNoForbiddenParams(params);
 
@@ -299,7 +300,9 @@ function createAgentsMcpDispatcher(manager) {
   };
 }
 
-async function startAgentsMcpBridge({ manager, stateDir } = {}) {
+/** @param {{ manager?: any, stateDir?: string }} [options] */
+async function startAgentsMcpBridge(options = {}) {
+  const { manager, stateDir } = options;
   if (!manager) throw new Error('ExternalAgentManager instance is required');
   const resolvedStateDir = stateDir || getStateDir();
   const dispatch = createAgentsMcpDispatcher(manager);
@@ -484,7 +487,8 @@ function startStdioServer(stateDir) {
   };
 
   process.stdin.on('data', (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
+    const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    buf = Buffer.concat([buf, chunkBuf]);
     while (buf.length > 0) {
       const str = buf.toString('utf8');
       if (/^Content-Length:\s*(\d+)/i.test(str)) {

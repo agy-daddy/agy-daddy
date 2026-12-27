@@ -649,6 +649,56 @@ function removePluginNativeArtifacts(pluginId, options = {}) {
   return { ok: true, removed: existed, targetDir, backupsRemoved };
 }
 
+function syncHostAgentsMcp(options = {}) {
+  const nativeBase = getDefaultNativePluginsDir(options);
+  const targetDir = path.join(nativeBase, 'agy-daddy-agents');
+  const serverScript = options.mcpServerPath
+    ? path.resolve(options.mcpServerPath)
+    : path.resolve(__dirname, 'external-agent-mcp-server.js');
+  const stateDir = getStateDir(options);
+  const command = options.runtimePath || process.execPath;
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  const mcpPayload = {
+    mcpServers: {
+      'agy-daddy-agents': {
+        command,
+        args: [serverScript],
+        env: {
+          AGY_DADDY_STATE_DIR: stateDir
+        }
+      }
+    }
+  };
+  const mcpJsonStr = JSON.stringify(mcpPayload, null, 2) + '\n';
+  fs.writeFileSync(path.join(targetDir, 'mcp.json'), mcpJsonStr, 'utf8');
+  fs.writeFileSync(path.join(targetDir, 'mcp_config.json'), mcpJsonStr, 'utf8');
+
+  const meta = {
+    schemaVersion: 1,
+    name: 'agy-daddy-agents',
+    displayName: 'External Agents MCP',
+    description: 'Native MCP bridge for Agy-Daddy ExternalAgentManager (codex, claude, pi)',
+    id: 'agy-daddy-agents',
+    sourcePluginId: 'host.agents',
+    managedBy: 'agy-daddy',
+    syncedAt: new Date().toISOString(),
+    assets: {
+      mcp: 'mcp.json',
+      mcpConfig: 'mcp_config.json'
+    }
+  };
+  fs.writeFileSync(path.join(targetDir, 'plugin.json'), JSON.stringify(meta, null, 2) + '\n', 'utf8');
+
+  return {
+    ok: true,
+    synced: true,
+    targetDir,
+    serverScript,
+    stateDir
+  };
+}
+
 module.exports = {
   NATIVE_ASSET_KINDS,
   getDefaultNativePluginsDir,
@@ -661,5 +711,6 @@ module.exports = {
   rollbackPluginRules,
   inspectPluginNativeStatus,
   syncPluginNativeArtifacts,
-  removePluginNativeArtifacts
+  removePluginNativeArtifacts,
+  syncHostAgentsMcp
 };

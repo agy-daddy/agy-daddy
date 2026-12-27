@@ -10,9 +10,23 @@ const { getStateDir } = require('./paths');
 
 const BRIDGE_FILENAME = 'agents-mcp-bridge.json';
 const BRIDGE_TOKEN_HEADER = 'x-agy-agents-token';
-const DEFAULT_RUN_TIMEOUT_MS = 120_000;
+const DEFAULT_RUN_TIMEOUT_MS = 300_000;
 const MAX_RUN_TIMEOUT_MS = 30 * 60 * 1000;
 const BRIDGE_TIMEOUT_PADDING_MS = 15_000;
+
+const SAFE_ACP_MODES = new Set([
+  'read-only',
+  'workspace-write',
+  'agent',
+  'plan',
+  'ask',
+  'default'
+]);
+
+const SAFE_READ_ONLY_ACP_MODES = new Set([
+  'read-only',
+  'plan'
+]);
 
 const FORBIDDEN_PARAMS = Object.freeze([
   'bypassPermissions',
@@ -66,7 +80,7 @@ const TOOLS = Object.freeze([
         worktreePath: { type: 'string', description: 'Git worktree path to scope the session' },
         repoRoot: { type: 'string', description: 'Repository root path' },
         branch: { type: 'string', description: 'Git branch name for handoff context' },
-        mode: { type: 'string', description: 'Optional ACP mode (e.g. workspace-write or read-only)' },
+        mode: { type: 'string', enum: ['read-only', 'workspace-write', 'agent', 'plan', 'ask', 'default'], description: 'Optional safe ACP mode (permission-elevating modes are rejected)' },
         readOnly: { type: 'boolean', description: 'If true, prepends strict read-only review constraints to the prompt' },
         timeoutMs: { type: 'number', minimum: 200, maximum: MAX_RUN_TIMEOUT_MS, description: 'Turn timeout in milliseconds' },
         configOptions: { type: 'object', description: 'Optional per-turn adapter config overrides (e.g. model, reasoning_effort, profile)' }
@@ -226,6 +240,22 @@ function createAgentsMcpDispatcher(manager) {
         if (!rawPrompt) throw makeError('INVALID_INPUT', 'prompt is required');
 
         const readOnly = params.readOnly === true;
+        const requestedMode = typeof params.mode === 'string' && params.mode.trim() ? params.mode.trim() : '';
+        if (requestedMode) {
+          const allowedSet = readOnly ? SAFE_READ_ONLY_ACP_MODES : SAFE_ACP_MODES;
+          if (!allowedSet.has(requestedMode)) {
+            throw makeError(
+              'FORBIDDEN_MODE',
+              readOnly
+                ? `ACP mode "${requestedMode}" is not allowed when readOnly=true`
+                : `ACP mode "${requestedMode}" is not allowed in external-agent MCP`
+            );
+          }
+        }
+        const rawTimeout = Number(params.timeoutMs);
+        const effectiveTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0
+          ? Math.min(MAX_RUN_TIMEOUT_MS, Math.max(200, Math.round(rawTimeout)))
+          : DEFAULT_RUN_TIMEOUT_MS;
         const prompt = buildEffectiveRunPrompt(rawPrompt, readOnly);
         const startParams = {
           adapterId,
@@ -233,7 +263,7 @@ function createAgentsMcpDispatcher(manager) {
           ...(typeof params.worktreePath === 'string' && params.worktreePath.trim() ? { worktreePath: params.worktreePath.trim() } : {}),
           ...(typeof params.repoRoot === 'string' && params.repoRoot.trim() ? { repoRoot: params.repoRoot.trim() } : {}),
           ...(typeof params.branch === 'string' && params.branch.trim() ? { branch: params.branch.trim() } : {}),
-          ...(Number.isFinite(Number(params.timeoutMs)) && Number(params.timeoutMs) > 0 ? { timeoutMs: Math.min(MAX_RUN_TIMEOUT_MS, Math.round(Number(params.timeoutMs))) } : {})
+          timeoutMs: effectiveTimeoutMs
         };
 
         const started = await manager.startSession(startParams);
@@ -241,11 +271,11 @@ function createAgentsMcpDispatcher(manager) {
           sessionId: started.sessionId,
           adapterId: started.adapterId,
           prompt,
-          ...(typeof params.mode === 'string' && params.mode.trim() ? { mode: params.mode.trim() } : {}),
+          ...(requestedMode ? { mode: requestedMode } : {}),
           ...(params.configOptions && typeof params.configOptions === 'object' && !Array.isArray(params.configOptions)
             ? { configOptions: params.configOptions }
             : {}),
-          ...(startParams.timeoutMs ? { timeoutMs: startParams.timeoutMs } : {})
+          timeoutMs: effectiveTimeoutMs
         });
 
         return {
@@ -266,10 +296,18 @@ function createAgentsMcpDispatcher(manager) {
         }
         const sessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : '';
         if (sessionId) {
+          let handoff = null;
+          try {
+            handoff = manager.getSessionHandoff(sessionId);
+          } catch (err) {
+            if (err?.code !== 'SESSION_NOT_FOUND') throw err;
+            const hist = manager.getHandoffHistory({ sessionId, limit: 1 });
+            handoff = Array.isArray(hist) && hist.length > 0 ? hist[0] : null;
+          }
           return {
             ok: true,
             sessionId,
-            handoff: manager.getSessionHandoff(sessionId)
+            handoff
           };
         }
         const filters = {};
@@ -456,7 +494,7 @@ async function handleRpcMessage(msg, options = {}) {
       result: {
         content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
         structuredContent: payload,
-        isError: payload.ok === false
+        isError: payload.ok === false || payload.result?.ok === false
       }
     };
   }

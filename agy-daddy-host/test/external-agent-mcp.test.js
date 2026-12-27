@@ -203,7 +203,7 @@ test('external-agent MCP bridge supports list, read-only run with handoffReport,
   }, { stateDir: tmpDir });
   assert.equal(byWt.result.structuredContent.result.handoffs.length, 1);
 
-  // 7. Cancel running session
+  // 7. Cancel running session & verify failed run surfaces isError=true
   const started = await manager.startSession({ adapterId: 'codex', cwd: wtDir });
   const runningPromise = manager.sendMessage({ sessionId: started.sessionId, prompt: 'HOLD_FOR_CANCEL' });
   await new Promise((r) => setTimeout(r, 30));
@@ -218,7 +218,60 @@ test('external-agent MCP bridge supports list, read-only run with handoffReport,
   await runningPromise;
   assert.ok(cancelCalled >= 1);
 
-  // 8. Timeout helper pads external_agent_run requests
+  // 7b. Reject elevated ACP mode and non-read-only mode when readOnly=true
+  const elevatedModeRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 91,
+    method: 'tools/call',
+    params: { name: 'external_agent_run', arguments: { adapterId: 'codex', prompt: 'hi', mode: 'agent-full-access' } }
+  }, { stateDir: tmpDir });
+  assert.equal(elevatedModeRes.result.isError, true);
+  assert.equal(elevatedModeRes.result.structuredContent.errorCode, 'FORBIDDEN_MODE');
+
+  const writeModeOnReadOnly = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 92,
+    method: 'tools/call',
+    params: { name: 'external_agent_run', arguments: { adapterId: 'codex', prompt: 'hi', readOnly: true, mode: 'workspace-write' } }
+  }, { stateDir: tmpDir });
+  assert.equal(writeModeOnReadOnly.result.isError, true);
+  assert.equal(writeModeOnReadOnly.result.structuredContent.errorCode, 'FORBIDDEN_MODE');
+
+  // 7c. Failed run result propagates isError=true
+  manager.registerPluginAdapter('community.codex-agent', {
+    id: 'failing',
+    displayName: 'Failing Mock',
+    async sendMessage() {
+      return { ok: false, error: 'boom' };
+    }
+  });
+  const failRunRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 93,
+    method: 'tools/call',
+    params: { name: 'external_agent_run', arguments: { adapterId: 'failing', prompt: 'trigger fail' } }
+  }, { stateDir: tmpDir });
+  assert.equal(failRunRes.result.isError, true);
+  assert.equal(failRunRes.result.structuredContent.result.ok, false);
+
+  // 7d. get_handoff falls back to persisted handoff history when live session is absent
+  const persistedMgr = new ExternalAgentManager({ stateDir: tmpDir, defaultCwd: wtDir });
+  const persistedBridge = await startAgentsMcpBridge({ manager: persistedMgr, stateDir: path.join(tmpDir, 'restarted') });
+  t.after(async () => {
+    await persistedBridge.close();
+    await persistedMgr.disposeAll();
+  });
+  const fallbackRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 94,
+    method: 'tools/call',
+    params: { name: 'external_agent_get_handoff', arguments: { sessionId: runData.sessionId } }
+  }, { stateDir: path.join(tmpDir, 'restarted') });
+  assert.equal(fallbackRes.result.isError, false);
+  assert.equal(fallbackRes.result.structuredContent.result.handoff.summary, 'Clean diff, no blocking issues found');
+
+  // 8. Timeout helper defaults to 300s + 15s padding and pads explicit timeoutMs
+  assert.equal(resolveBridgeTimeoutMs('external_agent_run', {}), 315_000);
   assert.equal(resolveBridgeTimeoutMs('external_agent_run', { timeoutMs: 60_000 }), 75_000);
 
   // 9. Bridge close removes agents-mcp-bridge.json cleanly
@@ -255,4 +308,8 @@ test('syncHostAgentsMcp writes mcp.json, mcp_config.json, and plugin.json with A
   const meta = JSON.parse(fs.readFileSync(path.join(res.targetDir, 'plugin.json'), 'utf8'));
   assert.equal(meta.managedBy, 'agy-daddy');
   assert.equal(meta.sourcePluginId, 'host.agents');
+
+  const electronRes = syncHostAgentsMcp({ nativePluginsDir: nativeDir, stateDir, electronRunAsNode: true });
+  const electronCfg = JSON.parse(fs.readFileSync(path.join(electronRes.targetDir, 'mcp.json'), 'utf8'));
+  assert.equal(electronCfg.mcpServers['agy-daddy-agents'].env.ELECTRON_RUN_AS_NODE, '1');
 });

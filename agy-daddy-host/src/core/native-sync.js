@@ -659,12 +659,16 @@ function syncHostAgentsMcp(options = {}) {
   const command = options.runtimePath || process.execPath;
 
   fs.mkdirSync(targetDir, { recursive: true });
+  const isElectronRuntime = options.electronRunAsNode !== undefined
+    ? Boolean(options.electronRunAsNode)
+    : (!options.runtimePath && Boolean(process.versions?.electron));
   const mcpPayload = {
     mcpServers: {
       'agy-daddy-agents': {
         command,
         args: [serverScript],
         env: {
+          ...(isElectronRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
           AGY_DADDY_STATE_DIR: stateDir
         }
       }

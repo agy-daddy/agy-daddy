@@ -123,7 +123,8 @@ const TOOLS = [
         title: { type: 'string' },
         body: { type: 'string' },
         base: { type: 'string' },
-        draft: { type: 'boolean' }
+        draft: { type: 'boolean' },
+        autoCloseIssue: { type: 'boolean', description: 'If true (default), append Closes #N; if false, append Refs #N so the issue stays open for local verification' }
       },
       required: ['repoPath', 'taskId'],
       additionalProperties: false
@@ -151,7 +152,8 @@ const TOOLS = [
       properties: {
         repoPath: { type: 'string' },
         number: { type: 'number' },
-        method: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
+        mergeMethod: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
+        method: { type: 'string', enum: ['merge', 'squash', 'rebase'], description: 'Deprecated alias for mergeMethod' },
         cleanupWorktree: { type: 'boolean' },
         worktreePath: { type: 'string' },
         taskId: { type: 'string' }

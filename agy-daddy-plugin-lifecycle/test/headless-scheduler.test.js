@@ -70,3 +70,87 @@ test('HeadlessScheduler enforces maxConcurrency=2, queues 3rd task in FIFO, and 
   assert.equal(scheduler.getSession('T-1').status, 'paused');
   assert.equal(fs.readFileSync(path.join(wt1, 'MARKER.txt'), 'utf8'), 'keep-me\n');
 });
+
+test('HeadlessScheduler external runner captures outputText, lastHandoff.summary fallback, and marks error/timeout/cancel as failed', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lc-ext-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const responses = new Map([
+    ['E-OUT', { status: 'completed', outputText: 'codex output line 1\ncodex output line 2', lastHandoff: { summary: 'fallback summary' } }],
+    ['E-HO', { status: 'completed', outputText: '', lastHandoff: { summary: 'summary from handoff' } }],
+    ['E-ERR', { status: 'error', outputText: 'partial output', error: 'auth failed' }],
+    ['E-TO', { status: 'timed_out', outputText: '' }],
+    ['E-CXL', { status: 'cancelled', outputText: '', error: 'cancelled by user' }]
+  ]);
+
+  let seq = 0;
+  const sessionToTask = new Map();
+  const host = {
+    agents: {
+      async startSession() {
+        return { sessionId: `ext-${++seq}` };
+      },
+      async sendMessage({ sessionId }) {
+        const taskId = sessionToTask.get(sessionId);
+        return responses.get(taskId);
+      },
+      async stopSession() {}
+    }
+  };
+
+  const scheduler = new HeadlessScheduler({
+    host,
+    maxConcurrency: 2,
+    runner: 'external',
+    externalAdapterId: 'codex'
+  });
+  t.after(async () => scheduler.dispose());
+
+  // Intercept startSession to record mapping
+  const origStart = host.agents.startSession;
+  host.agents.startSession = async (opts) => {
+    const res = await origStart(opts);
+    const taskId = path.basename(opts.cwd);
+    sessionToTask.set(res.sessionId, taskId);
+    return res;
+  };
+
+  for (const taskId of responses.keys()) {
+    const wt = path.join(tmpDir, taskId);
+    fs.mkdirSync(wt, { recursive: true });
+    await scheduler.enqueue({ taskId, worktreePath: wt, prompt: `run ${taskId}` });
+  }
+
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const allDone = Array.from(responses.keys()).every((id) => {
+      const s = scheduler.getSession(id);
+      return s && (s.status === 'completed' || s.status === 'failed');
+    });
+    if (allDone) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  const sOut = scheduler.getSession('E-OUT');
+  assert.equal(sOut.status, 'completed');
+  assert.ok(sOut.logTail.some((l) => l.includes('[stdout] codex output line 1')));
+
+  const sHo = scheduler.getSession('E-HO');
+  assert.equal(sHo.status, 'completed');
+  assert.ok(sHo.logTail.some((l) => l.includes('[stdout] summary from handoff')));
+
+  const sErr = scheduler.getSession('E-ERR');
+  assert.equal(sErr.status, 'failed');
+  assert.equal(sErr.exitCode, 1);
+  assert.equal(sErr.error, 'auth failed');
+  assert.ok(sErr.logTail.some((l) => l.includes('[stdout] partial output')));
+  assert.ok(sErr.logTail.some((l) => l.includes('[stderr] auth failed')));
+
+  const sTo = scheduler.getSession('E-TO');
+  assert.equal(sTo.status, 'failed');
+  assert.equal(sTo.error, 'External agent session timed_out');
+
+  const sCxl = scheduler.getSession('E-CXL');
+  assert.equal(sCxl.status, 'failed');
+  assert.equal(sCxl.error, 'cancelled by user');
+});

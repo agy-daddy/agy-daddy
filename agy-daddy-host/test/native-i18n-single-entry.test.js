@@ -43,7 +43,7 @@ test('active native locale hides duplicate plugin language controls and restores
     assert.ok(shadow.querySelector('[data-setting-key="brandTitle"]'));
     await host.updateHostSettings({ enableNativeI18n: false });
     assert.ok(shadow.querySelector('[data-setting-key="lang"]'));
-    assert.ok(shadow.querySelector('[data-setting-key="overrideNativeI18n"]'));
+    assert.equal(shadow.querySelector('[data-setting-key="overrideNativeI18n"]'), null);
     assert.ok(shadow.querySelector('[data-schema-action="toggle-lang"]'));
   } finally {
     await host.dispose();

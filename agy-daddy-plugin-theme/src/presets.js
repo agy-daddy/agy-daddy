@@ -9,7 +9,7 @@
  */
 
 const DEFAULT_SETTINGS = Object.freeze({
-  enabled: false,
+  enabled: true,
   preset: 'native',
   showTopbarUnit: false,
   syncHostCapsules: false,
@@ -250,7 +250,7 @@ function normalizeThemeSettings(raw = {}) {
     : DEFAULT_SETTINGS.terminalWellDepth;
 
   return {
-    enabled: Boolean(src.enabled),
+    enabled: src.enabled !== undefined ? Boolean(src.enabled) : true,
     preset,
     showTopbarUnit: Boolean(src.showTopbarUnit),
     syncHostCapsules: Boolean(src.syncHostCapsules),

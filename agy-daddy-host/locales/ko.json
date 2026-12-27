@@ -1397,7 +1397,7 @@
   "host.settingsPage.advancedTitle": "고급 및 유지관리 (다시 로드 · 미러 · 토큰 · 경로 · 진단)",
   "perm.approvedWritePaths": "승인된 워크스페이스 쓰기 경로: {list}",
   "host.fsGrants.sectionTitle": "워크스페이스 읽기/쓰기 권한",
-  "host.fsGrants.desc": "이 플러그인은 격리된 워커에서 실행되며 기본적으로 자체 데이터 디렉터리만 쓸 수 있습니다. 여기서 워크스페이스 폴더의 읽기/쓰기 권한을 동적으로 부여하거나 철회하면 플러그인이 자동으로 다시 로드됩니다.",
+  "host.fsGrants.desc": "이 플러그인이 접근할 수 있는 로컬 프로젝트 폴더를 관리합니다.",
   "host.fsGrants.empty": "승인된 워크스페이스 디렉터리가 아직 없습니다",
   "host.fsGrants.placeholder": "워크스페이스 폴더 경로 입력 또는 선택...",
   "host.fsGrants.browseTip": "읽기/쓰기 권한을 부여할 워크스페이스 폴더 선택",
@@ -1458,5 +1458,8 @@
   "host.fsGrants.previewSummary": "승인됨 {granted} / 전체 {total}개(상위 {shown}개 표시)",
   "host.fsGrants.allWorkspacesTitle": "모든 작업 영역({count})",
   "host.fsGrants.backToPlugin": "{name}(으)로 돌아가기",
-  "host.fsGrants.levelReadOnlyToast": "읽기 전용 권한으로 전환됨: {path}"
+  "host.fsGrants.levelReadOnlyToast": "읽기 전용 권한으로 전환됨: {path}",
+  "host.detail.advancedTitle": "고급 설정",
+  "host.detail.introMore": "자세히",
+  "host.detail.introCollapse": "접기"
 }

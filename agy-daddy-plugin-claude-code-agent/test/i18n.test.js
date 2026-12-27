@@ -28,7 +28,9 @@ test('claude-code-agent i18n: settings.schema.json has bilingual fields and plac
   assert.ok(schema.title['zh-CN'] && schema.title.en);
   for (const f of schema.fields) {
     assert.ok(f.label?.['zh-CN'] && f.label?.en, `field ${f.key} label must be bilingual`);
-    assert.ok(f.description?.['zh-CN'] && f.description?.en, `field ${f.key} description must be bilingual`);
+    if (f.description !== undefined) {
+      assert.ok(f.description?.['zh-CN'] && f.description?.en, `field ${f.key} description must be bilingual`);
+    }
     if (f.placeholder !== undefined) {
       assert.equal(typeof f.placeholder, 'object', `field ${f.key} placeholder must be bilingual object`);
       assert.ok(f.placeholder['zh-CN'] && f.placeholder.en);

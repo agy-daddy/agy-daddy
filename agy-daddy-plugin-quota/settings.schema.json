@@ -13,301 +13,13 @@
   },
   "fields": [
     {
-      "key": "pollIntervalMs",
-      "type": "number",
-      "min": 30000,
-      "max": 3600000,
-      "default": 60000,
-      "group": {
-        "zh-CN": "显示与刷新",
-        "zh-TW": "顯示與重新整理",
-        "en": "Display & Refresh",
-        "ja": "表示と更新",
-        "ko": "표시 및 새로고침",
-        "es": "Visualización y actualización",
-        "pt": "Exibição e atualização",
-        "fr": "Affichage et actualisation",
-        "ru": "Отображение и обновление",
-        "it": "Visualizzazione e aggiornamento"
-      },
-      "unit": {
-        "zh-CN": "毫秒",
-        "zh-TW": "毫秒",
-        "en": "ms",
-        "ja": "ms",
-        "ko": "ms",
-        "es": "ms",
-        "pt": "ms",
-        "fr": "ms",
-        "ru": "мс",
-        "it": "ms"
-      },
-      "placeholder": "60000",
-      "label": {
-        "zh-CN": "配额自动刷新间隔",
-        "zh-TW": "配額自動重新整理間隔",
-        "en": "Quota refresh interval",
-        "ja": "クォータ自動更新間隔",
-        "ko": "할당량 자동 새로고침 간격",
-        "es": "Intervalo de actualización de cuota",
-        "pt": "Intervalo de atualização de cota",
-        "fr": "Intervalle d'actualisation du quota",
-        "ru": "Интервал автообновления квот",
-        "it": "Intervallo aggiornamento quota"
-      },
-      "description": {
-        "zh-CN": "后台自动刷新配额的时间间隔（30 秒至 60 分钟；窗口隐藏或空闲时自动暂停）",
-        "zh-TW": "背景自動重新整理配額的時間間隔（30 秒至 60 分鐘；視窗隱藏或閒置時自動暫停）",
-        "en": "Base polling interval for refreshing quota snapshots (30s–60m; auto-paused when hidden or idle)",
-        "ja": "バックグラウンドでクォータスナップショットを更新する基本間隔（30秒〜60分、非表示またはアイドル時は自動一時停止）",
-        "ko": "백그라운드에서 할당량 스냅샷을 새로고침하는 기본 간격(30초~60분, 창 숨김 또는 유휴 시 자동 일시 정지)",
-        "es": "Intervalo base para actualizar las instantáneas de cuota (30s–60m; se pausa automáticamente si está oculto o inactivo)",
-        "pt": "Intervalo base para atualizar os instantâneos de cota (30s–60m; pausado automaticamente quando oculto ou ocioso)",
-        "fr": "Intervalle de base pour actualiser les instantanés de quota (30s–60m ; mis en pause si masqué ou inactif)",
-        "ru": "Базовый интервал фонового обновления квот (30с–60м; автопауза при скрытии окна или простое)",
-        "it": "Intervallo base per aggiornare gli snapshot quota (30s–60m; in pausa automatica se nascosto o inattivo)"
-      }
-    },
-    {
-      "key": "pollJitterPercent",
-      "type": "number",
-      "min": 0,
-      "max": 50,
-      "default": 20,
-      "group": {
-        "zh-CN": "显示与刷新",
-        "zh-TW": "顯示與重新整理",
-        "en": "Display & Refresh",
-        "ja": "表示と更新",
-        "ko": "표시 및 새로고침",
-        "es": "Visualización y actualización",
-        "pt": "Exibição e atualização",
-        "fr": "Affichage et actualisation",
-        "ru": "Отображение и обновление",
-        "it": "Visualizzazione e aggiornamento"
-      },
-      "unit": {
-        "zh-CN": "%",
-        "zh-TW": "%",
-        "en": "%",
-        "ja": "%",
-        "ko": "%",
-        "es": "%",
-        "pt": "%",
-        "fr": "%",
-        "ru": "%",
-        "it": "%"
-      },
-      "placeholder": "20",
-      "label": {
-        "zh-CN": "轮询随机偏移量 (±%)",
-        "zh-TW": "輪詢隨機偏移量 (±%)",
-        "en": "Polling random jitter (±%)",
-        "ja": "ポーリングランダムジッター (±%)",
-        "ko": "폴링 무작위 지터 (±%)",
-        "es": "Variación aleatoria de sondeo (±%)",
-        "pt": "Variação aleatória de consulta (±%)",
-        "fr": "Gigue aléatoire d'interrogation (±%)",
-        "ru": "Случайный джиттер опроса (±%)",
-        "it": "Jitter casuale di polling (±%)"
-      },
-      "description": {
-        "zh-CN": "每次刷新在基础间隔上增加 ±0%–±50% 随机偏移，避免固定周期请求；设为 0 关闭",
-        "zh-TW": "每次重新整理在基礎間隔上增加 ±0%–±50% 隨機偏移，避免固定週期請求；設為 0 關閉",
-        "en": "Adds a random ±0%–±50% offset to each polling interval to avoid fixed-cadence requests; set 0 to disable",
-        "ja": "各更新間隔に ±0%〜±50% のランダムオフセットを追加し、固定周期リクエストを回避します（0 で無効）",
-        "ko": "고정 주기 요청을 피하기 위해 각 폴링 간격에 ±0%~±50% 무작위 오프셋을 추가합니다(0으로 비활성화)",
-        "es": "Añade un desplazamiento aleatorio de ±0%–±50% a cada intervalo para evitar peticiones fijas; 0 para desactivar",
-        "pt": "Adiciona um deslocamento aleatório de ±0%–±50% a cada intervalo para evitar requisições fixas; 0 para desativar",
-        "fr": "Ajoute un décalage aléatoire de ±0%–±50% à chaque intervalle pour éviter les requêtes fixes ; 0 pour désactiver",
-        "ru": "Добавляет случайное смещение ±0%–±50% к интервалу опроса во избежание фиксированных запросов; 0 — отключить",
-        "it": "Aggiunge un offset casuale ±0%–±50% a ogni intervallo per evitare richieste fisse; imposta 0 per disattivare"
-      }
-    },
-    {
-      "key": "topbarCountdownMode",
-      "type": "enum",
-      "default": "both",
-      "group": {
-        "zh-CN": "显示与刷新",
-        "zh-TW": "顯示與重新整理",
-        "en": "Display & Refresh",
-        "ja": "表示と更新",
-        "ko": "표시 및 새로고침",
-        "es": "Visualización y actualización",
-        "pt": "Exibição e atualização",
-        "fr": "Affichage et actualisation",
-        "ru": "Отображение и обновление",
-        "it": "Visualizzazione e aggiornamento"
-      },
-      "options": [
-        {
-          "value": "off",
-          "label": {
-            "zh-CN": "关闭",
-            "zh-TW": "關閉",
-            "en": "Off",
-            "ja": "オフ",
-            "ko": "끄기",
-            "es": "Desactivado",
-            "pt": "Desativado",
-            "fr": "Désactivé",
-            "ru": "Выкл.",
-            "it": "Disattivato"
-          }
-        },
-        {
-          "value": "5h",
-          "label": {
-            "zh-CN": "仅 5H",
-            "zh-TW": "僅 5H",
-            "en": "5H Only",
-            "ja": "5H のみ",
-            "ko": "5H만 표시",
-            "es": "Solo 5H",
-            "pt": "Apenas 5H",
-            "fr": "5H uniquement",
-            "ru": "Только 5ч",
-            "it": "Solo 5H"
-          }
-        },
-        {
-          "value": "weekly",
-          "label": {
-            "zh-CN": "仅 Week",
-            "zh-TW": "僅 Week",
-            "en": "Week Only",
-            "ja": "週間のみ",
-            "ko": "주간만 표시",
-            "es": "Solo semanal",
-            "pt": "Apenas semanal",
-            "fr": "Semaine uniquement",
-            "ru": "Только неделя",
-            "it": "Solo settimanale"
-          }
-        },
-        {
-          "value": "both",
-          "label": {
-            "zh-CN": "5H + Week 都开",
-            "zh-TW": "5H + Week 都開",
-            "en": "Both 5H & Week",
-            "ja": "5H + 週間両方",
-            "ko": "5H + 주간 모두",
-            "es": "Ambos (5H y semanal)",
-            "pt": "Ambos (5H e semanal)",
-            "fr": "Les deux (5H et semaine)",
-            "ru": "Оба (5ч и неделя)",
-            "it": "Entrambi (5H e settimana)"
-          }
-        }
-      ],
-      "label": {
-        "zh-CN": "顶栏附带最近重置倒计时",
-        "zh-TW": "頂欄附帶最近重置倒數",
-        "en": "Topbar reset countdown",
-        "ja": "トップバーリセットカウントダウン",
-        "ko": "상단 바 초기화 카운트다운",
-        "es": "Cuenta regresiva en barra superior",
-        "pt": "Contagem regressiva na barra superior",
-        "fr": "Compte à rebours dans la barre supérieure",
-        "ru": "Обратный отсчёт в верхней панели",
-        "it": "Conto alla rovescia nella barra superiore"
-      },
-      "description": {
-        "zh-CN": "选择顶栏胶囊附带显示 5H、Week 或同时显示最近重置倒计时，也可关闭",
-        "zh-TW": "選擇頂欄膠囊附帶顯示 5H、Week 或同時顯示最近重置倒數，也可關閉",
-        "en": "Choose whether to show nearest 5H, weekly, both, or no reset countdown in the topbar capsule",
-        "ja": "トップバーカプセルに直近の 5H、週間、両方、または非表示のカウントダウンを選択します",
-        "ko": "상단 바 캡슐에 가장 가까운 5H, 주간, 모두 또는 카운트다운 숨김을 선택합니다",
-        "es": "Elige mostrar la cuenta regresiva de 5H, semanal, ambas o ninguna en la cápsula superior",
-        "pt": "Escolha exibir contagem regressiva de 5H, semanal, ambas ou nenhuma na cápsula superior",
-        "fr": "Choisissez d'afficher le compte à rebours 5H, hebdomadaire, les deux ou aucun dans la capsule",
-        "ru": "Выберите отображение обратного отсчёта (5ч, неделя, оба или выкл.) в капсуле верхней панели",
-        "it": "Scegli se mostrare il conto alla rovescia 5H, settimanale, entrambi o nessuno nella capsula superiore"
-      }
-    },
-    {
-      "key": "quotaDisplayMode",
-      "type": "enum",
-      "default": "remaining",
-      "group": {
-        "zh-CN": "显示与刷新",
-        "zh-TW": "顯示與重新整理",
-        "en": "Display & Refresh",
-        "ja": "表示と更新",
-        "ko": "표시 및 새로고침",
-        "es": "Visualización y actualización",
-        "pt": "Exibição e atualização",
-        "fr": "Affichage et actualisation",
-        "ru": "Отображение и обновление",
-        "it": "Visualizzazione e aggiornamento"
-      },
-      "options": [
-        {
-          "value": "remaining",
-          "label": {
-            "zh-CN": "剩余额度",
-            "zh-TW": "剩餘額度",
-            "en": "Remaining Quota",
-            "ja": "残りクォータ",
-            "ko": "남은 할당량",
-            "es": "Cuota restante",
-            "pt": "Cota restante",
-            "fr": "Quota restant",
-            "ru": "Остаток квоты",
-            "it": "Quota rimanente"
-          }
-        },
-        {
-          "value": "used",
-          "label": {
-            "zh-CN": "已使用额度",
-            "zh-TW": "已使用額度",
-            "en": "Used Quota",
-            "ja": "使用済みクォータ",
-            "ko": "사용된 할당량",
-            "es": "Cuota usada",
-            "pt": "Cota usada",
-            "fr": "Quota utilisé",
-            "ru": "Использовано квоты",
-            "it": "Quota utilizzata"
-          }
-        }
-      ],
-      "label": {
-        "zh-CN": "额度显示方式",
-        "zh-TW": "額度顯示方式",
-        "en": "Quota display mode",
-        "ja": "クォータ表示モード",
-        "ko": "할당량 표시 방식",
-        "es": "Modo de visualización de cuota",
-        "pt": "Modo de exibição de cota",
-        "fr": "Mode d'affichage du quota",
-        "ru": "Режим отображения квот",
-        "it": "Modalità visualizzazione quota"
-      },
-      "description": {
-        "zh-CN": "切换顶栏胶囊与面板进度条显示「剩余额度」或「已使用额度」百分比",
-        "zh-TW": "切換頂欄膠囊與面板進度條顯示「剩餘額度」或「已使用額度」百分比",
-        "en": "Switch topbar capsule and panel bars between remaining and used quota percentage",
-        "ja": "トップバーカプセルとパネルバーの表示を「残り」と「使用済み」パーセンテージで切り替えます",
-        "ko": "상단 바 캡슐과 패널 막대를 남은 할당량 또는 사용된 할당량 백분율로 전환합니다",
-        "es": "Alterna la cápsula y barras del panel entre porcentaje de cuota restante y usada",
-        "pt": "Alterna a cápsula e barras do painel entre porcentagem de cota restante e usada",
-        "fr": "Bascule l'affichage de la capsule et des barres entre pourcentage restant et utilisé",
-        "ru": "Переключает отображение в капсуле и панели между процентом остатка и расхода квоты",
-        "it": "Alterna la capsula e le barre del pannello tra percentuale di quota rimanente e utilizzata"
-      }
-    },
-    {
       "key": "quotaDisplayLocation",
       "type": "enum",
       "default": "topbar",
       "group": {
-        "zh-CN": "显示与刷新",
-        "zh-TW": "顯示與重新整理",
-        "en": "Display & Refresh",
+        "en": "Display",
+        "zh-CN": "显示",
+        "zh-TW": "显示",
         "ja": "表示と更新",
         "ko": "표시 및 새로고침",
         "es": "Visualización y actualización",
@@ -320,9 +32,9 @@
         {
           "value": "topbar",
           "label": {
-            "zh-CN": "仅顶栏胶囊（默认）",
-            "zh-TW": "僅頂欄膠囊（預設）",
-            "en": "Topbar Capsule Only (Default)",
+            "en": "Topbar",
+            "zh-CN": "顶栏",
+            "zh-TW": "顶栏",
             "ja": "トップバーカプセルのみ（既定）",
             "ko": "상단 바 캡슐만 (기본값)",
             "es": "Solo cápsula superior (predeterminado)",
@@ -335,9 +47,9 @@
         {
           "value": "sidebar-bottom",
           "label": {
-            "zh-CN": "仅左侧栏底部卡片",
-            "zh-TW": "僅左側欄底部卡片",
-            "en": "Sidebar Bottom Card Only",
+            "en": "Sidebar",
+            "zh-CN": "侧边栏",
+            "zh-TW": "侧边栏",
             "ja": "サイドバー下部カードのみ",
             "ko": "사이드바 하단 카드만",
             "es": "Solo tarjeta inferior lateral",
@@ -350,9 +62,9 @@
         {
           "value": "both",
           "label": {
-            "zh-CN": "顶栏胶囊 + 左侧栏底部卡片",
-            "zh-TW": "頂欄膠囊 + 左側欄底部卡片",
-            "en": "Both Topbar & Sidebar Bottom",
+            "en": "Both",
+            "zh-CN": "同时显示",
+            "zh-TW": "同时显示",
             "ja": "トップバー＋サイドバー下部カード",
             "ko": "상단 바 + 사이드바 하단 모두",
             "es": "Barra superior y tarjeta lateral",
@@ -364,9 +76,9 @@
         }
       ],
       "label": {
-        "zh-CN": "配额展示停靠位置",
-        "zh-TW": "配額展示停靠位置",
-        "en": "Quota display location",
+        "en": "Position",
+        "zh-CN": "显示位置",
+        "zh-TW": "显示位置",
         "ja": "クォータ表示の配置場所",
         "ko": "할당량 표시 위치",
         "es": "Ubicación de visualización de cuota",
@@ -374,198 +86,158 @@
         "fr": "Emplacement d'affichage du quota",
         "ru": "Расположение отображения квот",
         "it": "Posizione visualizzazione quota"
-      },
-      "description": {
-        "zh-CN": "选择将配额展示在顶栏胶囊、左侧栏底部原位卡片（收起时自动缩为同心圆环）或同时展示；若侧栏锚点不可用将自动回退至顶栏",
-        "zh-TW": "選擇將配額展示在頂欄膠囊、左側欄底部原位卡片（收起時自動縮為同心圓環）或同時展示；若側欄錨點不可用將自動回退至頂欄",
-        "en": "Dock quota display in topbar capsule, sidebar bottom card (collapses to concentric rings), or both; silently falls back to topbar if sidebar anchor is unavailable",
-        "ja": "クォータをトップバーカプセル、サイドバー下部カード（折りたたみ時は同心円リング）、または両方に配置します（アンカー不可時はトップバーへ自動フォールバック）",
-        "ko": "할당량을 상단 바 캡슐, 사이드바 하단 카드(접을 시 동심원 링으로 축소) 또는 둘 다에 배치합니다(앵커 불가 시 상단 바로 자동 대체)",
-        "es": "Muestra la cuota en la cápsula superior, tarjeta inferior lateral (se contrae a anillos concéntricos) o ambos; vuelve a la barra superior si no hay ancla",
-        "pt": "Exibe a cota na cápsula superior, cartão inferior lateral (recolhe em anéis concêntricos) ou ambos; retorna à barra superior se indisponível",
-        "fr": "Affiche le quota dans la capsule supérieure, la carte latérale (réduite en anneaux) ou les deux ; repli automatique sur la barre supérieure si indisponible",
-        "ru": "Размещает квоту в верхней капсуле, нижней карточке боковой панели (сворачивается в кольца) или в обоих местах; откат на верхнюю панель при отсутствии якоря",
-        "it": "Mostra la quota nella capsula superiore, scheda laterale inferiore (ridotta ad anelli) o entrambi; ripiega sulla barra superiore se non disponibile"
       }
     },
     {
-      "key": "enableLocalQuotaShare",
-      "type": "boolean",
-      "default": false,
+      "key": "quotaDisplayMode",
+      "type": "enum",
+      "default": "remaining",
       "group": {
-        "zh-CN": "拼车本机占比",
-        "zh-TW": "拼車本機佔比",
-        "en": "Local Quota Share",
-        "ja": "ローカルクォータ占有率",
-        "ko": "로컬 할당량 점유율",
-        "es": "Cuota local compartida",
-        "pt": "Parcela de cota local",
-        "fr": "Part de quota locale",
-        "ru": "Локальная доля квоты",
-        "it": "Quota locale condivisa"
+        "en": "Display",
+        "zh-CN": "显示",
+        "zh-TW": "显示",
+        "ja": "表示と更新",
+        "ko": "표시 및 새로고침",
+        "es": "Visualización y actualización",
+        "pt": "Exibição e atualização",
+        "fr": "Affichage et actualisation",
+        "ru": "Отображение и обновление",
+        "it": "Visualizzazione e aggiornamento"
       },
+      "options": [
+        {
+          "value": "remaining",
+          "label": {
+            "en": "Remaining",
+            "zh-CN": "剩余额度",
+            "zh-TW": "剩余额度",
+            "ja": "残りクォータ",
+            "ko": "남은 할당량",
+            "es": "Cuota restante",
+            "pt": "Cota restante",
+            "fr": "Quota restant",
+            "ru": "Остаток квоты",
+            "it": "Quota rimanente"
+          }
+        },
+        {
+          "value": "used",
+          "label": {
+            "en": "Used",
+            "zh-CN": "已用额度",
+            "zh-TW": "已用额度",
+            "ja": "使用済みクォータ",
+            "ko": "사용된 할당량",
+            "es": "Cuota usada",
+            "pt": "Cota usada",
+            "fr": "Quota utilisé",
+            "ru": "Использовано квоты",
+            "it": "Quota utilizzata"
+          }
+        }
+      ],
       "label": {
-        "zh-CN": "启用拼车本机周期占比追踪",
-        "zh-TW": "啟用拼車本機週期佔比追蹤",
-        "en": "Enable local cycle quota share tracking",
-        "ja": "ローカル周期クォータ占有率の追跡を有効化",
-        "ko": "로컬 주기 할당량 점유율 추적 사용",
-        "es": "Activar seguimiento de cuota local del ciclo",
-        "pt": "Ativar rastreamento da parcela local do ciclo",
-        "fr": "Activer le suivi de la part locale du cycle",
-        "ru": "Включить отслеживание локальной доли цикла",
-        "it": "Abilita tracciamento quota locale del ciclo"
-      },
-      "description": {
-        "zh-CN": "默认关闭。开启后按账号与配额池追踪周周期内的本机活跃期消耗占比、支持校准与超阈值预警（Remote SSH 窗口自动隐藏）",
-        "zh-TW": "預設關閉。開啟後按帳號與配額池追蹤週週期內的本機活躍期消耗佔比、支援校準與超閾值預警（Remote SSH 視窗自動隱藏）",
-        "en": "Disabled by default. Tracks local active-window share of the primary weekly cycle per account/pool with calibration and alerts (auto-hidden in Remote SSH)",
-        "ja": "既定では無効です。有効にするとアカウント/プール別に週間周期のローカルアクティブ消費率を追跡し、校正とアラートに対応します（Remote SSHでは自動非表示）",
-        "ko": "기본적으로 비활성화됩니다. 활성화 시 계정/풀별로 주간 주기의 로컬 활성 소비 비율을 추적하며 보정 및 경고를 지원합니다(Remote SSH에서 자동 숨김)",
-        "es": "Desactivado por defecto. Rastrea el uso local del ciclo semanal por cuenta/pool con calibración y alertas (oculto en Remote SSH)",
-        "pt": "Desativado por padrão. Rastreia a parcela local do ciclo semanal por conta/pool com calibração e alertas (oculto no Remote SSH)",
-        "fr": "Désactivé par défaut. Suit la part locale du cycle hebdomadaire par compte/pool avec calibration et alertes (masqué en Remote SSH)",
-        "ru": "Отключено по умолчанию. Отслеживает локальную долю недельного цикла по аккаунту/пулу с калибровкой и предупреждениями (скрыто в Remote SSH)",
-        "it": "Disattivato per impostazione predefinita. Traccia la quota locale del ciclo settimanale per account/pool con calibrazione e avvisi (nascosto in Remote SSH)"
+        "en": "Display mode",
+        "zh-CN": "显示方式",
+        "zh-TW": "显示方式",
+        "ja": "クォータ表示モード",
+        "ko": "할당량 표시 방식",
+        "es": "Modo de visualización de cuota",
+        "pt": "Modo de exibição de cota",
+        "fr": "Mode d'affichage du quota",
+        "ru": "Режим отображения квот",
+        "it": "Modalità visualizzazione quota"
       }
     },
     {
-      "key": "localShareAlertThreshold",
-      "type": "number",
-      "min": 1,
-      "max": 100,
-      "default": 50,
+      "key": "topbarCountdownMode",
+      "type": "enum",
+      "default": "both",
       "group": {
-        "zh-CN": "拼车本机占比",
-        "zh-TW": "拼車本機佔比",
-        "en": "Local Quota Share",
-        "ja": "ローカルクォータ占有率",
-        "ko": "로컬 할당량 점유율",
-        "es": "Cuota local compartida",
-        "pt": "Parcela de cota local",
-        "fr": "Part de quota locale",
-        "ru": "Локальная доля квоты",
-        "it": "Quota locale condivisa"
+        "en": "Display",
+        "zh-CN": "显示",
+        "zh-TW": "显示",
+        "ja": "表示と更新",
+        "ko": "표시 및 새로고침",
+        "es": "Visualización y actualización",
+        "pt": "Exibição e atualização",
+        "fr": "Affichage et actualisation",
+        "ru": "Отображение и обновление",
+        "it": "Visualizzazione e aggiornamento"
       },
-      "unit": {
-        "zh-CN": "%",
-        "zh-TW": "%",
-        "en": "%",
-        "ja": "%",
-        "ko": "%",
-        "es": "%",
-        "pt": "%",
-        "fr": "%",
-        "ru": "%",
-        "it": "%"
-      },
-      "placeholder": "50",
+      "options": [
+        {
+          "value": "off",
+          "label": {
+            "en": "Off",
+            "zh-CN": "关闭",
+            "zh-TW": "关闭",
+            "ja": "オフ",
+            "ko": "끄기",
+            "es": "Desactivado",
+            "pt": "Desativado",
+            "fr": "Désactivé",
+            "ru": "Выкл.",
+            "it": "Disattivato"
+          }
+        },
+        {
+          "value": "5h",
+          "label": {
+            "en": "5H only",
+            "zh-CN": "仅 5H",
+            "zh-TW": "仅 5H",
+            "ja": "5H のみ",
+            "ko": "5H만 표시",
+            "es": "Solo 5H",
+            "pt": "Apenas 5H",
+            "fr": "5H uniquement",
+            "ru": "Только 5ч",
+            "it": "Solo 5H"
+          }
+        },
+        {
+          "value": "weekly",
+          "label": {
+            "en": "Week only",
+            "zh-CN": "仅周",
+            "zh-TW": "仅周",
+            "ja": "週間のみ",
+            "ko": "주간만 표시",
+            "es": "Solo semanal",
+            "pt": "Apenas semanal",
+            "fr": "Semaine uniquement",
+            "ru": "Только неделя",
+            "it": "Solo settimanale"
+          }
+        },
+        {
+          "value": "both",
+          "label": {
+            "en": "Both",
+            "zh-CN": "全部",
+            "zh-TW": "全部",
+            "ja": "5H + 週間両方",
+            "ko": "5H + 주간 모두",
+            "es": "Ambos (5H y semanal)",
+            "pt": "Ambos (5H e semanal)",
+            "fr": "Les deux (5H et semaine)",
+            "ru": "Оба (5ч и неделя)",
+            "it": "Entrambi (5H e settimana)"
+          }
+        }
+      ],
       "label": {
-        "zh-CN": "本机占比预警阈值",
-        "zh-TW": "本機佔比預警閾值",
-        "en": "Local share alert threshold",
-        "ja": "ローカル占有率アラート閾値",
-        "ko": "로컬 점유율 경고 임계값",
-        "es": "Umbral de alerta de cuota local",
-        "pt": "Limite de alerta da parcela local",
-        "fr": "Seuil d'alerte de part locale",
-        "ru": "Порог предупреждения локальной доли",
-        "it": "Soglia avviso quota locale"
-      },
-      "description": {
-        "zh-CN": "当本机周期消耗占比达到或超过该百分比（1–100）时触发预警提示",
-        "zh-TW": "當本機週期消耗佔比達到或超過該百分比（1–100）時觸發預警提示",
-        "en": "Triggers an alert when local cycle quota share reaches or exceeds this percentage (1–100)",
-        "ja": "ローカルの周期消費率がこの割合（1〜100%）以上に達するとアラートを表示します",
-        "ko": "로컬 주기 소비 비율이 이 백분율(1–100) 이상에 도달하면 경고를 표시합니다",
-        "es": "Activa una alerta cuando la cuota local del ciclo alcanza o supera este porcentaje (1–100)",
-        "pt": "Dispara um alerta quando a parcela local do ciclo atinge ou excede essa porcentagem (1–100)",
-        "fr": "Déclenche une alerte lorsque la part locale du cycle atteint ou dépasse ce pourcentage (1–100)",
-        "ru": "Вызывает предупреждение, когда локальная доля цикла достигает или превышает этот процент (1–100)",
-        "it": "Attiva un avviso quando la quota locale del ciclo raggiunge o supera questa percentuale (1–100)"
-      }
-    },
-    {
-      "key": "localShareWeights",
-      "type": "string",
-      "default": "1:4:0.1",
-      "group": {
-        "zh-CN": "拼车本机占比",
-        "zh-TW": "拼車本機佔比",
-        "en": "Local Quota Share",
-        "ja": "ローカルクォータ占有率",
-        "ko": "로컬 할당량 점유율",
-        "es": "Cuota local compartida",
-        "pt": "Parcela de cota local",
-        "fr": "Part de quota locale",
-        "ru": "Локальная доля квоты",
-        "it": "Quota locale condivisa"
-      },
-      "placeholder": "1:4:0.1",
-      "label": {
-        "zh-CN": "拼车 Token 权重比（输入:输出:缓存读）",
-        "zh-TW": "拼車 Token 權重比（輸入:輸出:快取讀）",
-        "en": "Local share token weights (Input:Output:CacheRead)",
-        "ja": "ローカル占有率トークン重み比（入力:出力:キャッシュ読込）",
-        "ko": "로컬 점유율 토큰 가중치(입력:출력:캐시 읽기)",
-        "es": "Pesos de tokens de cuota local (Entrada:Salida:Lectura caché)",
-        "pt": "Pesos de tokens da parcela local (Entrada:Saída:Leitura cache)",
-        "fr": "Poids de jetons de part locale (Entrée:Sortie:Lecture cache)",
-        "ru": "Веса токенов локальной доли (Ввод:Вывод:Чтение кэша)",
-        "it": "Pesi token quota locale (Input:Output:Lettura cache)"
-      },
-      "description": {
-        "zh-CN": "用于本机加权用量估算的权重比，格式为 输入:输出:缓存读（默认 1:4:0.1）",
-        "zh-TW": "用於本機加權用量估算的權重比，格式為 輸入:輸出:快取讀（預設 1:4:0.1）",
-        "en": "Weight ratio for local weighted usage estimation in Input:Output:CacheRead format (default 1:4:0.1)",
-        "ja": "ローカル加重使用量推定の重み比（形式: 入力:出力:キャッシュ読込、既定 1:4:0.1）",
-        "ko": "로컬 가중 사용량 추정을 위한 가중치 비율(형식: 입력:출력:캐시 읽기, 기본값 1:4:0.1)",
-        "es": "Relación de pesos para estimación ponderada local en formato Entrada:Salida:Caché (predeterminado 1:4:0.1)",
-        "pt": "Proporção de pesos para estimativa ponderada local no formato Entrada:Saída:Cache (padrão 1:4:0.1)",
-        "fr": "Ratio de pondération pour l'estimation locale au format Entrée:Sortie:Cache (par défaut 1:4:0.1)",
-        "ru": "Соотношение весов для оценки локального расхода в формате Ввод:Вывод:Кэш (по умолчанию 1:4:0.1)",
-        "it": "Rapporto pesi per stima ponderata locale nel formato Input:Output:Cache (predefinito 1:4:0.1)"
-      }
-    },
-    {
-      "key": "quotaUsageEnabled",
-      "type": "boolean",
-      "default": false,
-      "group": {
-        "zh-CN": "数据源",
-        "zh-TW": "資料來源",
-        "en": "Data Source",
-        "ja": "データソース",
-        "ko": "데이터 소스",
-        "es": "Fuente de datos",
-        "pt": "Fonte de dados",
-        "fr": "Source de données",
-        "ru": "Источник данных",
-        "it": "Origine dati"
-      },
-      "label": {
-        "zh-CN": "使用 agy /usage CLI 数据源（实验性）",
-        "zh-TW": "使用 agy /usage CLI 資料來源（實驗性）",
-        "en": "Use agy /usage CLI data source (experimental)",
-        "ja": "agy /usage CLI データソースを使用（実験的）",
-        "ko": "agy /usage CLI 데이터 소스 사용 (실험적)",
-        "es": "Usar fuente CLI agy /usage (experimental)",
-        "pt": "Usar fonte CLI agy /usage (experimental)",
-        "fr": "Utiliser la source CLI agy /usage (expérimental)",
-        "ru": "Использовать CLI-источник agy /usage (экспериментально)",
-        "it": "Usa origine CLI agy /usage (sperimentale)"
-      },
-      "description": {
-        "zh-CN": "默认关闭（使用本地接口）。开启后需在配额浮窗中确认：将调用本机 agy CLI 读取当前登录账号的配额；关闭后立即切回本地接口",
-        "zh-TW": "預設關閉（使用本機介面）。開啟後需在配額浮窗中確認：將呼叫本機 agy CLI 讀取目前登入帳號的配額；關閉後立即切回本機介面",
-        "en": "Disabled by default (uses local API). When enabled, you must confirm in the quota popover: runs local agy CLI against your signed-in account; disabling immediately returns to local API",
-        "ja": "既定では無効（ローカル API を使用）。有効後はクォータポップオーバーで確認が必要です：ローカルの agy CLI を実行してログイン中アカウントのクォータを取得します。無効にすると即座にローカル API に戻ります",
-        "ko": "기본적으로 비활성화됩니다(로컬 API 사용). 활성화 후 할당량 팝오버에서 확인해야 하며 로컬 agy CLI로 로그인된 계정 할당량을 읽습니다. 끄면 즉시 로컬 API로 복귀합니다",
-        "es": "Desactivado por defecto (usa API local). Al activarlo debes confirmar en el popover: ejecuta agy CLI local para leer la cuota; al desactivarlo vuelve a la API local",
-        "pt": "Desativado por padrão (usa API local). Ao ativar, confirme no popover: executa agy CLI local para ler a cota; ao desativar retorna imediatamente à API local",
-        "fr": "Désactivé par défaut (API locale). Une confirmation dans le popover est requise : exécute agy CLI local pour lire le quota ; la désactivation revient à l'API locale",
-        "ru": "Отключено по умолчанию (локальный API). После включения требуется подтверждение в окне квот: запускает локальный agy CLI; отключение сразу возвращает локальный API",
-        "it": "Disattivato per impostazione predefinita (API locale). Se attivato richiede conferma nel popover: esegue agy CLI locale; disattivando torna subito all'API locale"
+        "en": "Reset countdown",
+        "zh-CN": "重置倒计时",
+        "zh-TW": "重置倒计时",
+        "ja": "トップバーリセットカウントダウン",
+        "ko": "상단 바 초기화 카운트다운",
+        "es": "Cuenta regresiva en barra superior",
+        "pt": "Contagem regressiva na barra superior",
+        "fr": "Compte à rebours dans la barre supérieure",
+        "ru": "Обратный отсчёт в верхней панели",
+        "it": "Conto alla rovescia nella barra superiore"
       }
     },
     {
@@ -577,9 +249,9 @@
         "any:remaining<=35:#f59e0b"
       ],
       "group": {
-        "zh-CN": "胶囊颜色规则",
-        "zh-TW": "膠囊顏色規則",
-        "en": "Capsule Color Rules",
+        "en": "Display",
+        "zh-CN": "显示",
+        "zh-TW": "显示",
         "ja": "カプセル色ルール",
         "ko": "캡슐 색상 규칙",
         "es": "Reglas de color de cápsula",
@@ -589,9 +261,9 @@
         "it": "Regole colore capsula"
       },
       "label": {
-        "zh-CN": "胶囊颜色规则",
-        "zh-TW": "膠囊顏色規則",
-        "en": "Capsule color rules",
+        "en": "Color rules",
+        "zh-CN": "颜色规则",
+        "zh-TW": "颜色规则",
         "ja": "カプセル色ルール",
         "ko": "캡슐 색상 규칙",
         "es": "Reglas de color de cápsula",
@@ -600,22 +272,15 @@
         "ru": "Правила цвета капсулы",
         "it": "Regole colore capsula"
       },
-      "description": {
-        "zh-CN": "按从上到下顺序匹配，命中第一条生效；支持按不同限额、剩余/已用阈值自定义胶囊颜色，清空则保持默认中性色",
-        "zh-TW": "依由上到下順序匹配，命中第一條生效；支援依不同限額、剩餘/已用閾值自訂膠囊顏色，清空則維持預設中性色",
-        "en": "Evaluated top-to-bottom (first match wins); customize capsule color by target limit and remaining/used threshold",
-        "ja": "上から順に評価され最初に一致したルールが適用されます。対象枠と残り/使用済み閾値でカプセル色をカスタマイズできます",
-        "ko": "위에서 아래 순서로 평가되며 첫 번째 일치 규칙이 적용됩니다. 대상 한도와 남은/사용량 임계값으로 캡슐 색상을 지정합니다",
-        "es": "Evaluadas de arriba a abajo (gana la primera coincidencia); personaliza el color según límite y umbral restante/usado",
-        "pt": "Avaliadas de cima para baixo (primeira correspondência vence); personalize a cor por limite e limiar restante/usado",
-        "fr": "Évaluées de haut en bas (la première correspondance s'applique) ; personnalisez la couleur selon la limite et le seuil restant/utilisé",
-        "ru": "Проверяются сверху вниз (срабатывает первое совпадение); настройте цвет капсулы по лимиту и порогу остатка/расхода",
-        "it": "Valutate dall'alto in basso (vince la prima corrispondenza); personalizza il colore in base al limite e alla soglia"
-      },
       "itemEditor": {
         "kind": "threshold-color-rule",
         "unit": "%",
-        "defaultRule": { "target": "any", "metric": "remaining<=", "threshold": 20, "color": "#ef4444" },
+        "defaultRule": {
+          "target": "any",
+          "metric": "remaining<=",
+          "threshold": 20,
+          "color": "#ef4444"
+        },
         "targets": [
           {
             "value": "any",
@@ -910,364 +575,13 @@
       }
     },
     {
-      "key": "enableModelVisibilityManager",
-      "type": "boolean",
-      "default": true,
-      "group": {
-        "zh-CN": "模型与快捷键",
-        "zh-TW": "模型與快捷鍵",
-        "en": "Models & Shortcuts",
-        "ja": "モデルとショートカット",
-        "ko": "모델 및 단축키",
-        "es": "Modelos y atajos",
-        "pt": "Modelos e atalhos",
-        "fr": "Modèles et raccourcis",
-        "ru": "Модели и горячие клавиши",
-        "it": "Modelli e scorciatoie"
-      },
-      "label": {
-        "zh-CN": "原生模型列表 Show / Hide 管理",
-        "zh-TW": "原生模型列表 Show / Hide 管理",
-        "en": "Native model list Show / Hide manager",
-        "ja": "ネイティブモデル一覧の Show / Hide 管理",
-        "ko": "기본 모델 목록 Show / Hide 관리",
-        "es": "Gestor Mostrar/Ocultar lista nativa de modelos",
-        "pt": "Gerenciador Mostrar/Ocultar lista nativa de modelos",
-        "fr": "Gestionnaire Afficher/Masquer la liste des modèles",
-        "ru": "Управление видимостью моделей (Show / Hide)",
-        "it": "Gestione Mostra/Nascondi lista modelli nativa"
-      },
-      "description": {
-        "zh-CN": "在原生模型下拉框标题栏注入设置齿轮，支持隐藏不常用模型（锁定当前激活模型）并自动折叠空分组",
-        "zh-TW": "在原生模型下拉框標題列注入設定齒輪，支援隱藏不常用模型（鎖定目前啟用模型）並自動摺疊空分組",
-        "en": "Inject a gear toggle into the native model dropdown header to show/hide models (locks active model) and collapse empty groups",
-        "ja": "ネイティブモデルドロップダウンのヘッダーに歯車アイコンを追加し、モデルの表示/非表示（選択中モデルはロック）と空グループの折りたたみに対応します",
-        "ko": "기본 모델 드롭다운 헤더에 설정 기어를 추가하여 모델 표시/숨김(활성 모델 잠금) 및 빈 그룹 자동 접기를 지원합니다",
-        "es": "Inyecta un engranaje en la lista de modelos para mostrar/ocultar modelos (bloquea el activo) y contraer grupos vacíos",
-        "pt": "Injeta uma engrenagem na lista de modelos para mostrar/ocultar modelos (bloqueia o ativo) e recolher grupos vazios",
-        "fr": "Ajoute un engrenage dans la liste des modèles pour afficher/masquer les modèles (verrouille l'actif) et replier les groupes vides",
-        "ru": "Добавляет шестерёнку в список моделей для скрытия неиспользуемых моделей (активная защищена) и сворачивания пустых групп",
-        "it": "Aggiunge un'icona ingranaggio nell'elenco modelli per mostrare/nascondere i modelli (blocca l'attivo) e comprimere i gruppi vuoti"
-      }
-    },
-    {
-      "key": "enableEffortQuickSwitch",
-      "type": "boolean",
-      "default": true,
-      "group": {
-        "zh-CN": "模型与快捷键",
-        "zh-TW": "模型與快捷鍵",
-        "en": "Models & Shortcuts",
-        "ja": "モデルとショートカット",
-        "ko": "모델 및 단축키",
-        "es": "Modelos y atajos",
-        "pt": "Modelos e atalhos",
-        "fr": "Modèles et raccourcis",
-        "ru": "Модели и горячие клавиши",
-        "it": "Modelli e scorciatoie"
-      },
-      "label": {
-        "zh-CN": "配额面板 Effort 思考档位速切",
-        "zh-TW": "配額面板 Effort 思考檔位速切",
-        "en": "Effort quick-switch in quota panel",
-        "ja": "クォータパネルの Effort 思考レベル切替",
-        "ko": "할당량 패널 Effort 추론 단계 빠른 전환",
-        "es": "Cambio rápido de Effort en el panel",
-        "pt": "Troca rápida de Effort no painel",
-        "fr": "Changement rapide d'Effort dans le panneau",
-        "ru": "Быстрое переключение Effort в панели квот",
-        "it": "Cambio rapido Effort nel pannello quota"
-      },
-      "description": {
-        "zh-CN": "在配额面板内提供当前模型 Effort 思考档位步进速切控件",
-        "zh-TW": "在配額面板內提供目前模型 Effort 思考檔位步進速切控制項",
-        "en": "Show Effort level stepper controls inside the quota popover panel",
-        "ja": "クォータポップオーバーパネル内に現在のモデルの Effort レベル切替コントロールを表示します",
-        "ko": "할당량 팝오버 패널 내에 현재 모델의 Effort 단계 조절 컨트롤을 표시합니다",
-        "es": "Muestra controles paso a paso del nivel Effort dentro del panel emergente de cuota",
-        "pt": "Exibe controles passo a passo do nível Effort dentro do painel suspenso de cota",
-        "fr": "Affiche les contrôles de niveau Effort dans le panneau contextuel de quota",
-        "ru": "Показывает кнопки переключения уровня Effort внутри всплывающей панели квот",
-        "it": "Mostra i controlli a scatti del livello Effort nel pannello popover della quota"
-      }
-    },
-    {
-      "key": "hiddenModels",
-      "type": "list",
-      "maxItems": 100,
-      "default": [],
-      "group": {
-        "zh-CN": "模型与快捷键",
-        "zh-TW": "模型與快捷鍵",
-        "en": "Models & Shortcuts",
-        "ja": "モデルとショートカット",
-        "ko": "모델 및 단축키",
-        "es": "Modelos y atajos",
-        "pt": "Modelos e atalhos",
-        "fr": "Modèles et raccourcis",
-        "ru": "Модели и горячие клавиши",
-        "it": "Modelli e scorciatoie"
-      },
-      "label": {
-        "zh-CN": "已隐藏模型列表",
-        "zh-TW": "已隱藏模型列表",
-        "en": "Hidden models",
-        "ja": "非表示モデル一覧",
-        "ko": "숨겨진 모델 목록",
-        "es": "Modelos ocultos",
-        "pt": "Modelos ocultos",
-        "fr": "Modèles masqués",
-        "ru": "Скрытые модели",
-        "it": "Modelli nascosti"
-      },
-      "description": {
-        "zh-CN": "跨重启持久化的隐藏模型 ID 列表；可通过原生下拉框 Show / Hide 齿轮或此处管理",
-        "zh-TW": "跨重啟持久化的隱藏模型 ID 列表；可透過原生下拉框 Show / Hide 齒輪或此處管理",
-        "en": "Persisted list of hidden model IDs; managed via the native dropdown Show / Hide gear or here",
-        "ja": "再起動後も保持される非表示モデル ID の一覧。ネイティブドロップダウンの歯車またはここで管理できます",
-        "ko": "재시작 후에도 유지되는 숨겨진 모델 ID 목록입니다. 기본 드롭다운 기어 또는 여기서 관리할 수 있습니다",
-        "es": "Lista persistente de IDs de modelos ocultos; gestionada desde el engranaje nativo o aquí",
-        "pt": "Lista persistente de IDs de modelos ocultos; gerenciada pela engrenagem nativa ou aqui",
-        "fr": "Liste persistante des IDs de modèles masqués ; gérée via l'engrenage natif ou ici",
-        "ru": "Сохраняемый список ID скрытых моделей; управляется через шестерёнку в списке моделей или здесь",
-        "it": "Elenco persistente degli ID dei modelli nascosti; gestibile tramite l'ingranaggio nativo o qui"
-      }
-    },
-    {
-      "key": "modelShortcuts",
-      "type": "list",
-      "maxItems": 50,
-      "default": [],
-      "group": {
-        "zh-CN": "模型与快捷键",
-        "zh-TW": "模型與快捷鍵",
-        "en": "Models & Shortcuts",
-        "ja": "モデルとショートカット",
-        "ko": "모델 및 단축키",
-        "es": "Modelos y atajos",
-        "pt": "Modelos e atalhos",
-        "fr": "Modèles et raccourcis",
-        "ru": "Модели и горячие клавиши",
-        "it": "Modelli e scorciatoie"
-      },
-      "label": {
-        "zh-CN": "模型与档位快捷键映射",
-        "zh-TW": "模型與檔位快捷鍵對應",
-        "en": "Model & effort shortcuts",
-        "ja": "モデルとレベルのショートカット割り当て",
-        "ko": "모델 및 단계 단축키 매핑",
-        "es": "Atajos de modelo y Effort",
-        "pt": "Atalhos de modelo e Effort",
-        "fr": "Raccourcis modèle et Effort",
-        "ru": "Горячие клавиши моделей и Effort",
-        "it": "Scorciatoie modello ed Effort"
-      },
-      "description": {
-        "zh-CN": "自定义快捷键列表（格式 action=Shortcut，如 modelNext=Alt+Shift+]），推荐在配额面板「快捷键」浮层中录制",
-        "zh-TW": "自訂快捷鍵列表（格式 action=Shortcut，如 modelNext=Alt+Shift+]），推薦在配額面板「快捷鍵」浮層中錄製",
-        "en": "Custom shortcut mappings (format action=Shortcut, e.g. modelNext=Alt+Shift+]); recommended to record via the Quota panel Shortcuts overlay",
-        "ja": "カスタムショートカット一覧（形式 action=Shortcut、例: modelNext=Alt+Shift+]）。クォータパネルの「ショートカット」オーバーレイでの記録を推奨",
-        "ko": "사용자 지정 단축키 목록(형식 action=Shortcut, 예: modelNext=Alt+Shift+]). 할당량 패널 '단축키' 오버레이에서 녹화하는 것을 권장합니다",
-        "es": "Lista de atajos personalizados (formato action=Shortcut, ej. modelNext=Alt+Shift+]); se recomienda grabar en el panel de atajos",
-        "pt": "Lista de atalhos personalizados (formato action=Shortcut, ex. modelNext=Alt+Shift+]); recomendado gravar no painel de atalhos",
-        "fr": "Liste des raccourcis personnalisés (format action=Shortcut, ex. modelNext=Alt+Shift+]) ; enregistrement recommandé dans le panneau Raccourcis",
-        "ru": "Пользовательские сочетания клавиш (формат action=Shortcut, напр. modelNext=Alt+Shift+]); рекомендуется задавать в окне горячих клавиш",
-        "it": "Elenco scorciatoie personalizzate (formato action=Shortcut, es. modelNext=Alt+Shift+]); consigliato registrare dal pannello Scorciatoie"
-      }
-    },
-    {
-      "key": "showAllVaultAccounts",
-      "type": "boolean",
-      "default": true,
-      "group": {
-        "zh-CN": "多账号配额",
-        "zh-TW": "多帳號配額",
-        "en": "Multi-Account Quota",
-        "ja": "マルチアカウントクォータ",
-        "ko": "다중 계정 할당량",
-        "es": "Cuota multicuenta",
-        "pt": "Cota multiconta",
-        "fr": "Quota multicompte",
-        "ru": "Квота нескольких аккаунтов",
-        "it": "Quota multi-account"
-      },
-      "label": {
-        "zh-CN": "展示全部 Vault 账号配额",
-        "zh-TW": "顯示全部 Vault 帳號配額",
-        "en": "Show all Vault accounts",
-        "ja": "すべての Vault アカウントを表示",
-        "ko": "모든 Vault 계정 표시",
-        "es": "Mostrar todas las cuentas Vault",
-        "pt": "Mostrar todas as contas Vault",
-        "fr": "Afficher tous les comptes Vault",
-        "ru": "Показывать все аккаунты Vault",
-        "it": "Mostra tutti gli account Vault"
-      },
-      "description": {
-        "zh-CN": "软消费 community.accounts 账号列表，在配额面板、PWA 与 PC Web 同步展示多账号配额状态",
-        "zh-TW": "軟消費 community.accounts 帳號列表，在配額面板、PWA 與 PC Web 同步顯示多帳號配額狀態",
-        "en": "Soft-consume community.accounts to display quota status for all saved accounts in the panel, PWA, and PC Web",
-        "ja": "community.accounts のアカウント一覧を参照し、パネル・PWA・PC Web に全アカウントのクォータを表示します",
-        "ko": "community.accounts 계정 목록을 참조하여 패널, PWA 및 PC Web에 모든 계정의 할당량 상태를 표시합니다",
-        "es": "Usa community.accounts para mostrar el estado de cuota de todas las cuentas guardadas en el panel, PWA y PC Web",
-        "pt": "Consome community.accounts para exibir o status de cota de todas as contas salvas no painel, PWA e PC Web",
-        "fr": "Utilise community.accounts pour afficher le quota de tous les comptes enregistrés dans le panneau, PWA et PC Web",
-        "ru": "Использует community.accounts для отображения квот всех сохранённых аккаунтов в панели, PWA и PC Web",
-        "it": "Usa community.accounts per mostrare lo stato delle quote di tutti gli account salvati nel pannello, PWA e PC Web"
-      }
-    },
-    {
-      "key": "cliProfileRoots",
-      "type": "string",
-      "default": "~/.agy-profiles",
-      "browse": {
-        "command": "quota.browse-cli-profile-root",
-        "label": {
-          "zh-CN": "浏览选择",
-          "zh-TW": "瀏覽選擇",
-          "en": "Browse",
-          "ja": "参照",
-          "ko": "찾아보기",
-          "es": "Examinar",
-          "pt": "Procurar",
-          "fr": "Parcourir",
-          "ru": "Обзор",
-          "it": "Sfoglia"
-        }
-      },
-      "group": {
-        "zh-CN": "多账号配额",
-        "zh-TW": "多帳號配額",
-        "en": "Multi-Account Quota",
-        "ja": "マルチアカウントクォータ",
-        "ko": "다중 계정 할당량",
-        "es": "Cuota multicuenta",
-        "pt": "Cota multiconta",
-        "fr": "Quota multicompte",
-        "ru": "Квота нескольких аккаунтов",
-        "it": "Quota multi-account"
-      },
-      "label": {
-        "zh-CN": "隔离 CLI Profile 扫描目录",
-        "zh-TW": "隔離 CLI Profile 掃描目錄",
-        "en": "Isolated CLI profile root directories",
-        "ja": "分離 CLI プロファイル検索ディレクトリ",
-        "ko": "격리된 CLI 프로필 검색 디렉터리",
-        "es": "Directorios raíz de perfiles CLI aislados",
-        "pt": "Diretórios raiz de perfis CLI isolados",
-        "fr": "Répertoires racines de profils CLI isolés",
-        "ru": "Корневые каталоги изолированных CLI-профилей",
-        "it": "Directory radice profili CLI isolati"
-      },
-      "description": {
-        "zh-CN": "用于发现独立 HOME 登录态（.gemini/antigravity-cli/antigravity-oauth-token）的目录，多个目录可用逗号分隔",
-        "zh-TW": "用於探索獨立 HOME 登入態（.gemini/antigravity-cli/antigravity-oauth-token）的目錄，多個目錄可用逗號分隔",
-        "en": "Directories scanned for isolated HOME CLI credentials (.gemini/antigravity-cli/antigravity-oauth-token), comma-separated",
-        "ja": "独立した HOME 認証状態（.gemini/antigravity-cli/antigravity-oauth-token）を検出するディレクトリ（カンマ区切り可）",
-        "ko": "독립 HOME 인증(.gemini/antigravity-cli/antigravity-oauth-token)을 검색할 디렉터리(쉼표로 구분)",
-        "es": "Directorios escaneados para credenciales HOME aisladas (.gemini/antigravity-cli/antigravity-oauth-token), separados por comas",
-        "pt": "Diretórios verificados para credenciais HOME isoladas (.gemini/antigravity-cli/antigravity-oauth-token), separados por vírgula",
-        "fr": "Répertoires analysés pour les identifiants HOME isolés (.gemini/antigravity-cli/antigravity-oauth-token), séparés par des virgules",
-        "ru": "Каталоги для поиска изолированных профилей HOME (.gemini/antigravity-cli/antigravity-oauth-token), через запятую",
-        "it": "Directory esaminate per credenziali HOME isolate (.gemini/antigravity-cli/antigravity-oauth-token), separate da virgola"
-      }
-    },
-    {
-      "key": "inactiveAccountRefreshMode",
-      "type": "enum",
-      "default": "on_open",
-      "options": [
-        {
-          "value": "on_open",
-          "label": {
-            "zh-CN": "打开面板时按需刷新（推荐）",
-            "zh-TW": "開啟面板時按需重新整理（推薦）",
-            "en": "On panel open (Recommended)",
-            "ja": "パネルを開いた時に更新（推奨）",
-            "ko": "패널 열 때 새로고침(권장)",
-            "es": "Al abrir el panel (Recomendado)",
-            "pt": "Ao abrir o painel (Recomendado)",
-            "fr": "À l'ouverture du panneau (Recommandé)",
-            "ru": "При открытии панели (рекомендуется)",
-            "it": "All'apertura del pannello (Consigliato)"
-          }
-        },
-        {
-          "value": "manual",
-          "label": {
-            "zh-CN": "仅手动点击刷新",
-            "zh-TW": "僅手動點擊重新整理",
-            "en": "Manual refresh only",
-            "ja": "手動更新のみ",
-            "ko": "수동 새로고침만 사용",
-            "es": "Solo actualización manual",
-            "pt": "Apenas atualização manual",
-            "fr": "Actualisation manuelle uniquement",
-            "ru": "Только вручную",
-            "it": "Solo aggiornamento manuale"
-          }
-        },
-        {
-          "value": "low_freq",
-          "label": {
-            "zh-CN": "低频后台刷新",
-            "zh-TW": "低頻背景重新整理",
-            "en": "Low-frequency background refresh",
-            "ja": "低頻度バックグラウンド更新",
-            "ko": "저빈도 백그라운드 새로고침",
-            "es": "Actualización en segundo plano de baja frecuencia",
-            "pt": "Atualização em segundo plano de baixa frequência",
-            "fr": "Actualisation en arrière-plan à faible fréquence",
-            "ru": "Редкое фоновое обновление",
-            "it": "Aggiornamento in background a bassa frequenza"
-          }
-        }
-      ],
-      "group": {
-        "zh-CN": "多账号配额",
-        "zh-TW": "多帳號配額",
-        "en": "Multi-Account Quota",
-        "ja": "マルチアカウントクォータ",
-        "ko": "다중 계정 할당량",
-        "es": "Cuota multicuenta",
-        "pt": "Cota multiconta",
-        "fr": "Quota multicompte",
-        "ru": "Квота нескольких аккаунтов",
-        "it": "Quota multi-account"
-      },
-      "label": {
-        "zh-CN": "非活跃账号刷新策略",
-        "zh-TW": "非活躍帳號重新整理策略",
-        "en": "Inactive account refresh policy",
-        "ja": "非アクティブアカウントの更新ポリシー",
-        "ko": "비활성 계정 새로고침 정책",
-        "es": "Política de actualización de cuentas inactivas",
-        "pt": "Política de atualização de contas inativas",
-        "fr": "Politique d'actualisation des comptes inactifs",
-        "ru": "Политика обновления неактивных аккаунтов",
-        "it": "Criterio di aggiornamento account inattivi"
-      },
-      "description": {
-        "zh-CN": "控制已绑定隔离 CLI Profile 的非活跃账号拉取时机，默认按需拉取以避免高频轮询触发 429 限流",
-        "zh-TW": "控制已綁定隔離 CLI Profile 的非活躍帳號擷取時機，預設按需擷取以避免高頻輪詢觸發 429 限流",
-        "en": "Controls when inactive accounts with bound CLI profiles are queried; on-demand by default to avoid 429 rate limits",
-        "ja": "分離 CLI プロファイルに紐づいた非アクティブアカウントの取得タイミングを制御します（429 制限防止のため既定はオンデマンド）",
-        "ko": "분리된 CLI 프로필이 연결된 비활성 계정의 조회 시점을 제어합니다(429 제한 방지를 위해 기본값은 필요 시 조회)",
-        "es": "Controla cuándo se consultan las cuentas inactivas con perfil CLI vinculado; bajo demanda por defecto para evitar límites 429",
-        "pt": "Controla quando contas inativas com perfil CLI vinculado são consultadas; sob demanda por padrão para evitar limites 429",
-        "fr": "Contrôle quand les comptes inactifs liés à un profil CLI sont interrogés ; à la demande par défaut pour éviter les erreurs 429",
-        "ru": "Управляет временем опроса неактивных аккаунтов с привязанным CLI-профилем; по запросу по умолчанию для защиты от 429",
-        "it": "Controlla quando interrogare gli account inattivi con profilo CLI associato; su richiesta per impostazione predefinita per evitare limiti 429"
-      }
-    },
-    {
       "key": "enableQuotaAlerts",
       "type": "boolean",
       "default": true,
       "group": {
-        "zh-CN": "用量预警通知",
-        "zh-TW": "用量預警通知",
-        "en": "Quota Alert Notifications",
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
         "ja": "クォータ警告通知",
         "ko": "할당량 경고 알림",
         "es": "Alertas de cuota",
@@ -1277,9 +591,9 @@
         "it": "Avvisi quota"
       },
       "label": {
-        "zh-CN": "启用配额用量预警",
-        "zh-TW": "啟用配額用量預警",
-        "en": "Enable quota usage alerts",
+        "en": "Quota alerts",
+        "zh-CN": "用量预警",
+        "zh-TW": "用量预警",
         "ja": "クォータ使用量警告を有効化",
         "ko": "할당량 사용 경고 활성화",
         "es": "Activar alertas de uso de cuota",
@@ -1287,18 +601,6 @@
         "fr": "Activer les alertes de quota",
         "ru": "Включить оповещения о квотах",
         "it": "Abilita avvisi di utilizzo quota"
-      },
-      "description": {
-        "zh-CN": "剩余额度低于阈值或拼车占比过高时，向 PWA、PC Web 与伴侣宠物发送预警通知（同周期去重不刷屏）",
-        "zh-TW": "剩餘額度低於閾值或拼車佔比過高時，向 PWA、PC Web 與伴侶寵物發送預警通知（同週期去重不洗版）",
-        "en": "Notify PWA, PC Web, and Companion Pet when remaining quota drops below threshold (deduplicated per reset cycle)",
-        "ja": "残量がしきい値を下回った際に PWA・PC Web・ペットへ警告を通知します（リセット周期ごとに重複排除）",
-        "ko": "잔여 할당량이 임계값 미만일 때 PWA, PC Web 및 펫으로 알림을 보냅니다(초기화 주기당 중복 제거)",
-        "es": "Notifica a PWA, PC Web y Mascota cuando la cuota baja del umbral (sin duplicados por ciclo)",
-        "pt": "Notifica PWA, PC Web e Mascote quando a cota cai abaixo do limite (sem duplicatas por ciclo)",
-        "fr": "Notifie PWA, PC Web et Compagnon lorsque le quota passe sous le seuil (dédupliqué par cycle)",
-        "ru": "Уведомляет PWA, PC Web и питомца при снижении квоты ниже порога (без повторов за цикл)",
-        "it": "Notifica PWA, PC Web e Pet quando la quota scende sotto la soglia (deduplicato per ciclo)"
       }
     },
     {
@@ -1320,9 +622,9 @@
         "it": "%"
       },
       "group": {
-        "zh-CN": "用量预警通知",
-        "zh-TW": "用量預警通知",
-        "en": "Quota Alert Notifications",
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
         "ja": "クォータ警告通知",
         "ko": "할당량 경고 알림",
         "es": "Alertas de cuota",
@@ -1332,9 +634,9 @@
         "it": "Avvisi quota"
       },
       "label": {
-        "zh-CN": "警告阈值（剩余百分比 ≤）",
-        "zh-TW": "警告閾值（剩餘百分比 ≤）",
-        "en": "Warning threshold (remaining % ≤)",
+        "en": "Warn at ≤",
+        "zh-CN": "警告阈值",
+        "zh-TW": "警告阈值",
         "ja": "警告しきい値（残量 % ≤）",
         "ko": "경고 임계값(잔여 % ≤)",
         "es": "Umbral de advertencia (% restante ≤)",
@@ -1343,17 +645,9 @@
         "ru": "Порог предупреждения (остаток % ≤)",
         "it": "Soglia avviso (% rimanente ≤)"
       },
-      "description": {
-        "zh-CN": "剩余额度百分比小于等于该值时触发警告级别预警（默认 20%）",
-        "zh-TW": "剩餘額度百分比小於等於該值時觸發警告級別預警（預設 20%）",
-        "en": "Trigger a warning alert when remaining quota is at or below this percentage (default 20%)",
-        "ja": "残量パーセンテージがこの値以下のときに警告レベルを通知します（既定 20%）",
-        "ko": "잔여 할당량 비율이 이 값 이하일 때 경고 알림을 보냅니다(기본값 20%)",
-        "es": "Activa una alerta de advertencia cuando el porcentaje restante sea igual o inferior a este valor (20% por defecto)",
-        "pt": "Dispara um alerta de aviso quando a porcentagem restante for menor ou igual a este valor (padrão 20%)",
-        "fr": "Déclenche un avertissement lorsque le pourcentage restant est inférieur ou égal à cette valeur (20% par défaut)",
-        "ru": "Отправляет предупреждение, когда остаток квоты не превышает этот процент (по умолчанию 20%)",
-        "it": "Attiva un avviso quando la percentuale rimanente è inferiore o uguale a questo valore (predefinito 20%)"
+      "visibleWhen": {
+        "key": "enableQuotaAlerts",
+        "equals": true
       }
     },
     {
@@ -1375,9 +669,9 @@
         "it": "%"
       },
       "group": {
-        "zh-CN": "用量预警通知",
-        "zh-TW": "用量預警通知",
-        "en": "Quota Alert Notifications",
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
         "ja": "クォータ警告通知",
         "ko": "할당량 경고 알림",
         "es": "Alertas de cuota",
@@ -1387,9 +681,9 @@
         "it": "Avvisi quota"
       },
       "label": {
-        "zh-CN": "严重阈值（剩余百分比 ≤）",
-        "zh-TW": "嚴重閾值（剩餘百分比 ≤）",
-        "en": "Critical threshold (remaining % ≤)",
+        "en": "Critical at ≤",
+        "zh-CN": "严重阈值",
+        "zh-TW": "严重阈值",
         "ja": "重大しきい値（残量 % ≤）",
         "ko": "심각 임계값(잔여 % ≤)",
         "es": "Umbral crítico (% restante ≤)",
@@ -1398,58 +692,9 @@
         "ru": "Критический порог (остаток % ≤)",
         "it": "Soglia critica (% rimanente ≤)"
       },
-      "description": {
-        "zh-CN": "剩余额度百分比小于等于该值时触发严重级别预警（自动钳制为不超过警告阈值，默认 10%）",
-        "zh-TW": "剩餘額度百分比小於等於該值時觸發嚴重級別預警（自動限制為不超過警告閾值，預設 10%）",
-        "en": "Trigger a critical alert when remaining quota is at or below this percentage (clamped ≤ warning threshold, default 10%)",
-        "ja": "残量パーセンテージがこの値以下のときに重大警告を通知します（警告しきい値以下に制限、既定 10%）",
-        "ko": "잔여 할당량 비율이 이 값 이하일 때 심각 알림을 보냅니다(경고 임계값 이하로 제한, 기본값 10%)",
-        "es": "Activa una alerta crítica cuando el porcentaje restante sea igual o inferior a este valor (≤ umbral de advertencia, 10% por defecto)",
-        "pt": "Dispara um alerta crítico quando a porcentagem restante for menor ou igual a este valor (≤ limite de aviso, padrão 10%)",
-        "fr": "Déclenche une alerte critique lorsque le pourcentage restant est inférieur ou égal à cette valeur (≤ seuil d'avertissement, 10% par défaut)",
-        "ru": "Отправляет критическое оповещение при остатке не выше этого процента (≤ порога предупреждения, по умолчанию 10%)",
-        "it": "Attiva un avviso critico quando la percentuale rimanente è inferiore o uguale a questo valore (≤ soglia avviso, predefinito 10%)"
-      }
-    },
-    {
-      "key": "quotaAlertIncludeLocalShare",
-      "type": "boolean",
-      "default": true,
-      "group": {
-        "zh-CN": "用量预警通知",
-        "zh-TW": "用量預警通知",
-        "en": "Quota Alert Notifications",
-        "ja": "クォータ警告通知",
-        "ko": "할당량 경고 알림",
-        "es": "Alertas de cuota",
-        "pt": "Alertas de cota",
-        "fr": "Alertes de quota",
-        "ru": "Оповещения о квотах",
-        "it": "Avvisi quota"
-      },
-      "label": {
-        "zh-CN": "联动拼车本机占比预警",
-        "zh-TW": "聯動拼車本機佔比預警",
-        "en": "Include local share threshold alerts",
-        "ja": "ローカル共有割合の警告を連動",
-        "ko": "로컬 점유율 임계값 경고 연동",
-        "es": "Incluir alertas de cuota local compartida",
-        "pt": "Incluir alertas de uso local compartilhado",
-        "fr": "Inclure les alertes de part locale",
-        "ru": "Включить оповещения о доле локального расхода",
-        "it": "Includi avvisi quota locale condivisa"
-      },
-      "description": {
-        "zh-CN": "开启拼车估算后，当本机用量占比达到预警阈值时同步发送通知",
-        "zh-TW": "開啟拼車估算後，當本機用量佔比達到預警閾值時同步發送通知",
-        "en": "When local share tracking is enabled, notify if local usage share reaches the alert threshold",
-        "ja": "ローカル共有トラッキング有効時、本機の使用割合がしきい値に達すると通知します",
-        "ko": "로컬 점유율 추적이 켜진 경우 로컬 사용 비중이 임계값에 도달하면 알림을 보냅니다",
-        "es": "Con el seguimiento compartido activo, notifica si el uso local alcanza el umbral",
-        "pt": "Com o rastreamento compartilhado ativo, notifica se o uso local atingir o limite",
-        "fr": "Lorsque le suivi partagé est activé, notifie si l'usage local atteint le seuil",
-        "ru": "При включённом общем учёте уведомляет о достижении порога локального расхода",
-        "it": "Quando il monitoraggio condiviso è attivo, notifica se l'uso locale raggiunge la soglia"
+      "visibleWhen": {
+        "key": "enableQuotaAlerts",
+        "equals": true
       }
     },
     {
@@ -1457,9 +702,9 @@
       "type": "boolean",
       "default": true,
       "group": {
-        "zh-CN": "用量预警通知",
-        "zh-TW": "用量預警通知",
-        "en": "Quota Alert Notifications",
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
         "ja": "クォータ警告通知",
         "ko": "할당량 경고 알림",
         "es": "Alertas de cuota",
@@ -1469,9 +714,9 @@
         "it": "Avvisi quota"
       },
       "label": {
-        "zh-CN": "通知移动端 PWA",
-        "zh-TW": "通知行動端 PWA",
-        "en": "Notify Mobile PWA",
+        "en": "Notify mobile",
+        "zh-CN": "通知手机",
+        "zh-TW": "通知手机",
         "ja": "モバイル PWA に通知",
         "ko": "모바일 PWA 알림",
         "es": "Notificar a PWA móvil",
@@ -1480,17 +725,9 @@
         "ru": "Уведомлять мобильное PWA",
         "it": "Notifica PWA mobile"
       },
-      "description": {
-        "zh-CN": "允许向 Remote PWA 推送站内预警横幅与 Web Push 通知",
-        "zh-TW": "允許向 Remote PWA 推送站內預警橫幅與 Web Push 通知",
-        "en": "Send in-app alert banners and Web Push notifications to Remote PWA",
-        "ja": "Remote PWA へアプリ内警告バナーと Web Push 通知を送信します",
-        "ko": "Remote PWA로 인앱 경고 배너 및 Web Push 알림을 전송합니다",
-        "es": "Enviar avisos en la app y notificaciones Web Push a Remote PWA",
-        "pt": "Enviar avisos no app e notificações Web Push para o Remote PWA",
-        "fr": "Envoyer des bannières et notifications Web Push vers Remote PWA",
-        "ru": "Отправлять баннеры и Web Push-уведомления в Remote PWA",
-        "it": "Invia banner nell'app e notifiche Web Push a Remote PWA"
+      "visibleWhen": {
+        "key": "enableQuotaAlerts",
+        "equals": true
       }
     },
     {
@@ -1498,9 +735,9 @@
       "type": "boolean",
       "default": true,
       "group": {
-        "zh-CN": "用量预警通知",
-        "zh-TW": "用量預警通知",
-        "en": "Quota Alert Notifications",
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
         "ja": "クォータ警告通知",
         "ko": "할당량 경고 알림",
         "es": "Alertas de cuota",
@@ -1510,9 +747,9 @@
         "it": "Avvisi quota"
       },
       "label": {
-        "zh-CN": "通知 PC Web",
-        "zh-TW": "通知 PC Web",
-        "en": "Notify PC Web",
+        "en": "Notify web",
+        "zh-CN": "通知网页",
+        "zh-TW": "通知网页",
         "ja": "PC Web に通知",
         "ko": "PC Web 알림",
         "es": "Notificar a PC Web",
@@ -1521,17 +758,9 @@
         "ru": "Уведомлять PC Web",
         "it": "Notifica PC Web"
       },
-      "description": {
-        "zh-CN": "允许向 PC Web 推送前台 Toast 与后台浏览器系统通知",
-        "zh-TW": "允許向 PC Web 推送前台 Toast 與後台瀏覽器系統通知",
-        "en": "Send foreground Toast and background browser Notifications to PC Web",
-        "ja": "PC Web へフォアグラウンド Toast とバックグラウンドブラウザ通知を送信します",
-        "ko": "PC Web으로 포그라운드 Toast 및 백그라운드 브라우저 알림을 전송합니다",
-        "es": "Enviar Toast en primer plano y notificaciones del navegador en segundo plano a PC Web",
-        "pt": "Enviar Toast em primeiro plano e notificações do navegador em segundo plano para PC Web",
-        "fr": "Envoyer des Toast au premier plan et notifications navigateur en arrière-plan vers PC Web",
-        "ru": "Отправлять Toast на активной вкладке и браузерные уведомления в фоне для PC Web",
-        "it": "Invia Toast in primo piano e notifiche browser in background a PC Web"
+      "visibleWhen": {
+        "key": "enableQuotaAlerts",
+        "equals": true
       }
     },
     {
@@ -1539,9 +768,9 @@
       "type": "boolean",
       "default": true,
       "group": {
-        "zh-CN": "用量预警通知",
-        "zh-TW": "用量預警通知",
-        "en": "Quota Alert Notifications",
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
         "ja": "クォータ警告通知",
         "ko": "할당량 경고 알림",
         "es": "Alertas de cuota",
@@ -1551,9 +780,9 @@
         "it": "Avvisi quota"
       },
       "label": {
-        "zh-CN": "通知伴侣宠物",
-        "zh-TW": "通知伴侶寵物",
-        "en": "Notify Companion Pet",
+        "en": "Notify pet",
+        "zh-CN": "通知桌宠",
+        "zh-TW": "通知桌宠",
         "ja": "コンパニオンペットに通知",
         "ko": "컴패니언 펫 알림",
         "es": "Notificar a la Mascota",
@@ -1562,18 +791,138 @@
         "ru": "Уведомлять питомца",
         "it": "Notifica il Pet"
       },
-      "description": {
-        "zh-CN": "允许桌面置顶宠与 PC-Web 悬浮宠弹出配额预警气泡",
-        "zh-TW": "允許桌面置頂寵與 PC-Web 懸浮寵彈出配額預警氣泡",
-        "en": "Show quota alert bubbles on Desktop and PC-Web Companion Pet",
-        "ja": "デスクトップおよび PC-Web コンパニオンペットに警告バブルを表示します",
-        "ko": "데스크톱 및 PC-Web 컴패니언 펫에 할당량 경고 말풍선을 표시합니다",
-        "es": "Mostrar burbujas de alerta de cuota en la Mascota de escritorio y Web",
-        "pt": "Exibir balões de alerta de cota no Mascote de desktop e Web",
-        "fr": "Afficher les bulles d'alerte de quota sur le Compagnon bureau et Web",
-        "ru": "Показывать пузыри оповещений о квоте на настольном и веб-питомце",
-        "it": "Mostra fumetti di avviso quota sul Pet desktop e Web"
+      "visibleWhen": {
+        "key": "enableQuotaAlerts",
+        "equals": true
       }
+    },
+    {
+      "key": "showAllVaultAccounts",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
+        "ja": "マルチアカウントクォータ",
+        "ko": "다중 계정 할당량",
+        "es": "Cuota multicuenta",
+        "pt": "Cota multiconta",
+        "fr": "Quota multicompte",
+        "ru": "Квота нескольких аккаунтов",
+        "it": "Quota multi-account"
+      },
+      "label": {
+        "en": "Multi-account quota",
+        "zh-CN": "多账号配额",
+        "zh-TW": "多账号配额",
+        "ja": "すべての Vault アカウントを表示",
+        "ko": "모든 Vault 계정 표시",
+        "es": "Mostrar todas las cuentas Vault",
+        "pt": "Mostrar todas as contas Vault",
+        "fr": "Afficher tous les comptes Vault",
+        "ru": "Показывать все аккаунты Vault",
+        "it": "Mostra tutti gli account Vault"
+      }
+    },
+    {
+      "key": "enableLocalQuotaShare",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
+        "ja": "ローカルクォータ占有率",
+        "ko": "로컬 할당량 점유율",
+        "es": "Cuota local compartida",
+        "pt": "Parcela de cota local",
+        "fr": "Part de quota locale",
+        "ru": "Локальная доля квоты",
+        "it": "Quota locale condivisa"
+      },
+      "label": {
+        "en": "Shared-seat tracking",
+        "zh-CN": "拼车占比统计",
+        "zh-TW": "拼车占比统计",
+        "ja": "ローカル周期クォータ占有率の追跡を有効化",
+        "ko": "로컬 주기 할당량 점유율 추적 사용",
+        "es": "Activar seguimiento de cuota local del ciclo",
+        "pt": "Ativar rastreamento da parcela local do ciclo",
+        "fr": "Activer le suivi de la part locale du cycle",
+        "ru": "Включить отслеживание локальной доли цикла",
+        "it": "Abilita tracciamento quota locale del ciclo"
+      }
+    },
+    {
+      "key": "localShareAlertThreshold",
+      "type": "number",
+      "min": 1,
+      "max": 100,
+      "default": 50,
+      "group": {
+        "en": "Alerts & Accounts",
+        "zh-CN": "预警与账号",
+        "zh-TW": "预警与账号",
+        "ja": "ローカルクォータ占有率",
+        "ko": "로컬 할당량 점유율",
+        "es": "Cuota local compartida",
+        "pt": "Parcela de cota local",
+        "fr": "Part de quota locale",
+        "ru": "Локальная доля квоты",
+        "it": "Quota locale condivisa"
+      },
+      "unit": {
+        "zh-CN": "%",
+        "zh-TW": "%",
+        "en": "%",
+        "ja": "%",
+        "ko": "%",
+        "es": "%",
+        "pt": "%",
+        "fr": "%",
+        "ru": "%",
+        "it": "%"
+      },
+      "placeholder": "50",
+      "label": {
+        "en": "Seat alert threshold",
+        "zh-CN": "拼车预警阈值",
+        "zh-TW": "拼车预警阈值",
+        "ja": "ローカル占有率アラート閾値",
+        "ko": "로컬 점유율 경고 임계값",
+        "es": "Umbral de alerta de cuota local",
+        "pt": "Limite de alerta da parcela local",
+        "fr": "Seuil d'alerte de part locale",
+        "ru": "Порог предупреждения локальной доли",
+        "it": "Soglia avviso quota locale"
+      },
+      "visibleWhen": {
+        "key": "enableLocalQuotaShare",
+        "equals": true
+      }
+    },
+    {
+      "key": "quotaAlertIncludeLocalShare",
+      "type": "boolean",
+      "default": true,
+      "label": {
+        "en": "Alert on seat share",
+        "zh-CN": "同步拼车预警",
+        "zh-TW": "同步拼车预警",
+        "ja": "ローカル共有割合の警告を連動",
+        "ko": "로컬 점유율 임계값 경고 연동",
+        "es": "Incluir alertas de cuota local compartida",
+        "pt": "Incluir alertas de uso local compartilhado",
+        "fr": "Inclure les alertes de part locale",
+        "ru": "Включить оповещения о доле локального расхода",
+        "it": "Includi avvisi quota locale condivisa"
+      },
+      "visibleWhen": {
+        "key": "enableLocalQuotaShare",
+        "equals": true
+      },
+      "advanced": true
     }
   ]
 }

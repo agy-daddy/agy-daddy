@@ -1397,7 +1397,7 @@
   "host.settingsPage.advancedTitle": "Avancé et maintenance (Recharger · Miroir · Jeton · Chemin · Diagnostic)",
   "perm.approvedWritePaths": "Dossiers workspace autorisés en écriture : {list}",
   "host.fsGrants.sectionTitle": "Accès lecture/écriture au workspace",
-  "host.fsGrants.desc": "Ce plugin s’exécute dans un worker isolé et ne peut écrire par défaut que dans son propre répertoire de données. Accordez ou révoquez ici l’accès lecture/écriture aux dossiers du workspace ; le plugin sera rechargé automatiquement.",
+  "host.fsGrants.desc": "Gérez les dossiers de projet locaux accessibles par cette extension.",
   "host.fsGrants.empty": "Aucun dossier de workspace autorisé pour le moment",
   "host.fsGrants.placeholder": "Saisir ou sélectionner un dossier de workspace...",
   "host.fsGrants.browseTip": "Sélectionner un dossier de workspace à autoriser",
@@ -1458,5 +1458,8 @@
   "host.fsGrants.previewSummary": "{granted} autorisés / {total} espaces ({shown} affichés)",
   "host.fsGrants.allWorkspacesTitle": "Tous les espaces ({count})",
   "host.fsGrants.backToPlugin": "Retour à {name}",
-  "host.fsGrants.levelReadOnlyToast": "Passé en lecture seule : {path}"
+  "host.fsGrants.levelReadOnlyToast": "Passé en lecture seule : {path}",
+  "host.detail.advancedTitle": "Avancé",
+  "host.detail.introMore": "Détails",
+  "host.detail.introCollapse": "Masquer"
 }

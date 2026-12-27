@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "上下文与实时速度",
-    "en": "Context & Live Speed"
+    "zh-CN": "上下文与速度",
+    "zh-TW": "上下文與速度",
+    "en": "Context & Speed",
+    "ja": "コンテキストと速度",
+    "ko": "컨텍스트 및 속도",
+    "es": "Contexto y velocidad",
+    "pt": "Contexto e velocidade",
+    "fr": "Contexte et vitesse",
+    "ru": "Контекст и скорость",
+    "it": "Contesto e velocità"
   },
   "description": {
-    "zh-CN": "实时监测当前对话的上下文窗口、累计 Token 与生成速度，支持在输入框下方或顶栏显示胶囊及详情浮窗",
-    "en": "Real-time monitor for current conversation context window, token usage, and generation speed with capsule and detail popover"
+    "zh-CN": "实时上下文与生成速度",
+    "en": "Live context & speed"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -109,5 +117,9 @@
       ]
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "实时监测当前对话的上下文窗口、累计 Token 与生成速度，支持在输入框下方或顶栏显示胶囊及详情浮窗",
+    "en": "Real-time monitor for current conversation context window, token usage, and generation speed with capsule and detail popover"
   }
 }

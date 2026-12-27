@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "免重启网络代理网关",
-    "en": "Hot-Switch Proxy Gateway"
+    "zh-CN": "网络代理",
+    "zh-TW": "網路代理",
+    "en": "Network Proxy",
+    "ja": "ネットワークプロキシ",
+    "ko": "네트워크 프록시",
+    "es": "Proxy de red",
+    "pt": "Proxy de rede",
+    "fr": "Proxy réseau",
+    "ru": "Сетевой прокси",
+    "it": "Proxy di rete"
   },
   "description": {
-    "zh-CN": "（弃用观察期，默认关闭）本地代理网关；Antigravity v2.39+ 系统代理用户建议停用并重启释放 18766，仅保留无 TUN 单应用分流 / SOCKS5 热切换 / Linux",
-    "en": "(Deprecated observation, disabled by default) Local proxy gateway; Antigravity v2.39+ OS proxy users should disable & restart to free 18766—keep only for no-TUN routing, SOCKS5 hot-switch, or Linux"
+    "zh-CN": "本地网络代理网关",
+    "en": "Local proxy gateway"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -63,5 +71,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "（弃用观察期，默认关闭）本地代理网关；Antigravity v2.39+ 系统代理用户建议停用并重启释放 18766，仅保留无 TUN 单应用分流 / SOCKS5 热切换 / Linux",
+    "en": "(Deprecated observation, disabled by default) Local proxy gateway; Antigravity v2.39+ OS proxy users should disable & restart to free 18766—keep only for no-TUN routing, SOCKS5 hot-switch, or Linux"
   }
 }

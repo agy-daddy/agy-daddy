@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "对话栏增强",
-    "en": "Chat Navigation & Editor"
+    "zh-CN": "对话增强",
+    "zh-TW": "對話增強",
+    "en": "Chat Tools",
+    "ja": "チャットツール",
+    "ko": "채팅 도구",
+    "es": "Herramientas de chat",
+    "pt": "Ferramentas de chat",
+    "fr": "Outils de discussion",
+    "ru": "Инструменты чата",
+    "it": "Strumenti chat"
   },
   "description": {
-    "zh-CN": "对话大纲与轮次导航、代码块折叠、全文检索、多格式导出及批量会话管理",
-    "en": "Conversation outline & navigation, code block folding, full-text search, multi-format export, and batch session management"
+    "zh-CN": "对话大纲、折叠与导出",
+    "en": "Chat outline, fold & export"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -198,5 +206,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "对话大纲与轮次导航、代码块折叠、全文检索、多格式导出及批量会话管理",
+    "en": "Conversation outline & navigation, code block folding, full-text search, multi-format export, and batch session management"
   }
 }

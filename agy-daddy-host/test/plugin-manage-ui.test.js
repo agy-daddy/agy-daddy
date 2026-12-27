@@ -424,8 +424,12 @@ test('原生扩展插件详情页：可配置注入开关、Rules 备份撤回�
       assert.ok(detailBtn);
       detailBtn.click();
 
-      // 1. 详情页渲染原生扩展注入开关与 Rules 撤回按钮
+      // 1. 详情页默认折叠原生扩展注入开关，展开后可操作开关与 Rules 撤回按钮
       assert.ok(shadow.querySelector('#agy-native-injection-card'));
+      assert.equal(shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]'), null);
+      const nativeToggleBtn = shadow.querySelector('#agy-native-injection-toggle');
+      assert.ok(nativeToggleBtn);
+      nativeToggleBtn.click();
       const skillsToggle = shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]');
       assert.ok(skillsToggle);
       assert.equal(skillsToggle.checked, true);

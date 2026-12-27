@@ -705,7 +705,7 @@ test('Official 源：按 TTL 在线拉取远端 agy-daddy-registry/registry.json
 
   const proxyEntry = onlineSnap.catalog.find((p) => p.id === 'agy-daddy.proxy');
   assert.equal(proxyEntry.version, '1.2.1');
-  assert.equal(proxyEntry.displayName, '免重启网络代理网关', 'Missing name in remote entry should inherit from bundled fallback');
+  assert.equal(proxyEntry.displayName, '网络代理', 'Missing name in remote entry should inherit from bundled fallback');
 
   // 4. TTL 命中：再次非强制刷新不发网络请求
   const reqCountAfterOnline = requests.length;

@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "高危操作审批中心",
-    "en": "High-Risk Approvals Center"
+    "zh-CN": "操作审批",
+    "zh-TW": "操作審批",
+    "en": "Action Approvals",
+    "ja": "操作の承認",
+    "ko": "작업 승인",
+    "es": "Aprobación de acciones",
+    "pt": "Aprovação de ações",
+    "fr": "Validation d'actions",
+    "ru": "Подтверждение действий",
+    "it": "Approvazione azioni"
   },
   "description": {
-    "zh-CN": "桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列、Diff 联动与 RecoveryPoint 快照回滚",
-    "en": "Desktop high-risk operation approval center with differentiated cards, anti-misclick confirmation, multi-worktree queue, diff integration, and RecoveryPoint rollback"
+    "zh-CN": "高危操作确认与提醒",
+    "en": "High-risk action approvals"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -52,5 +60,9 @@
       "schema": "./settings.schema.json"
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列、Diff 联动与 RecoveryPoint 快照回滚",
+    "en": "Desktop high-risk operation approval center with differentiated cards, anti-misclick confirmation, multi-worktree queue, diff integration, and RecoveryPoint rollback"
   }
 }

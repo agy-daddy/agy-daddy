@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "全能文件检视台",
-    "en": "Omni File Viewer & Diff"
+    "zh-CN": "文件预览与对比",
+    "zh-TW": "檔案預覽與比對",
+    "en": "File Viewer & Diff",
+    "ja": "ファイル表示と差分",
+    "ko": "파일 뷰어 및 비교",
+    "es": "Visor de archivos y Diff",
+    "pt": "Visualizador e Diff",
+    "fr": "Visionneuse et Diff",
+    "ru": "Просмотр файлов и Diff",
+    "it": "Visualizzatore e Diff"
   },
   "description": {
-    "zh-CN": "大文件流式检视台与 Git 行内 Diff 审查交付：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放、字体样张预览与本地审查后快捷提交/推送/创建 PR",
-    "en": "Streaming Omni Viewer and Git inline diff review & delivery: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, font specimens, and quick Commit/Push/PR"
+    "zh-CN": "大文件预览与 Git 对比",
+    "en": "Large file viewer & diff"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -137,5 +145,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "大文件流式检视台与 Git 行内 Diff 审查交付：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放、字体样张预览与本地审查后快捷提交/推送/创建 PR",
+    "en": "Streaming Omni Viewer and Git inline diff review & delivery: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, font specimens, and quick Commit/Push/PR"
   }
 }

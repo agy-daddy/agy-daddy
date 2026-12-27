@@ -470,6 +470,7 @@ export const en: I18nMessages = {
   'schema.hide': 'Hide',
   'schema.show': 'Show',
   'schema.actionsTitle': 'Plugin Actions',
+  'schema.advancedTitle': "Advanced",
   'schema.saving': 'Saving...',
   'schema.saveSettings': 'Save Settings',
   'schema.savedSuccess': 'Settings saved',

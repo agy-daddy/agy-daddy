@@ -6,11 +6,19 @@
   "license": "MIT",
   "displayName": {
     "zh-CN": "远程访问",
-    "en": "Remote Access"
+    "zh-TW": "遠端存取",
+    "en": "Remote Access",
+    "ja": "リモートアクセス",
+    "ko": "원격 접속",
+    "es": "Acceso remoto",
+    "pt": "Acesso remoto",
+    "fr": "Accès à distance",
+    "ru": "Удалённый доступ",
+    "it": "Accesso remoto"
   },
   "description": {
-    "zh-CN": "18765 手机极速 PWA 服务、四通道/Cloudflare 隧道与顶栏扫码浮窗",
-    "en": "Mobile PWA console on port 18765 with multi-channel/Cloudflare tunnels and topbar QR pairing popover"
+    "zh-CN": "手机扫码远程访问",
+    "en": "Mobile remote access"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -144,5 +152,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "18765 手机极速 PWA 服务、四通道/Cloudflare 隧道与顶栏扫码浮窗",
+    "en": "Mobile PWA console on port 18765 with multi-channel/Cloudflare tunnels and topbar QR pairing popover"
   }
 }

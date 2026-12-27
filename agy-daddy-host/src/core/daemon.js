@@ -483,15 +483,21 @@ function resolvePluginSettingsWithDefaults(schema, rawValues = {}) {
   if (direct.ok) {
     return { ...direct.values };
   }
-  // 容错：磁盘存在个别脏字段时逐字段回退到 schema 默认值
+  // 容错：磁盘存在个别脏字段时逐字段回退到 schema 默认值，同时保留非 schema 内部键
   const fallback = {};
+  const schemaKeys = new Set();
   for (const field of schema.fields) {
+    schemaKeys.add(field.key);
     const single = validateSettingsValues({ fields: [field] }, { [field.key]: raw[field.key] });
     if (single.ok && field.key in single.values) {
       fallback[field.key] = single.values[field.key];
     } else if (field.default !== undefined) {
       fallback[field.key] = field.default;
     }
+  }
+  for (const [k, v] of Object.entries(raw)) {
+    if (schemaKeys.has(k) || v === undefined) continue;
+    fallback[k] = v;
   }
   return fallback;
 }
@@ -3855,6 +3861,7 @@ class AgyDaddyDaemon extends EventEmitter {
         id: item.id,
         displayName: item.displayName,
         description: item.description,
+        detailDescription: item.detailDescription || '',
         version: item.version,
         trustLevel: item.trustLevel,
         enabled: item.enabled !== false,
@@ -3933,6 +3940,7 @@ class AgyDaddyDaemon extends EventEmitter {
         id: rec.id,
         displayName: this.pickLocaleText(manifest?.displayName, rec.id),
         description: this.pickLocaleText(manifest?.description, ''),
+        detailDescription: this.pickLocaleText(manifest?.detailDescription, ''),
         version: rec.version || manifest?.version || '1.0.0',
         trustLevel: rec.trustLevel || activeEntry?.trustPolicy?.trustLevel || 'T2',
         badge: rec.badge || activeEntry?.trustPolicy?.badge || '未审核',
@@ -4005,6 +4013,7 @@ class AgyDaddyDaemon extends EventEmitter {
         id,
         displayName: this.pickLocaleText(entry.manifest?.displayName, id),
         description: this.pickLocaleText(entry.manifest?.description, ''),
+        detailDescription: this.pickLocaleText(entry.manifest?.detailDescription, ''),
         version: entry.manifest.version,
         trustLevel: entry.trustPolicy.trustLevel,
         badge: entry.trustPolicy.badge,

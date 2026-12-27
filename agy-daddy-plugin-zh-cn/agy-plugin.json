@@ -5,28 +5,28 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "客户端多语言",
-    "zh-TW": "用戶端多語言",
-    "ja": "クライアント多言語",
-    "ko": "클라이언트 다국어",
-    "es": "Localización multilingüe",
-    "pt": "Localização multilíngue",
-    "fr": "Localisation multilingue",
-    "ru": "Мультиязычная локализация",
-    "it": "Localizzazione multilingue",
-    "en": "Client Multi-Language Localization"
+    "zh-CN": "语言与翻译",
+    "zh-TW": "語言與翻譯",
+    "en": "Language & Translation",
+    "ja": "言語と翻訳",
+    "ko": "언어 및 번역",
+    "es": "Idioma y traducción",
+    "pt": "Idioma e tradução",
+    "fr": "Langue et traduction",
+    "ru": "Язык и перевод",
+    "it": "Lingua e traduzione"
   },
   "description": {
-    "zh-CN": "支持 10 种语言无重启切换与思考过程多模式翻译，提供双语对照显示",
-    "zh-TW": "10 語言介面全量詞典與正則翻譯（簡/繁/日/韓/西/葡/法/俄/義/英）、免重啟切換、思維鏈多模轉譯（含 Antigravity 內置模型）與雙語對照",
-    "ja": "10言語対応のUI辞書・正規表現ローカライズ、再起動不要の切替、Antigravity内蔵モデル含む思考プロセス多モード翻訳・対訳表示",
-    "ko": "10개 언어 UI 사전·정규식 현지화, 재시작 없는 전환, Antigravity 내장 모델 포함 사고 과정(CoT) 다중 모드 번역 및 대조 표시",
-    "es": "Localización de interfaz en 10 idiomas, cambio sin reiniciar y traducción CoT multimodo (incluido modelo integrado de Antigravity) bilingüe",
-    "pt": "Localização de interface em 10 idiomas, troca sem reiniciar e tradução CoT multimodo (incluindo modelo integrado Antigravity) bilíngue",
-    "fr": "Localisation d'interface en 10 langues, bascule sans redémarrage et traduction CoT multimode (modèle Antigravity intégré inclus) bilingue",
-    "ru": "Локализация интерфейса на 10 языках, переключение без перезапуска и многорежимный перевод CoT (включая встроенную модель Antigravity)",
-    "it": "Localizzazione interfaccia in 10 lingue, cambio senza riavvio e traduzione CoT multimodale (incluso modello integrato Antigravity) bilingue",
-    "en": "10-language UI localization with instant switching and bilingual Chain-of-Thought translation"
+    "zh-CN": "多语言界面与思考翻译",
+    "zh-TW": "多語言介面與思考翻譯",
+    "en": "Multi-language & translation",
+    "ja": "多言語UIと思考翻訳",
+    "ko": "다국어 UI 및 사고 번역",
+    "es": "Interfaz multilingüe y traducción",
+    "pt": "Interface multilíngue e tradução",
+    "fr": "Interface multilingue et traduction",
+    "ru": "Мультиязычный UI и перевод",
+    "it": "UI multilingue e traduzione"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -144,5 +144,17 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "en": "10-language UI localization with instant switching and bilingual Chain-of-Thought translation",
+    "zh-CN": "支持 10 种语言无重启切换与思考过程多模式翻译，提供双语对照显示",
+    "zh-TW": "10 語言介面全量詞典與正則翻譯（簡/繁/日/韓/西/葡/法/俄/義/英）、免重啟切換、思維鏈多模轉譯（含 Antigravity 內置模型）與雙語對照",
+    "ja": "10言語対応のUI辞書・正規表現ローカライズ、再起動不要の切替、Antigravity内蔵モデル含む思考プロセス多モード翻訳・対訳表示",
+    "ko": "10개 언어 UI 사전·정규식 현지화, 재시작 없는 전환, Antigravity 내장 모델 포함 사고 과정(CoT) 다중 모드 번역 및 대조 표시",
+    "es": "Localización de interfaz en 10 idiomas, cambio sin reiniciar y traducción CoT multimodo (incluido modelo integrado de Antigravity) bilingüe",
+    "pt": "Localização de interface em 10 idiomas, troca sem reiniciar e tradução CoT multimodo (incluindo modelo integrado Antigravity) bilíngue",
+    "fr": "Localisation d'interface en 10 langues, bascule sans redémarrage et traduction CoT multimode (modèle Antigravity intégré inclus) bilingue",
+    "ru": "Локализация интерфейса на 10 языках, переключение без перезапуска и многорежимный перевод CoT (включая встроенную модель Antigravity)",
+    "it": "Localizzazione interfaccia in 10 lingue, cambio senza riavvio e traduzione CoT multimodale (incluso modello integrato Antigravity) bilingue"
   }
 }

@@ -2872,13 +2872,7 @@ test('AGYD-248: 全部 8 项修饰键开关、零拦截透传、热更新同步�
     'enableSearchShiftEnterPrev'
   ];
   for (const key of modifierKeys) {
-    const field = schema.fields.find((f) => f.key === key);
-    assert.ok(field, `settings.schema.json missing ${key}`);
-    assert.equal(field.type, 'boolean');
-    assert.equal(field.default, true);
-    assert.deepEqual(field.group, { 'zh-CN': '快捷键与修饰键', en: 'Shortcuts & Modifier Keys' });
-    assert.ok(field.label?.['zh-CN'] && field.label?.en, `${key} must have bilingual label`);
-    assert.ok(field.description?.['zh-CN'] && field.description?.en, `${key} must have bilingual description`);
+    assert.equal(schema.fields.find((f) => f.key === key), undefined, `low-level modifier toggle ${key} should stay code-default only`);
     assert.ok(readme.includes(`\`${key}\``), `README.md must document ${key}`);
   }
 

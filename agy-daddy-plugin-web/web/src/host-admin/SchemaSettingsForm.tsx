@@ -169,6 +169,7 @@ export function SchemaSettingsForm({
   const [internalRunningActionId, setInternalRunningActionId] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackStatus, setFeedbackStatus] = useState<string | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   useEffect(() => {
     const initial = buildInitialDrafts(schema, values, secretState);
@@ -179,6 +180,7 @@ export function SchemaSettingsForm({
     setListInputs({});
     setFieldErrors({});
     setFeedbackError(null);
+    setAdvancedOpen(false);
   }, [pluginId, schema, values, secretState]);
 
   const isSaving = Boolean(externalSaving ?? internalSaving);
@@ -615,10 +617,12 @@ export function SchemaSettingsForm({
   };
 
   const fieldsList = (schema.fields || []).filter((f) => isFieldVisible(f, draft));
-  const hasGroups = fieldsList.some((f) => Boolean(localizeText(f.group, locale)));
+  const primaryFields = fieldsList.filter((f) => f.advanced !== true);
+  const advancedFields = fieldsList.filter((f) => f.advanced === true);
+  const hasGroups = primaryFields.some((f) => Boolean(localizeText(f.group, locale)));
   const groupedBuckets = hasGroups
     ? Array.from(
-        fieldsList
+        primaryFields
           .reduce((acc, field) => {
             const title = localizeText(field.group, locale);
             const key = title || '__default__';
@@ -655,8 +659,24 @@ export function SchemaSettingsForm({
                 bucket.fields.map(renderField)
               ),
             )
-          : fieldsList.map(renderField)}
+          : primaryFields.map(renderField)}
       </div>
+
+      {advancedFields.length > 0 && (
+        <div className={styles.advancedBox}>
+          <button
+            type="button"
+            className={styles.advancedToggle}
+            aria-expanded={advancedOpen || primaryFields.length === 0}
+            onClick={() => setAdvancedOpen((prev) => !prev)}
+          >
+            {advancedOpen || primaryFields.length === 0 ? '▾' : '▸'} {t('schema.advancedTitle')} ({advancedFields.length})
+          </button>
+          {(advancedOpen || primaryFields.length === 0) && (
+            <div className={styles.fields}>{advancedFields.map(renderField)}</div>
+          )}
+        </div>
+      )}
 
       {schema.actions && schema.actions.length > 0 && (
         <div className={styles.actionsSection}>

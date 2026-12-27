@@ -856,30 +856,25 @@ test('settings.schema.json removes redundant locale and tunnelHostname fields wh
   assert.equal(keys.includes('locale'), false);
   assert.equal(keys.includes('tunnelHostname'), false);
   assert.deepEqual(keys, [
-    'port', 'bindHost', 'loopback', 'lan', 'tailscale', 'bonjour', 'cloudflare',
-    'remotePermissionLevel', 'theme', 'colorTheme', 'drawerSpeed',
-    'allowedRoots', 'autoOpenBrowser', 'enableNotifications'
+    'autoOpenBrowser', 'theme', 'colorTheme', 'enableNotifications',
+    'lan', 'cloudflare', 'remotePermissionLevel',
+    'tailscale', 'allowedRoots'
   ]);
   const byKey = Object.fromEntries(schema.fields.map((f) => [f.key, f]));
-  assert.equal(byKey.port.default, 18767);
-  assert.equal(byKey.bindHost.default, 'auto');
-  assert.equal(byKey.loopback.default, true);
   assert.equal(byKey.lan.default, false);
   assert.equal(byKey.remotePermissionLevel.default, 'L0');
   assert.equal(byKey.enableNotifications.type, 'boolean');
   assert.equal(byKey.enableNotifications.default, false);
   assert.deepEqual(byKey.enableNotifications.group, {
-    'zh-CN': '通知与提醒',
-    en: 'Notifications & Alerts'
+    'zh-CN': '通用',
+    en: 'General'
   });
   assert.deepEqual(byKey.enableNotifications.label, {
-    'zh-CN': '浏览器系统通知',
-    en: 'Browser Notifications'
+    'zh-CN': '浏览器通知',
+    en: 'Browser notifications'
   });
-  assert.equal(typeof byKey.enableNotifications.description['zh-CN'], 'string');
-  assert.equal(typeof byKey.enableNotifications.description.en, 'string');
-  assert.match(byKey.cloudflare.description['zh-CN'], /远程访问/);
-  assert.match(byKey.cloudflare.description['zh-CN'], /\/pc\//);
+  assert.equal(byKey.enableNotifications.description, undefined);
+  assert.equal(byKey.cloudflare.description, undefined);
 });
 
 test('Artifact previewers: BUILTIN_ARTIFACT_PREVIEWERS, getArtifactPreviewers plugin discovery, and renderPluginArtifactPreview', async () => {

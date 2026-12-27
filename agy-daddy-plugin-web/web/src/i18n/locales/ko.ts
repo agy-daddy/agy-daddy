@@ -448,6 +448,7 @@ export const ko: I18nMessages = {
   'schema.hide': '숨기기',
   'schema.show': '표시',
   'schema.actionsTitle': '플러그인 작업',
+  'schema.advancedTitle': "고급 설정",
   'schema.saving': '저장 중...',
   'schema.saveSettings': '설정 저장',
   'schema.savedSuccess': '설정이 저장되었습니다',

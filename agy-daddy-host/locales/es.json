@@ -1397,7 +1397,7 @@
   "host.settingsPage.advancedTitle": "Avanzado y mantenimiento (Recargar · Espejo · Token · Ruta · Diagnóstico)",
   "perm.approvedWritePaths": "Rutas de escritura de workspace autorizadas: {list}",
   "host.fsGrants.sectionTitle": "Acceso de lectura/escritura al workspace",
-  "host.fsGrants.desc": "Este complemento se ejecuta en un proceso aislado y por defecto solo puede escribir en su propio directorio de datos. Concede o revoca aquí el acceso de lectura/escritura a carpetas del workspace; los cambios recargan el complemento.",
+  "host.fsGrants.desc": "Administra las carpetas de proyecto locales a las que puede acceder este complemento.",
   "host.fsGrants.empty": "Aún no hay directorios de workspace autorizados",
   "host.fsGrants.placeholder": "Introduce o selecciona una carpeta del workspace...",
   "host.fsGrants.browseTip": "Seleccionar una carpeta del workspace para autorizar",
@@ -1458,5 +1458,8 @@
   "host.fsGrants.previewSummary": "{granted} autorizados / {total} espacios (mostrando {shown})",
   "host.fsGrants.allWorkspacesTitle": "Todos los espacios ({count})",
   "host.fsGrants.backToPlugin": "Volver a {name}",
-  "host.fsGrants.levelReadOnlyToast": "Cambiado a solo lectura: {path}"
+  "host.fsGrants.levelReadOnlyToast": "Cambiado a solo lectura: {path}",
+  "host.detail.advancedTitle": "Avanzado",
+  "host.detail.introMore": "Detalles",
+  "host.detail.introCollapse": "Ocultar"
 }

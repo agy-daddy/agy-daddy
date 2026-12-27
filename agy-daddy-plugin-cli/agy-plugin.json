@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "CLI 终端启动器",
-    "en": "CLI Terminal Launcher"
+    "zh-CN": "终端启动器",
+    "zh-TW": "終端啟動器",
+    "en": "Terminal Launcher",
+    "ja": "ターミナル起動",
+    "ko": "터미널 런처",
+    "es": "Lanzador de terminal",
+    "pt": "Iniciador de terminal",
+    "fr": "Lanceur de terminal",
+    "ru": "Запуск терминала",
+    "it": "Avvio terminale"
   },
   "description": {
-    "zh-CN": "顶栏 CLI 胶囊与一键终端启动器，支持 Rex、WezTerm、tmux 及系统终端",
-    "en": "Topbar CLI capsule and one-click terminal launcher for Rex, WezTerm, tmux, and system shells"
+    "zh-CN": "一键启动终端与运行代码",
+    "en": "Launch terminal & run code"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -75,5 +83,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "顶栏 CLI 胶囊与一键终端启动器，支持 Rex、WezTerm、tmux 及系统终端",
+    "en": "Topbar CLI capsule and one-click terminal launcher for Rex, WezTerm, tmux, and system shells"
   }
 }

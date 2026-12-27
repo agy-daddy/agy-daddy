@@ -1397,7 +1397,7 @@
   "host.settingsPage.advancedTitle": "Avançado e manutenção (Recarregar · Espelho · Token · Caminho · Diagnóstico)",
   "perm.approvedWritePaths": "Caminhos de escrita do workspace autorizados: {list}",
   "host.fsGrants.sectionTitle": "Acesso de leitura/escrita ao workspace",
-  "host.fsGrants.desc": "Este plugin é executado em um worker isolado e por padrão só pode gravar no próprio diretório de dados. Conceda ou revogue aqui o acesso de leitura/escrita às pastas do workspace; as alterações recarregam o plugin automaticamente.",
+  "host.fsGrants.desc": "Gerencie as pastas de projeto locais que este plugin pode acessar.",
   "host.fsGrants.empty": "Nenhum diretório de workspace autorizado ainda",
   "host.fsGrants.placeholder": "Digite ou selecione o caminho de uma pasta do workspace...",
   "host.fsGrants.browseTip": "Selecionar uma pasta do workspace para autorizar",
@@ -1458,5 +1458,8 @@
   "host.fsGrants.previewSummary": "{granted} autorizados / {total} workspaces (mostrando {shown})",
   "host.fsGrants.allWorkspacesTitle": "Todos os workspaces ({count})",
   "host.fsGrants.backToPlugin": "Voltar para {name}",
-  "host.fsGrants.levelReadOnlyToast": "Alterado para somente leitura: {path}"
+  "host.fsGrants.levelReadOnlyToast": "Alterado para somente leitura: {path}",
+  "host.detail.advancedTitle": "Avançado",
+  "host.detail.introMore": "Detalhes",
+  "host.detail.introCollapse": "Ocultar"
 }

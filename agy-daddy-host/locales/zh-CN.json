@@ -1397,7 +1397,7 @@
   "host.settingsPage.advancedTitle": "高级与维护（重载 · 镜像 · 令牌 · 路径 · 诊断）",
   "perm.approvedWritePaths": "已授权读写工作区：{list}",
   "host.fsGrants.sectionTitle": "工作区读写授权",
-  "host.fsGrants.desc": "该插件运行于独立隔离进程中，默认仅可读写自身数据目录。可在此动态授权或撤销工作区目录的读写权限，变更后将自动热重载插件生效。",
+  "host.fsGrants.desc": "管理此插件可访问的本地项目文件夹。",
   "host.fsGrants.empty": "暂未授权任何工作区目录",
   "host.fsGrants.placeholder": "输入或选择工作区目录路径...",
   "host.fsGrants.browseTip": "选择要授权读写的工作区目录",
@@ -1458,5 +1458,8 @@
   "host.fsGrants.previewSummary": "已授权 {granted} / 共 {total} 个工作区（此处仅展示前 {shown} 个）",
   "host.fsGrants.allWorkspacesTitle": "全部工作区（{count}）",
   "host.fsGrants.backToPlugin": "返回 {name}",
-  "host.fsGrants.levelReadOnlyToast": "已切换为仅可读权限：{path}"
+  "host.fsGrants.levelReadOnlyToast": "已切换为仅可读权限：{path}",
+  "host.detail.advancedTitle": "高级设置",
+  "host.detail.introMore": "详情",
+  "host.detail.introCollapse": "收起"
 }

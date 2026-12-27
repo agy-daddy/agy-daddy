@@ -793,6 +793,9 @@
       diagnosticsExpanded: false,
       localInstallOpen: false,
       detailMoreOpen: false,
+      detailIntroOpen: false,
+      detailNativeOpen: false,
+      pluginAdvancedOpen: false,
       detailMenuOpen: false,
       advancedSettingsExpanded: false,
       notificationsExpandedChannelId: null,
@@ -995,6 +998,7 @@
         id,
         displayName: rawMeta.displayName !== undefined ? pickLocaleText(rawMeta.displayName, id) : (prev.displayName || id),
         description: rawMeta.description !== undefined ? pickLocaleText(rawMeta.description, '') : (prev.description || ''),
+        detailDescription: rawMeta.detailDescription !== undefined ? pickLocaleText(rawMeta.detailDescription, '') : (prev.detailDescription || ''),
         version: rawMeta.version || prev.version || '1.0.0',
         trustLevel: rawMeta.trustLevel || prev.trustLevel || (id.startsWith('agy-daddy.') ? 'T0' : (id.startsWith('community.') ? 'T1' : 'T2')),
         badge: rawMeta.badge || prev.badge || '',
@@ -7758,6 +7762,7 @@
           ...item,
           displayName: pickLocaleText(item.displayName, item.id),
           description: pickLocaleText(item.description, ''),
+          detailDescription: pickLocaleText(item.detailDescription ?? meta?.detailDescription, ''),
           settingsSchema: schema,
           settingsValues: values,
           approvedReadPaths: Array.isArray(item.approvedReadPaths) ? item.approvedReadPaths : (meta?.approvedReadPaths || []),
@@ -11825,6 +11830,9 @@
         const openDetail = () => {
           state.selectedPluginId = p.id;
           state.detailMoreOpen = false;
+          state.detailIntroOpen = false;
+          state.detailNativeOpen = false;
+          state.pluginAdvancedOpen = false;
           state.detailMenuOpen = false;
           state.focusPluginDiagnostics = null;
           state.manageConfirmUninstallId = null;
@@ -12626,6 +12634,9 @@
         state.selectedPluginId = null;
         state.fsGrantsAllViewPluginId = null;
         state.detailMoreOpen = false;
+        state.detailIntroOpen = false;
+        state.detailNativeOpen = false;
+        state.pluginAdvancedOpen = false;
         state.detailMenuOpen = false;
         state.focusPluginDiagnostics = null;
         state.manageConfirmUninstallId = null;
@@ -12813,11 +12824,51 @@
       titleEl.textContent = p.displayName || p.id;
       identity.appendChild(titleEl);
 
-      if (p.description) {
-        const descEl = doc.createElement('div');
-        descEl.className = 'ag-plugin-meta';
-        descEl.textContent = p.description;
-        identity.appendChild(descEl);
+      const detailIntroText = String(p.detailDescription || '').trim();
+      if (p.description || detailIntroText) {
+        const subRow = doc.createElement('div');
+        subRow.className = 'ag-sv-detail-subtitle-row';
+        if (p.description) {
+          const descEl = doc.createElement('span');
+          descEl.className = 'ag-plugin-meta';
+          descEl.textContent = p.description;
+          subRow.appendChild(descEl);
+        }
+        if (detailIntroText && detailIntroText !== p.description) {
+          const infoWrap = doc.createElement('span');
+          infoWrap.className = 'ag-detail-info-wrap';
+
+          const infoBtn = doc.createElement('button');
+          infoBtn.type = 'button';
+          infoBtn.id = 'agy-plugin-detail-info-btn';
+          infoBtn.className = 'ag-detail-info-trigger';
+          infoBtn.setAttribute('data-detail-info-toggle', p.id);
+          infoBtn.setAttribute('aria-expanded', state.detailIntroOpen ? 'true' : 'false');
+          infoBtn.setAttribute('title', detailIntroText);
+          infoBtn.textContent = state.detailIntroOpen ? t('host.detail.introCollapse') : t('host.detail.introMore');
+          infoBtn.addEventListener('click', () => {
+            state.detailIntroOpen = !state.detailIntroOpen;
+            renderSettingsBody();
+          });
+          infoWrap.appendChild(infoBtn);
+
+          if (!state.detailIntroOpen) {
+            const hoverTip = doc.createElement('div');
+            hoverTip.className = 'ag-detail-info-tooltip';
+            hoverTip.setAttribute('role', 'tooltip');
+            hoverTip.textContent = detailIntroText;
+            infoWrap.appendChild(hoverTip);
+          }
+          subRow.appendChild(infoWrap);
+        }
+        identity.appendChild(subRow);
+        if (detailIntroText && detailIntroText !== p.description && state.detailIntroOpen) {
+          const introCard = doc.createElement('div');
+          introCard.id = 'agy-plugin-detail-intro-card';
+          introCard.className = 'ag-detail-info-card';
+          introCard.textContent = detailIntroText;
+          identity.appendChild(introCard);
+        }
       }
       if (isPluginHubSkipped(p)) {
         const skipNoticeEl = doc.createElement('div');
@@ -13128,12 +13179,24 @@
       }
 
       const schema = p.settingsSchema;
-      const formSection = createSectionBlock(
-        schema?.title ? pickLocaleText(schema.title, t('host.settings.pluginConfig')) : t('host.settings.pluginConfig')
-      );
+      const formSection = doc.createElement('section');
+      formSection.className = 'ag-sv-section';
 
       const fields = Array.isArray(schema?.fields) ? schema.fields : [];
       const currentValues = getPluginSettings(p.id);
+      const currentRuntimePlatform = (() => {
+        try {
+          if (typeof process !== 'undefined' && typeof process.platform === 'string') return process.platform;
+        } catch {}
+        const plat = String(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || globalThis.navigator?.userAgent || '').toLowerCase();
+        if (plat.includes('win')) return 'win32';
+        if (plat.includes('mac') || plat.includes('darwin')) return 'darwin';
+        return 'linux';
+      })();
+      const isFieldForPlatform = (field) => {
+        if (!Array.isArray(field?.platforms) || field.platforms.length === 0) return true;
+        return field.platforms.includes(currentRuntimePlatform);
+      };
       const hostContextValues = {
         nativeI18nManaged: state.nativeI18n?.managed === true,
         nativeI18nEnabled: state.hostSettings.enableNativeI18n !== false
@@ -13152,6 +13215,7 @@
         return true;
       };
       const isFieldVisible = (field, values = {}) => {
+        if (!isFieldForPlatform(field)) return false;
         const vw = field?.visibleWhen;
         if (!vw) return true;
         if (Array.isArray(vw)) {
@@ -13809,11 +13873,6 @@
             fDesc.className = 'ag-sv-row-desc';
             fDesc.textContent = descText;
             fInfo.appendChild(fDesc);
-          } else if (labelText !== field.key) {
-            const fKey = doc.createElement('span');
-            fKey.className = 'ag-field-key';
-            fKey.textContent = field.key;
-            fInfo.appendChild(fKey);
           }
           fTop.appendChild(fInfo);
 
@@ -16655,24 +16714,28 @@
           return fRow;
         };
 
-        const hasGroups = visibleFields.some((f) => Boolean(f.group));
-        if (!hasGroups) {
-          const formCard = doc.createElement('div');
-          formCard.className = 'settings-card-box';
-          formCard.id = 'agy-plugin-detail-form';
-          for (const field of visibleFields) {
-            if (state.openComboboxKey === `${p.id}:${field.key}`) {
-              formCard.setAttribute('data-combobox-open', 'true');
+        const primaryFields = visibleFields.filter((f) => f.advanced !== true);
+        const advancedFields = visibleFields.filter((f) => f.advanced === true);
+
+        const renderFieldsBucket = (targetFields, containerId) => {
+          const hasGroups = targetFields.some((f) => Boolean(f.group));
+          if (!hasGroups) {
+            const formCard = doc.createElement('div');
+            formCard.className = 'settings-card-box';
+            if (containerId) formCard.id = containerId;
+            for (const field of targetFields) {
+              if (state.openComboboxKey === `${p.id}:${field.key}`) {
+                formCard.setAttribute('data-combobox-open', 'true');
+              }
+              formCard.appendChild(renderFieldRow(field));
             }
-            formCard.appendChild(renderFieldRow(field));
+            return formCard;
           }
-          formSection.appendChild(formCard);
-        } else {
           const formGroups = doc.createElement('div');
           formGroups.className = 'ag-sv-form-groups';
-          formGroups.id = 'agy-plugin-detail-form';
+          if (containerId) formGroups.id = containerId;
           const buckets = new Map();
-          for (const field of visibleFields) {
+          for (const field of targetFields) {
             const groupLabel = field.group ? pickLocaleText(field.group, '') : '';
             const key = groupLabel || '__default__';
             if (!buckets.has(key)) buckets.set(key, { title: groupLabel, fields: [] });
@@ -16698,10 +16761,52 @@
             block.appendChild(gCard);
             formGroups.appendChild(block);
           }
-          formSection.appendChild(formGroups);
+          return formGroups;
+        };
+
+        if (primaryFields.length > 0) {
+          formSection.appendChild(renderFieldsBucket(primaryFields, 'agy-plugin-detail-form'));
+        }
+        if (advancedFields.length > 0) {
+          const q = String(state.settingsSearchQuery || '').trim().toLowerCase();
+          const advSearchHit = Boolean(q && advancedFields.some((f) => {
+            const lbl = pickLocaleText(f.label, f.key).toLowerCase();
+            const dsc = pickLocaleText(f.description, '').toLowerCase();
+            return lbl.includes(q) || dsc.includes(q) || String(f.key || '').toLowerCase().includes(q);
+          }));
+          const isAdvOpen = Boolean(state.pluginAdvancedOpen || advSearchHit || primaryFields.length === 0);
+          const advCard = doc.createElement('div');
+          advCard.className = 'settings-card-box ag-disclosure';
+          advCard.id = primaryFields.length === 0 ? 'agy-plugin-detail-form' : 'agy-plugin-advanced-card';
+
+          const advTrigger = doc.createElement('button');
+          advTrigger.type = 'button';
+          advTrigger.id = 'agy-plugin-advanced-toggle';
+          advTrigger.className = 'ag-disclosure-trigger';
+          advTrigger.setAttribute('aria-expanded', isAdvOpen ? 'true' : 'false');
+          advTrigger.textContent = `${isAdvOpen ? '▾' : '▸'} ${t('host.detail.advancedTitle')} (${advancedFields.length})`;
+          advTrigger.addEventListener('click', () => {
+            state.pluginAdvancedOpen = !isAdvOpen;
+            renderSettingsBody();
+          });
+          advCard.appendChild(advTrigger);
+
+          if (isAdvOpen) {
+            const advBody = doc.createElement('div');
+            advBody.id = 'agy-plugin-advanced-body';
+            advBody.className = 'ag-disclosure-body ag-plugin-advanced-body';
+            for (const field of advancedFields) {
+              if (state.openComboboxKey === `${p.id}:${field.key}`) {
+                advCard.setAttribute('data-combobox-open', 'true');
+              }
+              advBody.appendChild(renderFieldRow(field));
+            }
+            advCard.appendChild(advBody);
+          }
+          formSection.appendChild(advCard);
         }
       }
-      if (formSection.children.length > 1) {
+      if (formSection.children.length > 0) {
         body.appendChild(formSection);
       }
 
@@ -16786,102 +16891,115 @@
         body.appendChild(actSection);
       }
 
-      // 5. 按需：原生能力紧凑开关区
+      // 5. 按需：原生能力默认折叠开关区
       if (p.hasNative || p.nativeInfo?.hasNative) {
         const nativeInfo = p.nativeInfo || {};
         const declared = nativeInfo.declared || {};
         const nativeCfg = nativeInfo.config || {};
         const rulesBackups = Array.isArray(nativeInfo.rulesBackups) ? nativeInfo.rulesBackups : [];
-        const nativeSection = createSectionBlock(t('host.native.sectionTitle'));
-        const nativeCard = doc.createElement('div');
-        nativeCard.className = 'settings-card-box';
-        nativeCard.id = 'agy-native-injection-card';
-
         const kindDefs = [
           { key: 'rules', title: t('host.native.rulesTitle') },
           { key: 'skills', title: t('host.native.skillsTitle') },
           { key: 'mcp', title: t('host.native.mcpTitle') },
           { key: 'hooks', title: t('host.native.hooksTitle') }
         ];
+        const activeKinds = kindDefs.filter((def) => Array.isArray(declared[def.key]) && declared[def.key].length > 0);
+        if (activeKinds.length > 0) {
+          const nativeCard = doc.createElement('div');
+          nativeCard.className = 'settings-card-box ag-disclosure';
+          nativeCard.id = 'agy-native-injection-card';
 
-        for (const def of kindDefs) {
-          const items = Array.isArray(declared[def.key]) ? declared[def.key] : [];
-          if (items.length === 0) continue;
-
-          const kRow = doc.createElement('div');
-          kRow.className = 'settings-pref-row';
-          const kInfo = doc.createElement('div');
-          kInfo.className = 'ag-sv-row-info';
-          const kTitle = doc.createElement('span');
-          kTitle.className = 'ag-sv-row-title';
-          kTitle.textContent = def.title;
-          const kDesc = doc.createElement('span');
-          kDesc.className = 'ag-sv-row-desc';
-          kDesc.textContent = items.join(', ');
-          kInfo.appendChild(kTitle);
-          kInfo.appendChild(kDesc);
-
-          const kActions = doc.createElement('div');
-          kActions.className = 'ag-plugin-actions';
-          if (def.key === 'rules' && rulesBackups.length > 0) {
-            const rbBtn = doc.createElement('button');
-            rbBtn.type = 'button';
-            rbBtn.className = 'ag-btn';
-            rbBtn.textContent = t('host.native.rollbackRulesBtn');
-            rbBtn.setAttribute('data-native-rules-rollback', p.id);
-            rbBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-            rbBtn.addEventListener('click', () => {
-              void runManageAction(p.id, t('host.native.rollingBackRules'), async () => {
-                const res = await hostBridgePost('/host/plugins/native/rules/rollback', { pluginId: p.id });
-                applyManagePayload(res);
-                state.manageToast = {
-                  tone: res?.ok ? 'info' : 'warn',
-                  spinning: false,
-                  text: res?.ok
-                    ? (res.existedBefore ? t('host.native.rulesRestored') : t('host.native.rulesRemoved'))
-                    : (res?.error || t('host.native.noRulesBackup'))
-                };
-              });
-            });
-            kActions.appendChild(rbBtn);
-          }
-
-          const kToggleWrap = doc.createElement('label');
-          kToggleWrap.className = 'ag-toggle-label';
-          const kToggle = doc.createElement('input');
-          kToggle.type = 'checkbox';
-          kToggle.checked = Boolean(nativeCfg[def.key]);
-          kToggle.disabled = Boolean(state.manageBusyId) || !hasBridge;
-          kToggle.setAttribute('data-native-toggle', `${p.id}:${def.key}`);
-          kToggle.setAttribute('aria-label', `${def.title} (${p.displayName || p.id})`);
-          kToggle.addEventListener('change', () => {
-            const want = Boolean(kToggle.checked);
-            void runManageAction(p.id, want ? t('host.native.enablingKind', { title: def.title }) : t('host.native.disablingKind', { title: def.title }), async () => {
-              const res = await hostBridgePost('/host/plugins/native/config', {
-                pluginId: p.id,
-                config: { [def.key]: want }
-              });
-              applyManagePayload(res);
-              const backupTip = (def.key === 'rules' && want && res?.nativeSync?.rulesBackup?.created)
-                ? t('host.native.backupCreated')
-                : '';
-              state.manageToast = {
-                tone: 'info',
-                spinning: false,
-                text: want ? t('host.native.enabledKind', { title: def.title, backup: backupTip }) : t('host.native.disabledKind', { title: def.title })
-              };
-            });
+          const nativeTrigger = doc.createElement('button');
+          nativeTrigger.type = 'button';
+          nativeTrigger.id = 'agy-native-injection-toggle';
+          nativeTrigger.className = 'ag-disclosure-trigger';
+          nativeTrigger.setAttribute('aria-expanded', state.detailNativeOpen ? 'true' : 'false');
+          nativeTrigger.textContent = `${state.detailNativeOpen ? '▾' : '▸'} ${t('host.native.sectionTitle')} (${activeKinds.length})`;
+          nativeTrigger.addEventListener('click', () => {
+            state.detailNativeOpen = !state.detailNativeOpen;
+            renderSettingsBody();
           });
-          kToggleWrap.appendChild(kToggle);
-          kActions.appendChild(kToggleWrap);
-          kRow.appendChild(kInfo);
-          kRow.appendChild(kActions);
-          nativeCard.appendChild(kRow);
-        }
+          nativeCard.appendChild(nativeTrigger);
 
-        if (nativeCard.children.length > 0) {
-          nativeSection.appendChild(nativeCard);
-          body.appendChild(nativeSection);
+          if (state.detailNativeOpen) {
+            const nativeBody = doc.createElement('div');
+            nativeBody.id = 'agy-native-injection-body';
+            nativeBody.className = 'ag-disclosure-body';
+            for (const def of activeKinds) {
+              const items = declared[def.key];
+              const kRow = doc.createElement('div');
+              kRow.className = 'settings-pref-row';
+              const kInfo = doc.createElement('div');
+              kInfo.className = 'ag-sv-row-info';
+              const kTitle = doc.createElement('span');
+              kTitle.className = 'ag-sv-row-title';
+              kTitle.textContent = def.title;
+              const kDesc = doc.createElement('span');
+              kDesc.className = 'ag-sv-row-desc';
+              kDesc.textContent = items.join(', ');
+              kInfo.appendChild(kTitle);
+              kInfo.appendChild(kDesc);
+
+              const kActions = doc.createElement('div');
+              kActions.className = 'ag-plugin-actions';
+              if (def.key === 'rules' && rulesBackups.length > 0) {
+                const rbBtn = doc.createElement('button');
+                rbBtn.type = 'button';
+                rbBtn.className = 'ag-btn';
+                rbBtn.textContent = t('host.native.rollbackRulesBtn');
+                rbBtn.setAttribute('data-native-rules-rollback', p.id);
+                rbBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
+                rbBtn.addEventListener('click', () => {
+                  void runManageAction(p.id, t('host.native.rollingBackRules'), async () => {
+                    const res = await hostBridgePost('/host/plugins/native/rules/rollback', { pluginId: p.id });
+                    applyManagePayload(res);
+                    state.manageToast = {
+                      tone: res?.ok ? 'info' : 'warn',
+                      spinning: false,
+                      text: res?.ok
+                        ? (res.existedBefore ? t('host.native.rulesRestored') : t('host.native.rulesRemoved'))
+                        : (res?.error || t('host.native.noRulesBackup'))
+                    };
+                  });
+                });
+                kActions.appendChild(rbBtn);
+              }
+
+              const kToggleWrap = doc.createElement('label');
+              kToggleWrap.className = 'ag-toggle-label';
+              const kToggle = doc.createElement('input');
+              kToggle.type = 'checkbox';
+              kToggle.checked = Boolean(nativeCfg[def.key]);
+              kToggle.disabled = Boolean(state.manageBusyId) || !hasBridge;
+              kToggle.setAttribute('data-native-toggle', `${p.id}:${def.key}`);
+              kToggle.setAttribute('aria-label', `${def.title} (${p.displayName || p.id})`);
+              kToggle.addEventListener('change', () => {
+                const want = Boolean(kToggle.checked);
+                void runManageAction(p.id, want ? t('host.native.enablingKind', { title: def.title }) : t('host.native.disablingKind', { title: def.title }), async () => {
+                  const res = await hostBridgePost('/host/plugins/native/config', {
+                    pluginId: p.id,
+                    config: { [def.key]: want }
+                  });
+                  applyManagePayload(res);
+                  const backupTip = (def.key === 'rules' && want && res?.nativeSync?.rulesBackup?.created)
+                    ? t('host.native.backupCreated')
+                    : '';
+                  state.manageToast = {
+                    tone: 'info',
+                    spinning: false,
+                    text: want ? t('host.native.enabledKind', { title: def.title, backup: backupTip }) : t('host.native.disabledKind', { title: def.title })
+                  };
+                });
+              });
+              kToggleWrap.appendChild(kToggle);
+              kActions.appendChild(kToggleWrap);
+              kRow.appendChild(kInfo);
+              kRow.appendChild(kActions);
+              nativeBody.appendChild(kRow);
+            }
+            nativeCard.appendChild(nativeBody);
+          }
+          body.appendChild(nativeCard);
         }
       }
 
@@ -16969,11 +17087,8 @@
         body.appendChild(fsGrantSection);
       }
 
-      // 6. 底部默认折叠区：详情与权限
+      // 6. 底部默认折叠区：关于与权限
       const permCount = Array.isArray(p.permissions) ? p.permissions.length : 0;
-      const trustShort = tLevel === 'T0'
-        ? t('host.market.trust.T0')
-        : (tLevel === 'T1' ? t('host.market.trust.T1') : t('host.market.trust.T2'));
       const metaCard = doc.createElement('div');
       metaCard.className = 'settings-card-box ag-disclosure';
       metaCard.id = 'agy-detail-meta-card';
@@ -16983,8 +17098,7 @@
       metaTrigger.id = 'agy-detail-meta-toggle';
       metaTrigger.className = 'ag-disclosure-trigger';
       metaTrigger.setAttribute('aria-expanded', state.detailMoreOpen ? 'true' : 'false');
-      const permSummaryPart = permCount > 0 ? ` · ${t('host.detail.permCountSummary', { count: permCount })}` : '';
-      metaTrigger.textContent = `${state.detailMoreOpen ? '▾' : '▸'} ${t('host.detail.moreTitle')} · v${p.version || '1.0.0'} · ${trustShort}${permSummaryPart}`;
+      metaTrigger.textContent = `${state.detailMoreOpen ? '▾' : '▸'} ${t('host.detail.moreTitle')} · v${p.version || '1.0.0'}`;
       metaTrigger.addEventListener('click', () => {
         state.detailMoreOpen = !state.detailMoreOpen;
         renderSettingsBody();
@@ -19724,6 +19838,9 @@
           state.activeSettingsTab = 'plugins';
           state.selectedPluginId = String(opts.pluginId);
           state.detailMoreOpen = false;
+          state.detailIntroOpen = false;
+          state.detailNativeOpen = false;
+          state.pluginAdvancedOpen = false;
           state.detailMenuOpen = false;
           state.focusPluginDiagnostics = opts.focusDiagnostics ? String(opts.pluginId) : null;
           state.marketplaceOpen = false;
@@ -19732,6 +19849,9 @@
         } else if (!opts.pluginId) {
           state.selectedPluginId = null;
           state.detailMoreOpen = false;
+          state.detailIntroOpen = false;
+          state.detailNativeOpen = false;
+          state.pluginAdvancedOpen = false;
           state.detailMenuOpen = false;
           state.focusPluginDiagnostics = null;
         }

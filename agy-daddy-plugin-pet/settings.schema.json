@@ -1,45 +1,59 @@
 {
-  "title": { "zh-CN": "桌面与网页伴侣宠", "en": "Companion Pet" },
+  "title": {
+    "zh-CN": "桌面宠物",
+    "zh-TW": "桌面寵物",
+    "en": "Companion Pet",
+    "ja": "デスクトップペット",
+    "ko": "데스크톱 펫",
+    "es": "Mascota virtual",
+    "pt": "Mascote virtual",
+    "fr": "Compagnon virtuel",
+    "ru": "Питомец",
+    "it": "Mascotte virtuale"
+  },
   "fields": [
-    {
-      "key": "enabled",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
-      "label": { "zh-CN": "启用伴侣宠物", "en": "Enable companion pet" },
-      "description": { "zh-CN": "总开关：关闭后同时隐藏桌面透明置顶窗与 PC-Web 网页端宠物", "en": "Master switch for both native desktop overlay and PC-Web pet" }
-    },
     {
       "key": "displayMode",
       "type": "enum",
       "default": "both",
       "options": [
-        { "value": "both", "label": { "zh-CN": "桌面与 Web 同时显示", "en": "Desktop & Web" } },
-        { "value": "desktop-only", "label": { "zh-CN": "仅桌面显示", "en": "Desktop only" } },
-        { "value": "web-only", "label": { "zh-CN": "仅 Web 显示", "en": "Web only" } },
-        { "value": "none", "label": { "zh-CN": "双端均隐藏", "en": "Hidden on both" } }
+        {
+          "value": "both",
+          "label": {
+            "zh-CN": "桌面和网页",
+            "en": "Desktop & Web"
+          }
+        },
+        {
+          "value": "desktop-only",
+          "label": {
+            "zh-CN": "仅桌面",
+            "en": "Desktop only"
+          }
+        },
+        {
+          "value": "web-only",
+          "label": {
+            "zh-CN": "仅网页",
+            "en": "Web only"
+          }
+        },
+        {
+          "value": "none",
+          "label": {
+            "zh-CN": "隐藏",
+            "en": "Hidden"
+          }
+        }
       ],
-      "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
-      "label": { "zh-CN": "显示载体", "en": "Display mode" },
-      "description": { "zh-CN": "选择伴侣宠物的展示端：桌面与 Web 同时显示、仅桌面置顶显示、仅 PC-Web 页面内显示，或双端均隐藏", "en": "Choose where the companion pet renders: both desktop and PC-Web, desktop overlay only, PC-Web only, or hidden on both" }
-    },
-    {
-      "key": "desktopVisible",
-      "type": "boolean",
-      "default": true,
-      "visibleWhen": { "key": "displayMode", "equals": "__legacy__" },
-      "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
-      "label": { "zh-CN": "在系统桌面置顶显示", "en": "Show Always-on-Top on desktop" },
-      "description": { "zh-CN": "开启后在系统桌面最上层显示透明悬浮桌宠；关闭时立即退出", "en": "Show a transparent floating pet window on top of your desktop; exits immediately when off" }
-    },
-    {
-      "key": "webVisible",
-      "type": "boolean",
-      "default": true,
-      "visibleWhen": { "key": "displayMode", "equals": "__legacy__" },
-      "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
-      "label": { "zh-CN": "在 PC-Web 页面内显示", "en": "Show inside PC-Web" },
-      "description": { "zh-CN": "在 PC-Web 工作台页面内同步悬浮展示并响应审核/回复气泡", "en": "Display the shared Canvas companion pet inside the PC-Web workbench" }
+      "group": {
+        "zh-CN": "外观",
+        "en": "Appearance"
+      },
+      "label": {
+        "zh-CN": "显示位置",
+        "en": "Show on"
+      }
     },
     {
       "key": "themeId",
@@ -47,62 +61,180 @@
       "default": "daddy-orb",
       "optionsCommand": "pet.listThemes",
       "options": [
-        { "value": "daddy-orb", "label": { "zh-CN": "紫晶脉冲灵", "en": "Agy Pulse" } },
-        { "value": "abyssal-whale", "label": { "zh-CN": "深海算力鲸", "en": "Abyssal Whale" } },
-        { "value": "sunny-sponge", "label": { "zh-CN": "阳光海绵块", "en": "Sunny Sponge" } },
-        { "value": "nimble-mouse", "label": { "zh-CN": "机灵芝士鼠", "en": "Nimble Mouse" } },
-        { "value": "aegis-visor", "label": { "zh-CN": "赤金机甲盔", "en": "Aegis Visor" } },
-        { "value": "cyber-neko", "label": { "zh-CN": "霓虹义体猫", "en": "Cyber Neko" } },
-        { "value": "arcade-chomp", "label": { "zh-CN": "街机像素豆", "en": "Arcade Chomp" } },
-        { "value": "astro-shiba", "label": { "zh-CN": "星航柴犬", "en": "Astro Shiba" } },
-        { "value": "vapor-dolphin", "label": { "zh-CN": "蒸汽波海豚", "en": "Vapor Dolphin" } },
-        { "value": "cli-phantom", "label": { "zh-CN": "终端光标灵", "en": "CLI Phantom" } },
-        { "value": "graffiti-cub", "label": { "zh-CN": "街头涂鸦熊", "en": "Graffiti Cub" } },
-        { "value": "arcane-cat", "label": { "zh-CN": "奥术黑猫", "en": "Arcane Cat" } }
+        {
+          "value": "daddy-orb",
+          "label": {
+            "zh-CN": "紫晶脉冲灵",
+            "en": "Agy Pulse"
+          }
+        },
+        {
+          "value": "abyssal-whale",
+          "label": {
+            "zh-CN": "深海算力鲸",
+            "en": "Abyssal Whale"
+          }
+        },
+        {
+          "value": "sunny-sponge",
+          "label": {
+            "zh-CN": "阳光海绵块",
+            "en": "Sunny Sponge"
+          }
+        },
+        {
+          "value": "nimble-mouse",
+          "label": {
+            "zh-CN": "机灵芝士鼠",
+            "en": "Nimble Mouse"
+          }
+        },
+        {
+          "value": "aegis-visor",
+          "label": {
+            "zh-CN": "赤金机甲盔",
+            "en": "Aegis Visor"
+          }
+        },
+        {
+          "value": "cyber-neko",
+          "label": {
+            "zh-CN": "霓虹义体猫",
+            "en": "Cyber Neko"
+          }
+        },
+        {
+          "value": "arcade-chomp",
+          "label": {
+            "zh-CN": "街机像素豆",
+            "en": "Arcade Chomp"
+          }
+        },
+        {
+          "value": "astro-shiba",
+          "label": {
+            "zh-CN": "星航柴犬",
+            "en": "Astro Shiba"
+          }
+        },
+        {
+          "value": "vapor-dolphin",
+          "label": {
+            "zh-CN": "蒸汽波海豚",
+            "en": "Vapor Dolphin"
+          }
+        },
+        {
+          "value": "cli-phantom",
+          "label": {
+            "zh-CN": "终端光标灵",
+            "en": "CLI Phantom"
+          }
+        },
+        {
+          "value": "graffiti-cub",
+          "label": {
+            "zh-CN": "街头涂鸦熊",
+            "en": "Graffiti Cub"
+          }
+        },
+        {
+          "value": "arcane-cat",
+          "label": {
+            "zh-CN": "奥术黑猫",
+            "en": "Arcane Cat"
+          }
+        }
       ],
-      "group": { "zh-CN": "形象与动效", "en": "Theme & Motion" },
-      "label": { "zh-CN": "桌宠主题", "en": "Pet theme" },
-      "description": { "zh-CN": "12 款内置矢量形象及已导入的本地自定义形象", "en": "12 built-in vector themes plus any locally imported custom packs" }
+      "group": {
+        "zh-CN": "外观",
+        "en": "Appearance"
+      },
+      "label": {
+        "zh-CN": "宠物形象",
+        "en": "Character"
+      }
     },
     {
       "key": "petScale",
       "type": "number",
       "min": 0.6,
-      "max": 2.0,
-      "default": 1.0,
-      "group": { "zh-CN": "形象与动效", "en": "Theme & Motion" },
-      "label": { "zh-CN": "缩放倍率", "en": "Scale factor" },
-      "description": { "zh-CN": "调节桌宠与动画渲染的显示尺寸（0.6 – 2.0）", "en": "Adjust pet display size (0.6 – 2.0)" }
+      "max": 2,
+      "default": 1,
+      "group": {
+        "zh-CN": "外观",
+        "en": "Appearance"
+      },
+      "label": {
+        "zh-CN": "缩放大小",
+        "en": "Scale"
+      }
     },
     {
       "key": "roamMode",
       "type": "enum",
       "default": "bottom-edge",
       "options": [
-        { "value": "bottom-edge", "label": { "zh-CN": "屏幕底部巡视", "en": "Bottom edge patrol" } },
-        { "value": "screen-edges", "label": { "zh-CN": "屏幕边缘游走", "en": "Screen edges" } },
-        { "value": "free-workarea", "label": { "zh-CN": "工作区自由漫步", "en": "Free workarea" } },
-        { "value": "none", "label": { "zh-CN": "原地待命（不移动）", "en": "Stay in place" } }
+        {
+          "value": "bottom-edge",
+          "label": {
+            "zh-CN": "底部巡视",
+            "en": "Bottom edge"
+          }
+        },
+        {
+          "value": "screen-edges",
+          "label": {
+            "zh-CN": "边缘游走",
+            "en": "Screen edge"
+          }
+        },
+        {
+          "value": "free-workarea",
+          "label": {
+            "zh-CN": "自由漫步",
+            "en": "Free roam"
+          }
+        },
+        {
+          "value": "none",
+          "label": {
+            "zh-CN": "原地待命",
+            "en": "Stay still"
+          }
+        }
       ],
-      "group": { "zh-CN": "形象与动效", "en": "Theme & Motion" },
-      "label": { "zh-CN": "游走模式", "en": "Roaming mode" },
-      "description": { "zh-CN": "移动速度随实时生成速率变化；悬停或有待处理提醒时自动停稳防误点", "en": "Movement speed scales with live generation speed; pauses on hover or pending alerts" }
+      "group": {
+        "zh-CN": "外观",
+        "en": "Appearance"
+      },
+      "label": {
+        "zh-CN": "移动方式",
+        "en": "Movement"
+      }
     },
     {
       "key": "followCurrentSession",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "会话监听与白名单", "en": "Session Watch & Whitelists" },
-      "label": { "zh-CN": "跟随当前会话", "en": "Follow current session" },
-      "description": { "zh-CN": "优先跟随当前正在查看的会话；闲置时自动切换到后台运行中的会话", "en": "Prioritize the active focused session, falling back to running background sessions when idle" }
+      "group": {
+        "zh-CN": "会话",
+        "en": "Sessions"
+      },
+      "label": {
+        "zh-CN": "跟随当前会话",
+        "en": "Follow active chat"
+      }
     },
     {
       "key": "excludeCurrentSession",
       "type": "boolean",
       "default": false,
-      "group": { "zh-CN": "会话监听与白名单", "en": "Session Watch & Whitelists" },
-      "label": { "zh-CN": "排除当前会话", "en": "Exclude current session" },
-      "description": { "zh-CN": "开启后仅监听后台与其他会话，忽略当前正在查看的会话", "en": "Ignore the currently focused session and watch only background conversations" }
+      "label": {
+        "zh-CN": "仅监听后台会话",
+        "en": "Background chats only"
+      },
+      "advanced": true
     },
     {
       "key": "projectWhitelist",
@@ -113,12 +245,16 @@
         "presets": [],
         "allowCustom": false,
         "dynamicPresetsCommand": "pet.listProjectOptions",
-        "dynamicPoolTitle": { "zh-CN": "可选项目", "en": "Available projects" },
-        "dynamicEmptyHint": { "zh-CN": "暂无已识别项目，打开工作区后自动同步", "en": "No projects discovered yet" }
+        "dynamicPoolTitle": {
+          "zh-CN": "可选项目",
+          "en": "Available projects"
+        }
       },
-      "group": { "zh-CN": "会话监听与白名单", "en": "Session Watch & Whitelists" },
-      "label": { "zh-CN": "指定项目白名单", "en": "Project whitelist" },
-      "description": { "zh-CN": "仅监听所选项目下的会话（与下方分组白名单取并集；均留空时监听全部非排除会话）", "en": "Watch sessions belonging to selected projects (unioned with group whitelist; empty watches all)" }
+      "label": {
+        "zh-CN": "限定项目",
+        "en": "Only projects"
+      },
+      "advanced": true
     },
     {
       "key": "groupWhitelist",
@@ -129,24 +265,16 @@
         "presets": [],
         "allowCustom": false,
         "dynamicPresetsCommand": "pet.listGroupOptions",
-        "dynamicPoolTitle": { "zh-CN": "可选分组", "en": "Available groups" },
-        "dynamicEmptyHint": { "zh-CN": "暂无会话分组", "en": "No session groups found" }
+        "dynamicPoolTitle": {
+          "zh-CN": "可选分组",
+          "en": "Available groups"
+        }
       },
-      "group": { "zh-CN": "会话监听与白名单", "en": "Session Watch & Whitelists" },
-      "label": { "zh-CN": "分组白名单", "en": "Group whitelist" },
-      "description": { "zh-CN": "仅监听所选分组下的会话（与项目白名单取并集）", "en": "Watch sessions belonging to selected groups (unioned with project whitelist)" }
-    }
-  ],
-  "actions": [
-    {
-      "id": "toggle-desktop",
-      "command": "pet.toggleDesktop",
-      "label": { "zh-CN": "切换桌面置顶显示", "en": "Toggle Desktop Overlay" }
-    },
-    {
-      "id": "toggle-web",
-      "command": "pet.toggleWeb",
-      "label": { "zh-CN": "切换 PC-Web 页面显示", "en": "Toggle PC-Web Pet" }
+      "label": {
+        "zh-CN": "限定分组",
+        "en": "Only groups"
+      },
+      "advanced": true
     }
   ]
 }

@@ -58,7 +58,7 @@ function normalizeManagedSettings(raw = {}) {
   const cliLabel = typeof raw.cliLabel === 'string' && raw.cliLabel.trim() ? raw.cliLabel.trim() : 'CLI';
   const cliDefaultCommand = typeof raw.cliDefaultCommand === 'string'
     ? raw.cliDefaultCommand
-    : buildDefaultCliCommand({ cliBin: 'agy', cliDefaultModel, cliPermissionMode });
+    : '';
   const maxOutputNum = Number(raw.codeBlockMaxOutputBytes);
   const codeBlockMaxOutputBytes = Number.isFinite(maxOutputNum)
     ? Math.max(MIN_MAX_OUTPUT_BYTES, Math.min(MAX_MAX_OUTPUT_BYTES, Math.round(maxOutputNum)))

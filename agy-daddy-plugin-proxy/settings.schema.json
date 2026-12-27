@@ -1,75 +1,98 @@
 {
-  "title": { "zh-CN": "网络代理网关（弃用观察期）", "en": "Proxy Gateway (Deprecated Observation)" },
+  "title": {
+    "zh-CN": "网络代理",
+    "zh-TW": "網路代理",
+    "en": "Network Proxy",
+    "ja": "ネットワークプロキシ",
+    "ko": "네트워크 프록시",
+    "es": "Proxy de red",
+    "pt": "Proxy de rede",
+    "fr": "Proxy réseau",
+    "ru": "Сетевой прокси",
+    "it": "Proxy di rete"
+  },
   "fields": [
-    {
-      "key": "gatewayEnabled",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "迁移引导与网关状态（Antigravity v2.39+ 已原生支持系统代理）", "en": "Migration Guide & Gateway Status (Antigravity v2.39+ supports OS proxy)" },
-      "label": { "zh-CN": "启用本地代理网关", "en": "Enable local proxy gateway" },
-      "description": { "zh-CN": "Antigravity v2.39+ 已原生支持 macOS/Windows 系统代理。使用系统代理或 TUN 的用户建议停用本插件并重启 Antigravity 以释放 18766 端口；仅在无 TUN 单应用分流、SOCKS5 热切换或 Linux 桌面端场景保留启用。", "en": "Antigravity v2.39+ natively supports macOS/Windows system proxy. System proxy/TUN users should disable this plugin and restart Antigravity to release port 18766; keep enabled only for single-app routing without TUN, SOCKS5 hot-switching, or Linux." }
-    },
     {
       "key": "mode",
       "type": "enum",
       "default": "direct",
-      "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
       "options": [
-        { "value": "direct", "label": { "zh-CN": "直连 (Direct)", "en": "Direct" } },
-        { "value": "upstream", "label": { "zh-CN": "上游代理 (Upstream)", "en": "Upstream Proxy" } }
+        {
+          "value": "direct",
+          "label": {
+            "zh-CN": "直连",
+            "en": "Direct"
+          }
+        },
+        {
+          "value": "upstream",
+          "label": {
+            "zh-CN": "上游代理",
+            "en": "Upstream proxy"
+          }
+        }
       ],
-      "label": { "zh-CN": "转发模式", "en": "Forwarding mode" },
-      "description": { "zh-CN": "选择直接出站连接，或通过下方配置的上游代理转发", "en": "Choose direct outbound or route via the configured upstream proxy" }
-    },
-    {
-      "key": "gatewayPort",
-      "type": "number",
-      "min": 1024,
-      "max": 65535,
-      "default": 18766,
-      "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
-      "unit": { "zh-CN": "端口", "en": "port" },
-      "placeholder": "18766",
-      "label": { "zh-CN": "本地监听端口", "en": "Local gateway port" },
-      "description": { "zh-CN": "本地代理网关在本机 127.0.0.1 监听的端口", "en": "Local loopback port bound on 127.0.0.1" }
-    },
-    {
-      "key": "fallbackToDirectOnUpstreamError",
-      "type": "boolean",
-      "default": false,
-      "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
-      "label": { "zh-CN": "上游异常时自动直连", "en": "Fallback to Direct on upstream error" },
-      "description": { "zh-CN": "开启后，当上游代理不可用时自动改为直连出站（默认关闭）", "en": "Disabled by default; automatically falls back to direct connection when upstream fails" }
+      "label": {
+        "zh-CN": "转发模式",
+        "en": "Forwarding mode"
+      },
+      "description": {
+        "zh-CN": "系统已原生支持代理，通常无需开启",
+        "en": "OS proxy is natively supported"
+      }
     },
     {
       "key": "upstreamUrl",
       "type": "string",
       "default": "",
-      "group": { "zh-CN": "上游与绕过规则", "en": "Upstream & Bypass Rules" },
       "placeholder": "http://127.0.0.1:7890",
-      "label": { "zh-CN": "上游代理地址", "en": "Upstream proxy URL" },
-      "description": { "zh-CN": "支持 http://、https://、socks5:// 与 socks5h:// 协议", "en": "Supports http://, https://, socks5://, and socks5h://" }
+      "label": {
+        "zh-CN": "上游代理地址",
+        "en": "Upstream URL"
+      },
+      "visibleWhen": {
+        "key": "mode",
+        "equals": "upstream"
+      }
+    },
+    {
+      "key": "fallbackToDirectOnUpstreamError",
+      "type": "boolean",
+      "default": false,
+      "label": {
+        "zh-CN": "上游异常自动直连",
+        "en": "Fallback to direct"
+      },
+      "visibleWhen": {
+        "key": "mode",
+        "equals": "upstream"
+      },
+      "advanced": true
     },
     {
       "key": "noProxy",
       "type": "string",
       "default": "localhost,127.0.0.1,::1,127.0.0.0/8,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,<-loopback>",
-      "group": { "zh-CN": "上游与绕过规则", "en": "Upstream & Bypass Rules" },
-      "placeholder": "localhost,127.0.0.1,::1",
-      "label": { "zh-CN": "绕过规则 (NO_PROXY)", "en": "Bypass rules (NO_PROXY)" },
-      "description": { "zh-CN": "逗号分隔的域名或 CIDR 网段，匹配后直接放行不走上游", "en": "Comma-separated hosts or CIDRs that bypass the upstream proxy" }
+      "placeholder": "localhost,127.0.0.1",
+      "label": {
+        "zh-CN": "绕过地址",
+        "en": "Bypass hosts"
+      },
+      "visibleWhen": {
+        "key": "mode",
+        "equals": "upstream"
+      },
+      "advanced": true
     }
   ],
   "actions": [
     {
       "id": "probe",
       "command": "proxy.probe",
-      "label": { "zh-CN": "探测代理连通性", "en": "Probe Proxy Connectivity" }
-    },
-    {
-      "id": "switch-mode",
-      "command": "proxy.switch-mode",
-      "label": { "zh-CN": "切换代理模式", "en": "Switch Proxy Mode" }
+      "label": {
+        "zh-CN": "测试连通",
+        "en": "Test Proxy"
+      }
     }
   ]
 }

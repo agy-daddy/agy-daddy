@@ -1,47 +1,94 @@
 {
-  "title": { "zh-CN": "GitHub 认证与服务连接", "en": "GitHub Auth & Service" },
+  "title": {
+    "zh-CN": "GitHub 看板连接",
+    "zh-TW": "GitHub 看板連線",
+    "en": "GitHub Board Sync",
+    "ja": "GitHub ボード連携",
+    "ko": "GitHub 보드 연동",
+    "es": "Conexión GitHub Board",
+    "pt": "Conexão GitHub Board",
+    "fr": "Connexion GitHub Board",
+    "ru": "Синхронизация GitHub",
+    "it": "Connessione GitHub Board"
+  },
   "fields": [
     {
       "key": "defaultMode",
       "type": "enum",
       "default": "gh",
-      "group": { "zh-CN": "全局默认认证", "en": "Global Default Auth" },
       "options": [
-        { "value": "gh", "label": { "zh-CN": "本机 gh 登录态（推荐）", "en": "Local gh CLI Auth (Recommended)" } },
-        { "value": "pat", "label": { "zh-CN": "个人访问令牌 (PAT)", "en": "Personal Access Token (PAT)" } }
+        {
+          "value": "gh",
+          "label": {
+            "zh-CN": "本机 gh 登录",
+            "en": "Local gh CLI"
+          }
+        },
+        {
+          "value": "pat",
+          "label": {
+            "zh-CN": "个人令牌 (PAT)",
+            "en": "Personal Token (PAT)"
+          }
+        }
       ],
-      "label": { "zh-CN": "默认认证模式", "en": "Default Auth Mode" },
-      "description": { "zh-CN": "未配置项目级覆盖时使用的默认认证方式；gh 模式直接复用本机 gh auth 登录态", "en": "Fallback auth mode when no project override is set; gh mode reuses your local gh CLI login" }
+      "label": {
+        "zh-CN": "认证方式",
+        "en": "Auth mode"
+      }
     },
     {
       "key": "defaultPatSource",
       "type": "enum",
       "default": "keychain",
-      "group": { "zh-CN": "全局默认认证", "en": "Global Default Auth" },
-      "visibleWhen": { "key": "defaultMode", "equals": "pat" },
+      "visibleWhen": {
+        "key": "defaultMode",
+        "equals": "pat"
+      },
       "options": [
-        { "value": "keychain", "label": { "zh-CN": "系统钥匙串 (Keychain)", "en": "System Keychain" } },
-        { "value": "env", "label": { "zh-CN": "Antigravity 环境变量", "en": "Antigravity Env Variable" } }
+        {
+          "value": "keychain",
+          "label": {
+            "zh-CN": "系统钥匙串",
+            "en": "System Keychain"
+          }
+        },
+        {
+          "value": "env",
+          "label": {
+            "zh-CN": "环境变量",
+            "en": "Environment var"
+          }
+        }
       ],
-      "label": { "zh-CN": "默认 PAT 来源", "en": "Default PAT Source" },
-      "description": { "zh-CN": "选择默认 PAT 的安全读取方式；钥匙串仅保存引用键，环境变量仅保存变量名，绝不落盘明文", "en": "Choose where the default PAT is read from; Keychain stores a reference key and Env stores only the variable name" }
+      "label": {
+        "zh-CN": "令牌来源",
+        "en": "Token source"
+      }
     },
     {
       "key": "defaultEnvVar",
       "type": "string",
       "default": "GITHUB_TOKEN",
-      "group": { "zh-CN": "全局默认认证", "en": "Global Default Auth" },
-      "visibleWhen": { "key": "defaultMode", "equals": "pat" },
+      "visibleWhen": {
+        "key": "defaultMode",
+        "equals": "pat"
+      },
       "placeholder": "GITHUB_TOKEN",
-      "label": { "zh-CN": "默认环境变量名", "en": "Default Env Variable Name" },
-      "description": { "zh-CN": "从 Antigravity 进程环境变量读取 PAT 的变量名（默认 GITHUB_TOKEN，可自定义如 GH_PAT_WORK）", "en": "Environment variable name holding the PAT in the Antigravity process (e.g. GITHUB_TOKEN or GH_PAT_WORK)" }
+      "label": {
+        "zh-CN": "环境变量名",
+        "en": "Env variable"
+      }
     }
   ],
   "actions": [
     {
       "id": "test-auth",
       "command": "github.test-auth",
-      "label": { "zh-CN": "测试默认 GitHub 连通性", "en": "Test Default GitHub Connectivity" }
+      "label": {
+        "zh-CN": "测试连接",
+        "en": "Test Connection"
+      }
     }
   ]
 }

@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "原生插件增强视图",
-    "en": "Native Plugins Enhanced View"
+    "zh-CN": "技能与扩展",
+    "zh-TW": "技能與擴充",
+    "en": "Skills & Extensions",
+    "ja": "スキルと拡張",
+    "ko": "스킬 및 확장",
+    "es": "Habilidades y extensiones",
+    "pt": "Habilidades e extensões",
+    "fr": "Compétences et extensions",
+    "ru": "Навыки и расширения",
+    "it": "Competenze ed estensioni"
   },
   "description": {
-    "zh-CN": "支持原地替换或独立打开原生插件增强视图：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
-    "en": "In-place replacement or standalone Native Plugins Enhanced View: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
+    "zh-CN": "统一管理原生技能与扩展",
+    "en": "Manage native skills & MCP"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -85,8 +93,8 @@
         "id": "project-customizations-entry",
         "page": "project",
         "title": {
-          "zh-CN": "原生插件增强视图",
-          "en": "Native Plugins Enhanced View"
+          "zh-CN": "技能与扩展",
+          "en": "Skills & Extensions"
         },
         "order": 20
       }
@@ -98,8 +106,8 @@
       {
         "id": "customizations.openCenter",
         "title": {
-          "zh-CN": "打开原生插件增强视图",
-          "en": "Open Native Plugins Enhanced View"
+          "zh-CN": "打开技能与扩展",
+          "en": "Open Skills & Extensions"
         }
       },
       {
@@ -118,5 +126,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "支持原地替换或独立打开原生插件增强视图：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
+    "en": "In-place replacement or standalone Native Plugins Enhanced View: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
   }
 }

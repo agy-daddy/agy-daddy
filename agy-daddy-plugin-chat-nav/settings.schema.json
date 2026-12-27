@@ -1,99 +1,226 @@
 {
-  "title": { "zh-CN": "对话栏增强", "en": "Chat Navigation" },
+  "title": {
+    "zh-CN": "对话增强",
+    "zh-TW": "對話增強",
+    "en": "Chat Tools",
+    "ja": "チャットツール",
+    "ko": "채팅 도구",
+    "es": "Herramientas de chat",
+    "pt": "Ferramentas de chat",
+    "fr": "Outils de discussion",
+    "ru": "Инструменты чата",
+    "it": "Strumenti chat"
+  },
   "fields": [
     {
       "key": "showFloatDock",
       "type": "boolean",
       "default": true,
-      "label": { "zh-CN": "右侧悬浮导航条", "en": "Floating navigation dock" },
-      "description": { "zh-CN": "在对话视口右侧显示置顶、置底、上/下一轮、思考展开、复制会话 ID 与导出 Markdown 控制栏", "en": "Show top, bottom, turn step, thinking, copy session ID, and Markdown export controls alongside chat" }
+      "label": {
+        "zh-CN": "右侧悬浮导航",
+        "en": "Right floating nav"
+      },
+      "group": {
+        "zh-CN": "显示",
+        "en": "Display"
+      }
     },
     {
       "key": "showOutlineRail",
       "type": "boolean",
       "default": true,
-      "label": { "zh-CN": "左侧会话导轨与悬停大纲", "en": "Left outline rail & hover index" },
-      "description": { "zh-CN": "在对话区左侧展示章节刻度导轨，悬停展开快速大纲并支持关键提问筛选", "en": "Show chapter ticks on the left edge of chat with hover outline and key-question filtering" }
+      "label": {
+        "zh-CN": "左侧大纲导轨",
+        "en": "Left outline rail"
+      },
+      "group": {
+        "zh-CN": "显示",
+        "en": "Display"
+      }
     },
     {
-      "key": "enableTurnShortcuts",
+      "key": "keepThinkingExpanded",
       "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "Alt+↑/↓ 快捷轮次跳转", "en": "Alt+Up/Down turn navigation shortcuts" },
-      "description": { "zh-CN": "非编辑焦点下按 Alt+↑ / Alt+↓ 快速定位上一轮或下一轮对话；关闭后不拦截该按键事件", "en": "Press Alt+Up / Alt+Down outside editable inputs to jump between turns; passes key events through when disabled" }
-    },
-    {
-      "key": "enableCmdClickLinks",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "Cmd/Ctrl+点击安全打开外链", "en": "Cmd/Ctrl+click external links" },
-      "description": { "zh-CN": "按住 Cmd 或 Ctrl 点击安全链接时在默认应用打开；关闭后保留原生点击行为不拦截", "en": "Open safe external links when clicked with Cmd or Ctrl; preserves native click behavior when disabled" }
-    },
-    {
-      "key": "enableCmdHoldConvBadges",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "按住 ⌘ 显示会话 1~9 序号角标", "en": "Hold Cmd to show conversation 1-9 badges" },
-      "description": { "zh-CN": "按住 ⌘ 键时在左侧会话栏与增强侧边栏浮现 1~9 序号角标；关闭后不显示角标", "en": "Show 1-9 shortcut badges on conversation items while holding Cmd; hides badges when disabled" }
-    },
-    {
-      "key": "enableCmdNumberSwitch",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "⌘1~⌘9 快速切换对话", "en": "Cmd+1~9 quick conversation switch" },
-      "description": { "zh-CN": "按 ⌘1~⌘9 快速切换到对应序号对话；关闭后完全透传按键事件给宿主与系统", "en": "Press Cmd+1~9 to switch conversations; passes key events through to host/OS when disabled" }
-    },
-    {
-      "key": "enableConversationCycleShortcuts",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "⌘⇧[/] 与 ⌃Tab 循环切换对话", "en": "Cmd+Shift+[/] & Ctrl+Tab cycle conversations" },
-      "description": { "zh-CN": "按 ⌘⇧[ / ⌘⇧] 或 ⌃Tab / ⌃⇧Tab 在会话间循环切换；关闭后完全透传给宿主与系统", "en": "Cycle conversations with Cmd+Shift+[/] or Ctrl+(Shift)+Tab; passes key events through when disabled" }
-    },
-    {
-      "key": "enableInlineEditorSaveShortcut",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "⌘S 保存内联产物文件", "en": "Cmd+S save inline file editor" },
-      "description": { "zh-CN": "打开产物文件内联编辑器时按 ⌘S 立即保存；关闭后保留普通保存按钮并透传 ⌘S", "en": "Press Cmd+S to save when the inline file editor is open; passes Cmd+S through when disabled" }
-    },
-    {
-      "key": "enableBatchShiftRangeSelect",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "批量管理 Shift+点击连续区间多选", "en": "Batch Shift+click range selection" },
-      "description": { "zh-CN": "在批量会话管理面板按住 Shift 点击行或复选框时连续选中区间；关闭后仅切换当前行", "en": "Shift+click rows or checkboxes in batch panel to select a range; toggles single row when disabled" }
-    },
-    {
-      "key": "enableSearchShiftEnterPrev",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "快捷键与修饰键", "en": "Shortcuts & Modifier Keys" },
-      "label": { "zh-CN": "搜索框 Shift+Enter 跳转上一条匹配", "en": "Search Shift+Enter previous match" },
-      "description": { "zh-CN": "在对话搜索框按 Shift+Enter 跳转上一条匹配；关闭后不拦截 Shift+Enter，普通 Enter 仍跳转下一条", "en": "Press Shift+Enter in search input to jump to previous match; passes Shift+Enter through when disabled" }
+      "default": false,
+      "label": {
+        "zh-CN": "保持思考展开",
+        "en": "Keep thinking expanded"
+      },
+      "group": {
+        "zh-CN": "显示",
+        "en": "Display"
+      }
     },
     {
       "key": "enableCodeBlockSticky",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "代码块增强", "en": "Code Blocks" },
-      "label": { "zh-CN": "代码块顶栏 Sticky 吸顶", "en": "Sticky code block headers" },
-      "description": { "zh-CN": "滚动长会话或 Artifacts 时保持代码块顶栏语言标签与操作按钮可见", "en": "Keep code block language label and actions pinned while scrolling Markdown or Artifacts" }
+      "group": {
+        "zh-CN": "显示",
+        "en": "Display"
+      },
+      "label": {
+        "zh-CN": "代码块吸顶",
+        "en": "Sticky code headers"
+      }
     },
     {
       "key": "enableCodeBlockFold",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "代码块增强", "en": "Code Blocks" },
-      "label": { "zh-CN": "长代码块折叠/展开开关", "en": "Long code block fold toggle" },
-      "description": { "zh-CN": "为已完成且超过阈值的长代码块提供折叠/展开开关，折叠时自动补偿视口滚动防止跳动", "en": "Add collapse/expand controls to completed long code blocks with scroll-jump compensation" }
+      "group": {
+        "zh-CN": "显示",
+        "en": "Display"
+      },
+      "label": {
+        "zh-CN": "长代码块折叠",
+        "en": "Fold long code blocks"
+      }
+    },
+    {
+      "key": "enableInlineFileEditor",
+      "type": "boolean",
+      "default": true,
+      "label": {
+        "zh-CN": "产物内联编辑",
+        "en": "Inline artifact editor"
+      },
+      "group": {
+        "zh-CN": "显示",
+        "en": "Display"
+      }
+    },
+    {
+      "key": "exportSaveBehavior",
+      "type": "enum",
+      "default": "dialog",
+      "group": {
+        "zh-CN": "导出",
+        "en": "Export"
+      },
+      "label": {
+        "zh-CN": "保存方式",
+        "en": "Save behavior"
+      },
+      "options": [
+        {
+          "value": "dialog",
+          "label": {
+            "zh-CN": "弹窗选择",
+            "en": "Ask location"
+          }
+        },
+        {
+          "value": "direct",
+          "label": {
+            "zh-CN": "直接保存",
+            "en": "Save directly"
+          }
+        }
+      ]
+    },
+    {
+      "key": "exportSaveDir",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "导出",
+        "en": "Export"
+      },
+      "placeholder": "~/Downloads",
+      "label": {
+        "zh-CN": "保存目录",
+        "en": "Save folder"
+      },
+      "browse": {
+        "command": "chat-nav.browseExportDir",
+        "label": {
+          "zh-CN": "浏览选择",
+          "en": "Browse"
+        }
+      }
+    },
+    {
+      "key": "exportFormats",
+      "type": "list",
+      "maxItems": 4,
+      "default": [
+        "md"
+      ],
+      "group": {
+        "zh-CN": "导出",
+        "en": "Export"
+      },
+      "label": {
+        "zh-CN": "导出格式",
+        "en": "Export formats"
+      },
+      "itemEditor": {
+        "kind": "ordered-preset-list",
+        "allowCustom": false,
+        "presets": [
+          {
+            "id": "md",
+            "label": {
+              "zh-CN": "Markdown (.md)",
+              "en": "Markdown (.md)"
+            },
+            "tag": {
+              "zh-CN": "纯文本",
+              "en": "Plaintext"
+            },
+            "description": {
+              "zh-CN": "导出为结构化 Markdown 文档并顺带复制到剪贴板",
+              "en": "Export structured Markdown and copy to clipboard"
+            }
+          },
+          {
+            "id": "png",
+            "label": {
+              "zh-CN": "长图 (.png)",
+              "en": "Long Image (.png)"
+            },
+            "tag": {
+              "zh-CN": "分享长图",
+              "en": "Share Card"
+            },
+            "description": {
+              "zh-CN": "渲染当前会话或选定轮次区间为高清长图，超长自动分段",
+              "en": "Render conversation or turn range as PNG share cards with auto slicing"
+            }
+          },
+          {
+            "id": "html",
+            "label": {
+              "zh-CN": "网页 (.html)",
+              "en": "HTML (.html)"
+            },
+            "tag": {
+              "zh-CN": "富文本排版",
+              "en": "Styled Web"
+            },
+            "description": {
+              "zh-CN": "导出为独立样式 HTML 文档，支持浏览器查看与打印",
+              "en": "Export standalone styled HTML document"
+            }
+          },
+          {
+            "id": "pdf",
+            "label": {
+              "zh-CN": "PDF (.pdf)",
+              "en": "PDF (.pdf)"
+            },
+            "tag": {
+              "zh-CN": "便携文档",
+              "en": "Portable"
+            },
+            "description": {
+              "zh-CN": "导出为可归档分享的 PDF 文档",
+              "en": "Export portable PDF document"
+            }
+          }
+        ]
+      }
     },
     {
       "key": "codeFoldMinLines",
@@ -101,104 +228,20 @@
       "min": 12,
       "max": 500,
       "default": 48,
-      "group": { "zh-CN": "代码块增强", "en": "Code Blocks" },
-      "unit": { "zh-CN": "行", "en": "lines" },
+      "unit": {
+        "zh-CN": "行",
+        "en": "lines"
+      },
       "placeholder": "48",
-      "label": { "zh-CN": "触发折叠的最小行数", "en": "Minimum lines for folding" },
-      "description": { "zh-CN": "已完成代码块达到或超过该行数时显示手动折叠开关（默认 48 行）", "en": "Show fold toggle when a completed code block reaches at least this many lines (default 48)" }
-    },
-    {
-      "key": "keepThinkingExpanded",
-      "type": "boolean",
-      "default": false,
-      "label": { "zh-CN": "锁定思考块保持展开", "en": "Keep thinking blocks expanded" },
-      "description": { "zh-CN": "防止宿主在输出完成后自动折叠已展开的思考过程卡片", "en": "Prevent the host from auto-collapsing thinking blocks after completion" }
-    },
-    {
-      "key": "enableInlineFileEditor",
-      "type": "boolean",
-      "default": true,
-      "label": { "zh-CN": "产物文件头内联编辑", "en": "Inline file editor" },
-      "description": { "zh-CN": "在对话内联文件卡片标题栏注入即时编辑与 ⌘S 保存按钮", "en": "Inject inline edit and Cmd+S save buttons on conversation file headers" }
-    },
-
-    {
-      "key": "searchRegexMode",
-      "type": "boolean",
-      "default": false,
-      "label": { "zh-CN": "全文检索默认启用正则", "en": "Enable regex search by default" },
-      "description": { "zh-CN": "打开检索栏时默认以正则表达式匹配当前对话内容", "en": "Default to regular-expression matching when searching conversation messages" }
-    },
-    {
-      "key": "searchCaseSensitive",
-      "type": "boolean",
-      "default": false,
-      "label": { "zh-CN": "全文检索区分大小写", "en": "Case-sensitive search" },
-      "description": { "zh-CN": "在全文检索时严格区分英文字母大小写", "en": "Match exact uppercase and lowercase characters during search" }
-    },
-    {
-      "key": "exportSaveBehavior",
-      "type": "enum",
-      "default": "dialog",
-      "group": { "zh-CN": "对话导出", "en": "Conversation Export" },
-      "label": { "zh-CN": "默认保存行为", "en": "Default save behavior" },
-      "description": { "zh-CN": "选择点击导出后弹出系统保存对话框，或直接保存到默认路径", "en": "Choose whether exporting opens the native save dialog or saves directly to the default directory" },
-      "options": [
-        { "value": "dialog", "label": { "zh-CN": "打开保存对话框", "en": "Open save dialog" } },
-        { "value": "direct", "label": { "zh-CN": "直接保存到默认路径", "en": "Save directly to default folder" } }
-      ]
-    },
-    {
-      "key": "exportSaveDir",
-      "type": "string",
-      "default": "",
-      "group": { "zh-CN": "对话导出", "en": "Conversation Export" },
-      "placeholder": "~/Downloads",
-      "label": { "zh-CN": "默认保存路径", "en": "Default save folder" },
-      "description": { "zh-CN": "作为保存对话框的默认初始目录或直接保存的目标目录；留空则使用 ~/Downloads", "en": "Initial folder for the save dialog or target folder for direct save; defaults to ~/Downloads when blank" },
-      "browse": {
-        "command": "chat-nav.browseExportDir",
-        "label": { "zh-CN": "浏览选择", "en": "Browse" }
-      }
-    },
-    {
-      "key": "exportFormats",
-      "type": "list",
-      "maxItems": 4,
-      "default": ["md"],
-      "group": { "zh-CN": "对话导出", "en": "Conversation Export" },
-      "label": { "zh-CN": "允许导出文件格式", "en": "Allowed export formats" },
-      "description": { "zh-CN": "支持 md、png、html、pdf；仅保留 1 项时点击导出直接保存，保留多项时先弹出格式选择", "en": "Supports md, png, html, pdf; single selection exports directly, multiple selection prompts format choice first" },
-      "itemEditor": {
-        "kind": "ordered-preset-list",
-        "allowCustom": false,
-        "presets": [
-          {
-            "id": "md",
-            "label": { "zh-CN": "Markdown (.md)", "en": "Markdown (.md)" },
-            "tag": { "zh-CN": "纯文本", "en": "Plaintext" },
-            "description": { "zh-CN": "导出为结构化 Markdown 文档并顺带复制到剪贴板", "en": "Export structured Markdown and copy to clipboard" }
-          },
-          {
-            "id": "png",
-            "label": { "zh-CN": "长图 (.png)", "en": "Long Image (.png)" },
-            "tag": { "zh-CN": "分享长图", "en": "Share Card" },
-            "description": { "zh-CN": "渲染当前会话或选定轮次区间为高清长图，超长自动分段", "en": "Render conversation or turn range as PNG share cards with auto slicing" }
-          },
-          {
-            "id": "html",
-            "label": { "zh-CN": "网页 (.html)", "en": "HTML (.html)" },
-            "tag": { "zh-CN": "富文本排版", "en": "Styled Web" },
-            "description": { "zh-CN": "导出为独立样式 HTML 文档，支持浏览器查看与打印", "en": "Export standalone styled HTML document" }
-          },
-          {
-            "id": "pdf",
-            "label": { "zh-CN": "PDF (.pdf)", "en": "PDF (.pdf)" },
-            "tag": { "zh-CN": "便携文档", "en": "Portable" },
-            "description": { "zh-CN": "导出为可归档分享的 PDF 文档", "en": "Export portable PDF document" }
-          }
-        ]
-      }
+      "label": {
+        "zh-CN": "折叠触发行数",
+        "en": "Fold min lines"
+      },
+      "visibleWhen": {
+        "key": "enableCodeBlockFold",
+        "equals": true
+      },
+      "advanced": true
     }
   ]
 }

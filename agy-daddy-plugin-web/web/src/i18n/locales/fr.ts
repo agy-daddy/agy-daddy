@@ -448,6 +448,7 @@ export const fr: I18nMessages = {
   'schema.hide': 'Masquer',
   'schema.show': 'Afficher',
   'schema.actionsTitle': 'Actions de l\'extension',
+  'schema.advancedTitle': "Avancé",
   'schema.saving': 'Enregistrement...',
   'schema.saveSettings': 'Enregistrer les paramètres',
   'schema.savedSuccess': 'Paramètres enregistrés',

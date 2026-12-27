@@ -1,163 +1,306 @@
 {
-  "title": { "zh-CN": "输入框增强", "en": "Composer Enhancements" },
+  "title": {
+    "zh-CN": "输入框增强",
+    "zh-TW": "輸入框增強",
+    "en": "Input Bar",
+    "ja": "入力バー強化",
+    "ko": "입력창 확장",
+    "es": "Barra de entrada",
+    "pt": "Barra de entrada",
+    "fr": "Barre de saisie",
+    "ru": "Панель ввода",
+    "it": "Barra di input"
+  },
   "fields": [
     {
       "key": "dispatchMode",
       "type": "enum",
       "default": "queue",
-      "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
+      "group": {
+        "zh-CN": "输入",
+        "en": "Input"
+      },
       "options": [
-        { "value": "queue", "label": { "zh-CN": "队列模式（运行中自动排队）", "en": "Queue mode (enqueue while running)" } },
-        { "value": "steer", "label": { "zh-CN": "立即模式（运行中直接插入）", "en": "Immediate mode (steer / send now)" } }
+        {
+          "value": "queue",
+          "label": {
+            "zh-CN": "排队发送",
+            "en": "Queue"
+          }
+        },
+        {
+          "value": "steer",
+          "label": {
+            "zh-CN": "立即插话",
+            "en": "Send now"
+          }
+        }
       ],
-      "label": { "zh-CN": "运行中消息发送模式", "en": "Message dispatch mode while running" },
-      "description": { "zh-CN": "决定 AI 正在生成时发送消息的行为：队列模式会先入队并显示在快捷词上方，支持重新编辑、立即插入或发到旁路对话；立即模式直接插话发送", "en": "Controls sending while a run is active: Queue mode enqueues messages above quick prompts for re-edit, immediate steer, or side chat; Immediate mode steers immediately" }
+      "label": {
+        "zh-CN": "生成中发送方式",
+        "en": "Send while busy"
+      }
     },
     {
       "key": "showQuickBar",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
-      "label": { "zh-CN": "快捷指令栏", "en": "Quick prompt bar" },
-      "description": { "zh-CN": "在输入框上方以自适应单行展示常用斜杠指令，超出可用宽度的条目自动折叠进右侧「更多」菜单", "en": "Show quick commands in an adaptive single row above the composer, collapsing overflow items into a right-side More menu" }
+      "group": {
+        "zh-CN": "输入",
+        "en": "Input"
+      },
+      "label": {
+        "zh-CN": "快捷指令栏",
+        "en": "Quick bar"
+      }
     },
     {
       "key": "ghostSuggest",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
-      "label": { "zh-CN": "感知提示", "en": "Contextual suggestions" },
-      "description": { "zh-CN": "在快捷栏上方以极简细条展示上下文下一步建议，支持 Tab / → 一键填入、↑ / ↓ 切换候选、Esc 隐藏", "en": "Show a lightweight contextual suggestion strip above the quick bar with Tab / → accept, ↑ / ↓ cycle, and Esc dismiss" }
-    },
-    {
-      "key": "arrowUpRecallLastSent",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
-      "label": { "zh-CN": "空输入框按 ↑ 回填上次消息", "en": "Recall last sent message with ↑" },
-      "description": { "zh-CN": "输入框为空时按下向上方向键（↑），自动填入上一次发送的消息并将光标置于末尾；与感知提示并存时 ↑ 优先用于历史回溯，↓ 仍用于切换感知提示", "en": "When the composer is empty, press ArrowUp (↑) to fill your last sent message and place the caret at the end" }
-    },
-    {
-      "key": "contextAwareQuickItems",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
-      "label": { "zh-CN": "上下文感知动态快捷条目", "en": "Context-aware quick items" },
-      "description": { "zh-CN": "根据当前对话状态（新建、上下文水位、生成中、报错等）动态补充或高亮相关快捷按钮，不消耗额外 Token", "en": "Uses zero-token local signals (new chat, context risk, busy state, reply keywords) to adapt quick buttons without scrambling your custom order" }
-    },
-    {
-      "key": "autoSummarizeFrequentPrompts",
-      "type": "boolean",
-      "default": false,
-      "group": { "zh-CN": "快捷输入栏", "en": "Quick Input Bar" },
-      "label": { "zh-CN": "自动总结历史高频手动发送词", "en": "Auto-summarize frequent manual prompts" },
-      "description": { "zh-CN": "开启后自动分析历史对话中的常用发送词，提炼为快捷条目（也可随时点击下方按钮手动总结）", "en": "Allow calling a fast LLM to analyze manual prompts across all historical sessions and populate addable items below" }
+      "group": {
+        "zh-CN": "输入",
+        "en": "Input"
+      },
+      "label": {
+        "zh-CN": "下一步建议",
+        "en": "Next-step hint"
+      }
     },
     {
       "key": "quickItems",
       "type": "list",
       "maxItems": 30,
-      "default": ["compact", "plan", "goal", "reload"],
-      "group": { "zh-CN": "快捷输入栏", "en": "Quick Input Bar" },
-      "label": { "zh-CN": "快捷输入条目与显示顺序", "en": "Quick input items & order" },
-      "description": { "zh-CN": "自定义输入框上方的快捷按钮与顺序；按钮显示名称，点击后向输入框填入对应指令", "en": "Customize quick buttons above the composer (button shows label, clicking fills command)" },
+      "default": [
+        "compact",
+        "plan",
+        "goal",
+        "reload"
+      ],
+      "group": {
+        "zh-CN": "输入",
+        "en": "Input"
+      },
+      "label": {
+        "zh-CN": "快捷条目",
+        "en": "Quick items"
+      },
       "itemEditor": {
         "kind": "ordered-preset-list",
         "allowCustom": true,
-        "labelPlaceholder": { "zh-CN": "UI 显示名称（如 提交 PR）", "en": "UI display label (e.g. Create PR)" },
-        "textPlaceholder": { "zh-CN": "实际填充命令或提示词（如 请运行测试并提交 PR）", "en": "Actual command or prompt to fill..." },
+        "labelPlaceholder": {
+          "zh-CN": "UI 显示名称（如 提交 PR）",
+          "en": "UI display label (e.g. Create PR)"
+        },
+        "textPlaceholder": {
+          "zh-CN": "实际填充命令或提示词（如 请运行测试并提交 PR）",
+          "en": "Actual command or prompt to fill..."
+        },
         "dynamicPresetsCommand": "composer.listFrequentPrompts",
-        "dynamicPoolTitle": { "zh-CN": "历史高频发送词（点击添加到上方）：", "en": "Frequent manual prompts (AI-summarized; click to add):" },
-        "dynamicEmptyHint": { "zh-CN": "暂无已提炼的高频词，点击右侧按钮立即分析历史对话", "en": "No summarized frequent prompts yet; click the button on the right to analyze sessions" },
+        "dynamicPoolTitle": {
+          "zh-CN": "历史高频发送词（点击添加到上方）：",
+          "en": "Frequent manual prompts (AI-summarized; click to add):"
+        },
         "dynamicAction": {
           "id": "summarize-frequent",
           "command": "composer.summarizeFrequentPrompts",
-          "label": { "zh-CN": "立即总结高频发送词", "en": "Summarize Frequent Prompts" }
+          "label": {
+            "zh-CN": "立即总结高频发送词",
+            "en": "Summarize Frequent Prompts"
+          }
         },
         "presets": [
           {
             "id": "compact",
-            "label": { "zh-CN": "压缩上下文", "en": "Compact" },
+            "label": {
+              "zh-CN": "压缩上下文",
+              "en": "Compact"
+            },
             "text": "/compact",
-            "tag": { "zh-CN": "防卡死", "en": "Anti-Stall" },
-            "description": { "zh-CN": "触发官方本地压缩，将冗长历史浓缩为高密度摘要", "en": "Triggers native compaction to summarize long history" }
+            "tag": {
+              "zh-CN": "防卡死",
+              "en": "Anti-Stall"
+            },
+            "description": {
+              "zh-CN": "触发官方本地压缩，将冗长历史浓缩为高密度摘要",
+              "en": "Triggers native compaction to summarize long history"
+            }
           },
           {
             "id": "plan",
-            "label": { "zh-CN": "规划模式", "en": "Plan" },
+            "label": {
+              "zh-CN": "规划模式",
+              "en": "Plan"
+            },
             "text": "/plan",
-            "tag": { "zh-CN": "先谋后动", "en": "Plan First" },
-            "description": { "zh-CN": "切换规划模式，先读代码并给出方案再动手修改", "en": "Enter planning mode before editing" }
+            "tag": {
+              "zh-CN": "先谋后动",
+              "en": "Plan First"
+            },
+            "description": {
+              "zh-CN": "切换规划模式，先读代码并给出方案再动手修改",
+              "en": "Enter planning mode before editing"
+            }
           },
           {
             "id": "grill-me",
-            "label": { "zh-CN": "追问对齐", "en": "Clarify" },
+            "label": {
+              "zh-CN": "追问对齐",
+              "en": "Clarify"
+            },
             "text": "/grill-me",
-            "tag": { "zh-CN": "需求澄清", "en": "Clarify" },
-            "description": { "zh-CN": "连环追问澄清模糊需求与边界条件", "en": "Interview to clarify requirements and edge cases" }
+            "tag": {
+              "zh-CN": "需求澄清",
+              "en": "Clarify"
+            },
+            "description": {
+              "zh-CN": "连环追问澄清模糊需求与边界条件",
+              "en": "Interview to clarify requirements and edge cases"
+            }
           },
           {
             "id": "btw",
-            "label": { "zh-CN": "插话提问", "en": "Side Q" },
+            "label": {
+              "zh-CN": "插话提问",
+              "en": "Side Q"
+            },
             "text": "/btw",
-            "tag": { "zh-CN": "旁路问答", "en": "Side Q" },
-            "description": { "zh-CN": "不打断当前主线进度的轻量旁路提问", "en": "Ask a quick side question without interrupting main flow" }
+            "tag": {
+              "zh-CN": "旁路问答",
+              "en": "Side Q"
+            },
+            "description": {
+              "zh-CN": "不打断当前主线进度的轻量旁路提问",
+              "en": "Ask a quick side question without interrupting main flow"
+            }
           },
           {
             "id": "learn",
-            "label": { "zh-CN": "提炼经验", "en": "Learn" },
+            "label": {
+              "zh-CN": "提炼经验",
+              "en": "Learn"
+            },
             "text": "/learn",
-            "tag": { "zh-CN": "规则沉淀", "en": "Learn" },
-            "description": { "zh-CN": "复盘本轮纠偏与踩坑，沉淀为长期规则或 Skill", "en": "Capture lessons learned as reusable skills or rules" }
+            "tag": {
+              "zh-CN": "规则沉淀",
+              "en": "Learn"
+            },
+            "description": {
+              "zh-CN": "复盘本轮纠偏与踩坑，沉淀为长期规则或 Skill",
+              "en": "Capture lessons learned as reusable skills or rules"
+            }
           },
           {
             "id": "goal",
-            "label": { "zh-CN": "持续到底", "en": "Goal" },
+            "label": {
+              "zh-CN": "持续到底",
+              "en": "Goal"
+            },
             "text": "/goal",
-            "tag": { "zh-CN": "长程死磕", "en": "Long Run" },
-            "description": { "zh-CN": "开启长程目标循环模式，直到目标彻底达成", "en": "Run until the specified goal is completely finished" }
+            "tag": {
+              "zh-CN": "长程死磕",
+              "en": "Long Run"
+            },
+            "description": {
+              "zh-CN": "开启长程目标循环模式，直到目标彻底达成",
+              "en": "Run until the specified goal is completely finished"
+            }
           },
           {
             "id": "boost",
-            "label": { "zh-CN": "深度攻坚", "en": "Boost" },
+            "label": {
+              "zh-CN": "深度攻坚",
+              "en": "Boost"
+            },
             "text": "/boost",
-            "tag": { "zh-CN": "单点深研", "en": "Deep Dive" },
-            "description": { "zh-CN": "调用 Boost 多智能体编排器深度推理与校验", "en": "Invoke Boost multi-agent orchestrator for complex tasks" }
+            "tag": {
+              "zh-CN": "单点深研",
+              "en": "Deep Dive"
+            },
+            "description": {
+              "zh-CN": "调用 Boost 多智能体编排器深度推理与校验",
+              "en": "Invoke Boost multi-agent orchestrator for complex tasks"
+            }
           },
           {
             "id": "swarm",
-            "label": { "zh-CN": "蜂群并发", "en": "Swarm" },
+            "label": {
+              "zh-CN": "蜂群并发",
+              "en": "Swarm"
+            },
             "text": "/swarm",
-            "tag": { "zh-CN": "横向分包", "en": "Parallel" },
-            "description": { "zh-CN": "调度多个子 Agent 并发协作拆分复杂任务", "en": "Spawn parallel agents collaborating on one task" }
+            "tag": {
+              "zh-CN": "横向分包",
+              "en": "Parallel"
+            },
+            "description": {
+              "zh-CN": "调度多个子 Agent 并发协作拆分复杂任务",
+              "en": "Spawn parallel agents collaborating on one task"
+            }
           },
           {
             "id": "teamwork",
-            "label": { "zh-CN": "团队协作", "en": "Teamwork" },
+            "label": {
+              "zh-CN": "团队协作",
+              "en": "Teamwork"
+            },
             "text": "/teamwork",
-            "tag": { "zh-CN": "军团流水", "en": "Pipeline" },
-            "description": { "zh-CN": "拉起 5 阶段自治 Agent 团队接管大型项目", "en": "Invoke autonomous agent team for large projects" }
+            "tag": {
+              "zh-CN": "军团流水",
+              "en": "Pipeline"
+            },
+            "description": {
+              "zh-CN": "拉起 5 阶段自治 Agent 团队接管大型项目",
+              "en": "Invoke autonomous agent team for large projects"
+            }
           },
           {
             "id": "browser",
-            "label": { "zh-CN": "浏览器", "en": "Browser" },
+            "label": {
+              "zh-CN": "浏览器",
+              "en": "Browser"
+            },
             "text": "/browser",
-            "tag": { "zh-CN": "网页实操", "en": "Web UI" },
-            "description": { "zh-CN": "唤醒内置浏览器子 Agent 实操网页与视觉核验", "en": "Launch browser subagent for web UI inspection" }
+            "tag": {
+              "zh-CN": "网页实操",
+              "en": "Web UI"
+            },
+            "description": {
+              "zh-CN": "唤醒内置浏览器子 Agent 实操网页与视觉核验",
+              "en": "Launch browser subagent for web UI inspection"
+            }
           },
           {
             "id": "schedule",
-            "label": { "zh-CN": "定时任务", "en": "Schedule" },
+            "label": {
+              "zh-CN": "定时任务",
+              "en": "Schedule"
+            },
             "text": "/schedule",
-            "tag": { "zh-CN": "定时巡检", "en": "Cron" },
-            "description": { "zh-CN": "创建后台 Cron 周期巡检或一次性定时提醒", "en": "Schedule a recurring cron or one-shot timer" }
+            "tag": {
+              "zh-CN": "定时巡检",
+              "en": "Cron"
+            },
+            "description": {
+              "zh-CN": "创建后台 Cron 周期巡检或一次性定时提醒",
+              "en": "Schedule a recurring cron or one-shot timer"
+            }
           },
           {
             "id": "reload",
-            "label": { "zh-CN": "重载规则", "en": "Reload Rules" },
+            "label": {
+              "zh-CN": "重载规则",
+              "en": "Reload Rules"
+            },
             "text": "重新读取 AGENTS",
-            "tag": { "zh-CN": "恢复约束", "en": "Rules" },
-            "description": { "zh-CN": "一键填入「重新读取 AGENTS」，恢复行为约束", "en": "Insert reload AGENTS prompt" }
+            "tag": {
+              "zh-CN": "恢复约束",
+              "en": "Rules"
+            },
+            "description": {
+              "zh-CN": "一键填入「重新读取 AGENTS」，恢复行为约束",
+              "en": "Insert reload AGENTS prompt"
+            }
           }
         ]
       }
@@ -166,9 +309,14 @@
       "key": "showPromptOptimizer",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "提示词优化", "en": "Prompt Optimizer" },
-      "label": { "zh-CN": "显示提示词优化入口", "en": "Show prompt optimizer button" },
-      "description": { "zh-CN": "在发送按键上方显示提示词优化图标按钮；关闭后仍可通过快捷键触发优化", "en": "Show the prompt optimizer icon button above the send button; keyboard shortcut continues to work when hidden" }
+      "group": {
+        "zh-CN": "优化",
+        "en": "Optimizer"
+      },
+      "label": {
+        "zh-CN": "提示词优化按钮",
+        "en": "Prompt optimizer"
+      }
     },
     {
       "key": "optimizerShortcut",
@@ -176,75 +324,143 @@
       "editorMode": "shortcut",
       "resetToDefault": true,
       "default": "Alt+Shift+O",
-      "group": { "zh-CN": "提示词优化", "en": "Prompt Optimizer" },
-      "label": { "zh-CN": "提示词优化快捷键", "en": "Prompt optimizer shortcut" },
-      "description": { "zh-CN": "默认 Alt+Shift+O（macOS 为 Option+Shift+O）；按下触发优化，刚优化完成时再按一次可撤回；点击录入框修改，清空或按 Backspace 禁用", "en": "Default Alt+Shift+O (Option+Shift+O on macOS); press to optimize or undo immediately after optimizing; click to record a new shortcut or clear to disable" }
+      "group": {
+        "zh-CN": "优化",
+        "en": "Optimizer"
+      },
+      "label": {
+        "zh-CN": "优化快捷键",
+        "en": "Optimizer shortcut"
+      }
     },
     {
       "key": "optimizerPrompt",
       "type": "string",
       "editorMode": "markdown-modal",
       "resetToDefault": true,
-      "openButtonLabel": { "zh-CN": "查看 / 修改提示词", "en": "View / Edit Prompt" },
-      "modalTitle": { "zh-CN": "提示词优化指令模板", "en": "Prompt Optimizer Instruction Template" },
+      "openButtonLabel": {
+        "zh-CN": "查看 / 修改提示词",
+        "en": "View / Edit Prompt"
+      },
+      "modalTitle": {
+        "zh-CN": "提示词优化指令模板",
+        "en": "Prompt Optimizer Instruction Template"
+      },
       "default": "你是一位精通 Google Cloud 提示工程（Prompt Engineering）原则的提示词优化专家。\n你的唯一任务是将 `<draft>` 标签内的用户原始提示词草稿，改写并优化为更清晰、具体、高质量的提示词，供软件工程与通用 AI 助手直接执行。\n\n## 提示词优化准则\n1. **明确任务与具体性（Clarity & Specificity）**：消除口语化模糊表达与指代不明，使用清晰的动作动词界定核心目标。\n2. **语境与角色定位（Context & Persona）**：根据任务性质自然提炼所需专业视角与作用范围；严禁编造草稿中未提及的业务事实、文件路径、接口名或参数。\n3. **复杂任务分步拆解（Step-by-Step Breakdown）**：若原草稿包含多个需求或复杂目标，拆解为逻辑清晰的有序步骤；若原草稿只是简单直接的单步指令，则保持精炼紧凑，不要强行扩写成冗长模板。\n4. **明确边界与输出格式（Constraints & Output Format）**：按需补充合理的边界约束、验收标准或期望的输出结构。\n5. **格式与标识符保真（Strict Preservation）**：\n   - 保持与原草稿一致的自然语言（中文输入则输出中文，英文输入则输出英文）；\n   - 原样保留草稿中的所有文件路径、代码片段、变量/函数名、URL 与 `@` 引用。\n\n> **重要限制**：不要回答、执行或解释 `<draft>` 中的问题！只直接输出优化后的提示词正文，不要包含任何开场白、解释说明、引号或外层代码块包裹。",
-      "group": { "zh-CN": "提示词优化", "en": "Prompt Optimizer" },
-      "placeholder": { "zh-CN": "支持 Markdown 排版与 {{draft}} 占位符；留空则使用默认提示词", "en": "Supports Markdown formatting and {{draft}} placeholder; leave blank for default" },
-      "label": { "zh-CN": "提示词优化指令模板", "en": "Prompt optimizer system instruction" },
-      "description": { "zh-CN": "通过弹窗完整查看与编辑发送给快速模型的改写指令（支持 Markdown 预览与 {{draft}} 占位符）", "en": "View and edit the full optimizer instruction in a Markdown-capable modal (supports {{draft}} placeholder)" }
+      "group": {
+        "zh-CN": "优化",
+        "en": "Optimizer"
+      },
+      "placeholder": {
+        "zh-CN": "留空用默认模板",
+        "en": "Leave blank for default"
+      },
+      "label": {
+        "zh-CN": "优化指令模板",
+        "en": "Optimizer prompt"
+      }
     },
     {
       "key": "autoAccept",
       "type": "boolean",
       "default": false,
-      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
-      "label": { "zh-CN": "自动批准安全步骤 (Auto-Accept)", "en": "Auto-Accept safe steps" },
-      "description": { "zh-CN": "默认关闭；启用后自动确认常规操作，但命中高危命令时仍会拦截提醒", "en": "Default OFF; confirms routine actions while blocking high-risk commands" }
-    },
-    {
-      "key": "pushHighRiskToApprovalQueue",
-      "type": "boolean",
-      "default": true,
-      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
-      "label": { "zh-CN": "开启 Auto-Accept 时推送高危拦截到跨端审批队列", "en": "Push high-risk blocks to ApprovalQueue when Auto-Accept is on" },
-      "description": { "zh-CN": "开启 Auto-Accept 且命中高危规则时，自动推送审批请求至 Host ApprovalQueue（支持手机 PWA / PC Web / Telegram 等跨端远程放行）", "en": "When Auto-Accept is enabled and a high-risk rule matches, push an approval request to Host ApprovalQueue for cross-device remote approval" }
-    },
-    {
-      "key": "pushHighRiskWithoutAutoAccept",
-      "type": "boolean",
-      "default": false,
-      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
-      "label": { "zh-CN": "即使关闭 Auto-Accept 也推送原生高危确认按钮到审批队列", "en": "Push native high-risk action buttons to ApprovalQueue even when Auto-Accept is off" },
-      "description": { "zh-CN": "关闭 Auto-Accept 时，检测到桌面端原生高危确认按钮仍同步推送至 Host ApprovalQueue，支持远程安全放行或桌面手动点击自动消警", "en": "Even when Auto-Accept is off, push detected native high-risk confirmation buttons to Host ApprovalQueue for remote approval" }
+      "group": {
+        "zh-CN": "安全",
+        "en": "Safety"
+      },
+      "label": {
+        "zh-CN": "自动批准安全步骤",
+        "en": "Auto-approve safe steps"
+      },
+      "description": {
+        "zh-CN": "高危操作仍会拦截",
+        "en": "High-risk actions still prompt"
+      }
     },
     {
       "key": "secretGuardEnabled",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
-      "label": { "zh-CN": "发送前密钥 / Token 检测", "en": "Pre-send secret / token guard" },
-      "description": { "zh-CN": "发送前在本地检测 API Key、Token、私钥等敏感信息，不向外部发送文本", "en": "Scan composer text locally before sending for API keys, tokens, and private keys without sending text externally" }
+      "group": {
+        "zh-CN": "安全",
+        "en": "Safety"
+      },
+      "label": {
+        "zh-CN": "敏感信息检测",
+        "en": "Secret leak guard"
+      }
     },
     {
       "key": "secretGuardAction",
       "type": "enum",
       "default": "prompt",
-      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
+      "group": {
+        "zh-CN": "安全",
+        "en": "Safety"
+      },
       "options": [
-        { "value": "prompt", "label": { "zh-CN": "拦下并提示确认", "en": "Block and prompt" } },
-        { "value": "auto-redact", "label": { "zh-CN": "直接脱敏后发送", "en": "Auto-redact and send" } }
+        {
+          "value": "prompt",
+          "label": {
+            "zh-CN": "弹窗确认",
+            "en": "Ask to confirm"
+          }
+        },
+        {
+          "value": "auto-redact",
+          "label": {
+            "zh-CN": "自动脱敏",
+            "en": "Auto-redact"
+          }
+        }
       ],
-      "label": { "zh-CN": "命中敏感信息后的行为", "en": "Action when secrets are detected" },
-      "description": { "zh-CN": "「拦下并提示确认」会弹窗展示已遮掩的命中项；「直接脱敏后发送」会自动遮掩敏感部分后发出", "en": "Prompt shows masked matches with Redact & Send / Send Anyway / Cancel; Auto-redact replaces matches with partial masks before sending" }
+      "label": {
+        "zh-CN": "命中后处理",
+        "en": "On secret detected"
+      },
+      "visibleWhen": {
+        "key": "secretGuardEnabled",
+        "equals": true
+      }
     },
     {
       "key": "secretGuardWhitelist",
       "type": "list",
       "maxItems": 50,
       "default": [],
-      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
-      "label": { "zh-CN": "密钥检测白名单", "en": "Secret guard whitelist" },
-      "description": { "zh-CN": "填写要放行的规则 ID（如 generic_secret_assignment）或测试用占位串（长度 >= 4）；命中的条目将跳过拦截", "en": "Rule IDs (e.g. generic_secret_assignment) or test literal substrings (length >= 4) to skip during pre-send scanning" }
+      "label": {
+        "zh-CN": "检测白名单",
+        "en": "Guard allowlist"
+      },
+      "visibleWhen": {
+        "key": "secretGuardEnabled",
+        "equals": true
+      },
+      "advanced": true
+    },
+    {
+      "key": "pushHighRiskToApprovalQueue",
+      "type": "boolean",
+      "default": true,
+      "label": {
+        "zh-CN": "高危同步跨端审批",
+        "en": "Sync high-risk approvals"
+      },
+      "visibleWhen": {
+        "key": "autoAccept",
+        "equals": true
+      },
+      "advanced": true
+    },
+    {
+      "key": "autoSummarizeFrequentPrompts",
+      "type": "boolean",
+      "default": false,
+      "label": {
+        "zh-CN": "自动提炼高频词",
+        "en": "Auto-learn frequent prompts"
+      },
+      "advanced": true
     }
   ]
 }

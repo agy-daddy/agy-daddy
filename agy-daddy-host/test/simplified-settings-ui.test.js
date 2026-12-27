@@ -237,3 +237,71 @@ test('simplified settings UI: 2 top-level tabs, legacy route aliases, and clean 
     await host.dispose();
   }
 });
+
+test('slimmed plugin detail UI: hides field.key fallback, collapses advanced fields, and toggles detailDescription', async () => {
+  const doc = createMockDocument();
+  const { fetchFn } = createMockBridge({
+    '/host/plugins': () => ({
+      ok: true,
+      plugins: [
+        {
+          id: 'agy-daddy.slim-demo',
+          displayName: '精简示例',
+          description: '一句话简介',
+          detailDescription: '这里是悬停或点击后才会展开的完整插件功能说明。',
+          version: '1.0.0',
+          trustLevel: 'T0',
+          enabled: true,
+          active: true,
+          settingsSchema: {
+            title: { 'zh-CN': '精简示例', en: 'Slim Demo' },
+            fields: [
+              { key: 'primaryToggle', type: 'boolean', default: true, label: { 'zh-CN': '主选项', en: 'Primary' } },
+              { key: 'advOption', type: 'string', default: '', advanced: true, label: { 'zh-CN': '高级项', en: 'Advanced' } }
+            ]
+          },
+          settingsValues: { primaryToggle: true, advOption: '' }
+        }
+      ],
+      catalog: []
+    })
+  });
+
+  const host = createHostRuntime({
+    document: doc,
+    fetch: fetchFn,
+    bridgePort: 39113,
+    hostToken: 'tok-slim-demo',
+    anchorsRegistry: buildTestAnchors(),
+    hostSettings: { injectNativeSettings: false }
+  });
+
+  try {
+    await host.openSettings({ tab: 'plugins', pluginId: 'agy-daddy.slim-demo' });
+    await flushAsync();
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+
+    // 1. 无 description 时不裸露 field.key 代码变量名
+    assert.equal(shadow.querySelector('.ag-field-key'), null);
+    assert.ok(shadow.querySelector('[data-setting-key="primaryToggle"]'));
+
+    // 2. advanced 字段默认折叠，点击展开后显示
+    assert.equal(shadow.querySelector('[data-setting-key="advOption"]'), null);
+    const advToggle = shadow.querySelector('#agy-plugin-advanced-toggle');
+    assert.ok(advToggle);
+    advToggle.click();
+    assert.ok(shadow.querySelector('[data-setting-key="advOption"]'));
+
+    // 3. 顶部精简副标题 + 悬停/点击展开详情入口
+    const infoBtn = shadow.querySelector('#agy-plugin-detail-info-btn');
+    assert.ok(infoBtn);
+    assert.equal(infoBtn.getAttribute('title'), '这里是悬停或点击后才会展开的完整插件功能说明。');
+    assert.equal(shadow.querySelector('#agy-plugin-detail-intro-card'), null);
+    infoBtn.click();
+    const introCard = shadow.querySelector('#agy-plugin-detail-intro-card');
+    assert.ok(introCard);
+    assert.equal(introCard.textContent, '这里是悬停或点击后才会展开的完整插件功能说明。');
+  } finally {
+    await host.dispose();
+  }
+});

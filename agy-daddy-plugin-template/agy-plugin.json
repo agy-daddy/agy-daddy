@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "Hello 示例插件",
-    "en": "Hello Sample Plugin"
+    "zh-CN": "Hello 示例",
+    "zh-TW": "Hello 範例",
+    "en": "Hello Sample",
+    "ja": "Hello サンプル",
+    "ko": "Hello 샘플",
+    "es": "Ejemplo Hello",
+    "pt": "Exemplo Hello",
+    "fr": "Exemple Hello",
+    "ru": "Пример Hello",
+    "it": "Esempio Hello"
   },
   "description": {
-    "zh-CN": "Agy-Daddy 插件开发模板，包含配置项、命令注册与样式隔离示例",
-    "en": "Starter template for Agy-Daddy plugins with managed settings, commands, and scoped styles"
+    "zh-CN": "插件开发示例模板",
+    "en": "Sample plugin template"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -68,5 +76,9 @@
       "schema": "./settings.schema.json"
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "Agy-Daddy 插件开发模板，包含配置项、命令注册与样式隔离示例",
+    "en": "Starter template for Agy-Daddy plugins with managed settings, commands, and scoped styles"
   }
 }

@@ -448,6 +448,7 @@ export const zhTW: I18nMessages = {
   'schema.hide': '隱藏',
   'schema.show': '顯示',
   'schema.actionsTitle': '外掛操作',
+  'schema.advancedTitle': "進階設定",
   'schema.saving': '儲存中...',
   'schema.saveSettings': '儲存設定',
   'schema.savedSuccess': '設定已儲存',

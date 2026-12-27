@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "用量胶囊与面板",
-    "en": "Usage Capsule & Panel"
+    "zh-CN": "用量统计",
+    "zh-TW": "用量統計",
+    "en": "Usage Stats",
+    "ja": "使用量統計",
+    "ko": "사용량 통계",
+    "es": "Estadísticas de uso",
+    "pt": "Estatísticas de uso",
+    "fr": "Statistiques d'utilisation",
+    "ru": "Статистика расхода",
+    "it": "Statistiche d'uso"
   },
   "description": {
-    "zh-CN": "顶栏累计用量胶囊、52 周多维度热力图、API 参考费用折算与订阅套餐管理",
-    "en": "Topbar cumulative token capsule, 52-week heatmap, API equivalent cost estimator, and subscription tier config"
+    "zh-CN": "用量统计、热力图与费用",
+    "en": "Usage heatmap & costs"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -84,5 +92,9 @@
       "mcp": "./native/mcp.json"
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "顶栏累计用量胶囊、52 周多维度热力图、API 参考费用折算与订阅套餐管理",
+    "en": "Topbar cumulative token capsule, 52-week heatmap, API equivalent cost estimator, and subscription tier config"
   }
 }

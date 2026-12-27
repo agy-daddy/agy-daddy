@@ -273,6 +273,8 @@ async function activate(host, options = {}) {
         prBody,
         base,
         draft,
+        autoCloseIssue,
+        mergeMethod,
         method,
         cleanupWorktree,
         worktreePath,
@@ -308,7 +310,8 @@ async function activate(host, options = {}) {
               title,
               body: prBody,
               base,
-              draft: Boolean(draft)
+              draft: Boolean(draft),
+              ...(autoCloseIssue !== undefined ? { autoCloseIssue } : {})
             });
           } else {
             result = await engine.mergeLocal({ repoPath, taskId, sourceBranch: branch });
@@ -317,6 +320,7 @@ async function activate(host, options = {}) {
           result = await engine.mergePull({
             repoPath,
             number,
+            mergeMethod,
             method,
             cleanupWorktree: Boolean(cleanupWorktree),
             worktreePath,

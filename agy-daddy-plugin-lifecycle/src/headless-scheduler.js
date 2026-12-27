@@ -190,9 +190,19 @@ class HeadlessScheduler {
           prompt: session.prompt
         });
         if (session.status === 'running') {
-          if (reply?.text) this._appendLog(session, 'stdout', reply.text);
-          session.status = 'completed';
-          session.exitCode = 0;
+          const outText = reply?.outputText || reply?.lastHandoff?.summary || reply?.text || '';
+          if (outText) this._appendLog(session, 'stdout', outText);
+          const replyStatus = String(reply?.status || '').toLowerCase();
+          if (replyStatus === 'error' || replyStatus === 'timed_out' || replyStatus === 'cancelled' || replyStatus === 'stopped') {
+            const errMsg = reply?.error || `External agent session ${replyStatus}`;
+            session.status = 'failed';
+            session.error = errMsg;
+            session.exitCode = 1;
+            this._appendLog(session, 'stderr', errMsg);
+          } else {
+            session.status = 'completed';
+            session.exitCode = 0;
+          }
           session.endedAt = new Date().toISOString();
           this._emitChange(session);
         }

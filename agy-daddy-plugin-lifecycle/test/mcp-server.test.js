@@ -182,3 +182,76 @@ test('main MCP server connects to live plugin bridge, executes lifecycle tools, 
   await deactivate();
   assert.equal(readBridgeInfo(dataDir), null);
 });
+
+test('MCP server forwards autoCloseIssue and mergeMethod/method correctly', async (t) => {
+  const { baseDir, repoDir } = makeTempGitRepo('https://github.com/agy-daddy/demo.git');
+  const dataDir = path.join(baseDir, 'plugin-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const queue = new ApprovalQueue();
+  const gitService = new HostGitService({ approvalQueue: queue, recoveryDir: path.join(baseDir, 'recovery') });
+  const captured = [];
+
+  t.after(async () => {
+    await deactivate();
+    queue.dispose();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const host = {
+    git: {
+      ...gitService.createScopedApi('agy-daddy.lifecycle', { permissions: ['git:read', 'git:write'] }),
+      async push() { return { ok: true }; }
+    },
+    approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
+    settings: { get: () => ({ maxConcurrency: 2 }), onChange: () => () => {} },
+    storage: {
+      async writeJson(name, data) { fs.writeFileSync(path.join(dataDir, name), JSON.stringify(data), 'utf8'); },
+      async remove(name) { fs.rmSync(path.join(dataDir, name), { force: true }); }
+    },
+    services: {
+      async provide() {},
+      async call(_svc, method, params) {
+        captured.push({ method, params });
+        if (method === 'getIssue') {
+          return { ok: true, issue: { number: 8, title: 'MCP PR body', body: 'Desc', state: 'open' } };
+        }
+        if (method === 'createPull') {
+          return { ok: true, pull: { number: 22, body: params.body } };
+        }
+        if (method === 'mergePull') {
+          return { ok: true, merged: true, mergeMethod: params.mergeMethod };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  await activate(host, { cliCommand: process.execPath, disableMcpBridge: false });
+
+  const prRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 10,
+    method: 'tools/call',
+    params: {
+      name: 'lifecycle_create_pull',
+      arguments: { repoPath: repoDir, taskId: '#8', body: 'Manual verify first', autoCloseIssue: false }
+    }
+  }, { dataDir });
+  assert.equal(prRes.result.structuredContent.ok, true);
+  assert.match(prRes.result.structuredContent.result.pull.body, /Refs #8/);
+  assert.doesNotMatch(prRes.result.structuredContent.result.pull.body, /Closes #8/);
+
+  const mergeRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 11,
+    method: 'tools/call',
+    params: {
+      name: 'lifecycle_merge_pull',
+      arguments: { repoPath: repoDir, number: 22, method: 'squash' }
+    }
+  }, { dataDir });
+  assert.equal(mergeRes.result.structuredContent.ok, true);
+  const mergeCall = captured.find((c) => c.method === 'mergePull');
+  assert.equal(mergeCall.params.mergeMethod, 'squash');
+  assert.equal('method' in mergeCall.params, false);
+});

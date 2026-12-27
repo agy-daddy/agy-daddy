@@ -56,7 +56,7 @@ function readLocalPrTemplate(repoPath) {
   return '';
 }
 
-function buildPullBody({ task, customBody, repoPath }) {
+function buildPullBody({ task, customBody, repoPath, autoCloseIssue = true }) {
   const parts = [];
   if (customBody && String(customBody).trim()) {
     parts.push(String(customBody).trim());
@@ -69,10 +69,25 @@ function buildPullBody({ task, customBody, repoPath }) {
     }
   }
   if (task?.number && Number.isInteger(Number(task.number))) {
-    const closesLine = `Closes #${Number(task.number)}`;
+    const num = Number(task.number);
     const joined = parts.join('\n\n');
-    if (!new RegExp(`Closes\\s+#${Number(task.number)}\\b`, 'i').test(joined)) {
-      parts.push(closesLine);
+    if (autoCloseIssue === false) {
+      const closingRe = new RegExp(
+        `\\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\\s*:?\\s*([a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+#${num}\\b|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/${num}\\b(?:\\/|[?#][^\\s)\\]]*)?|#${num}\\b)`,
+        'gi'
+      );
+      const neutralized = parts.map((p) => p.replace(closingRe, 'Refs $1'));
+      parts.length = 0;
+      parts.push(...neutralized);
+      const updatedJoined = parts.join('\n\n');
+      if (!new RegExp(`\\bRefs\\s+#${num}\\b`, 'i').test(updatedJoined)) {
+        parts.push(`Refs #${num}`);
+      }
+    } else {
+      const closesLine = `Closes #${num}`;
+      if (!new RegExp(`Closes\\s+#${num}\\b`, 'i').test(joined)) {
+        parts.push(closesLine);
+      }
     }
   }
   return parts.join('\n\n').trim();
@@ -111,6 +126,7 @@ function deriveTaskStage(task = {}, ctx = {}) {
 class LifecycleEngine {
   constructor(options = {}) {
     this.host = options.host;
+    this.autoCloseIssue = options.autoCloseIssue !== undefined ? Boolean(options.autoCloseIssue) : true;
     this._knownRepoPaths = new Set();
     this.dataSource = options.dataSource || new LifecycleDataSource({
       host: options.host,
@@ -224,6 +240,9 @@ class LifecycleEngine {
   /** @param {Record<string, any>} [settings] @param {Record<string, any>} [options] */
   applySettings(settings = {}, options = {}) {
     if (!settings || typeof settings !== 'object') return;
+    if (typeof settings.autoCloseIssue === 'boolean') {
+      this.autoCloseIssue = settings.autoCloseIssue;
+    }
     this.scheduler.setConfig({
       maxConcurrency: settings.maxConcurrency,
       runner: settings.headlessRunner,
@@ -467,7 +486,7 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
-  async createPullRequest({ repoPath, taskId, worktreePath, branch, title, body, base, draft = false, ...rest } = {}) {
+  async createPullRequest({ repoPath, taskId, worktreePath, branch, title, body, base, draft = false, autoCloseIssue, ...rest } = {}) {
     assertNoBypassFlags(rest);
     this._trackRepoPath(repoPath);
     const taskRes = await this.dataSource.getTask({ repoPath, taskId });
@@ -486,7 +505,8 @@ class LifecycleEngine {
     });
 
     const prTitle = (title && String(title).trim()) || task.title || targetBranch;
-    const prBody = buildPullBody({ task, customBody: body, repoPath });
+    const effectiveAutoClose = autoCloseIssue !== undefined ? Boolean(autoCloseIssue) : this.autoCloseIssue;
+    const prBody = buildPullBody({ task, customBody: body, repoPath, autoCloseIssue: effectiveAutoClose });
 
     const prRes = await this.dataSource.callGitHubService('createPull', {
       repoPath,
@@ -547,13 +567,14 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
-  async mergePull({ repoPath, number, method, cleanupWorktree = false, worktreePath, taskId, ...rest } = {}) {
+  async mergePull({ repoPath, number, mergeMethod, method, cleanupWorktree = false, worktreePath, taskId, ...rest } = {}) {
     assertNoBypassFlags(rest);
+    const resolvedMethod = mergeMethod || method;
     // Approval is strictly enforced by agy-daddy.github / host.github; do not duplicate approval here
     const mergeRes = await this.dataSource.callGitHubService('mergePull', {
       repoPath,
       number,
-      ...(method ? { method } : {})
+      ...(resolvedMethod ? { mergeMethod: resolvedMethod } : {})
     });
 
     let cleanupRes = null;

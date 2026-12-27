@@ -162,8 +162,11 @@ export interface ForkSessionResponse {
 export interface CreateSessionRequest {
   title?: string;
   workspaceUri?: string;
+  workspaceUris?: string[];
   worktreePath?: string;
   projectId?: string | null;
+  groupId?: string | null;
+  targetScope?: 'worktree' | 'repo' | 'group';
   standalone?: boolean;
 }
 

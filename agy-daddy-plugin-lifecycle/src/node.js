@@ -65,6 +65,18 @@ function createMcpActionDispatcher(engine) {
         return engine.mergeLocal(params);
       case 'lifecycle_list_releases':
         return engine.listReleases(params);
+      case 'lifecycle_create_issue':
+        return engine.createIssue(params);
+      case 'lifecycle_update_issue':
+        return engine.updateIssue(params);
+      case 'lifecycle_comment_issue':
+        return engine.commentIssue(params);
+      case 'lifecycle_get_pull_diff':
+        return engine.getPullDiff(params);
+      case 'lifecycle_comment_pull':
+        return engine.commentPull(params);
+      case 'lifecycle_review_pull':
+        return engine.reviewPull(params);
       case 'lifecycle_configure_watcher':
         return engine.watcher.configureProject(params.repoPath, params);
       default: {
@@ -196,6 +208,12 @@ async function activate(host, options = {}) {
     getPullChecks: (params = {}) => engine.getPullChecks(params),
     getFailedCheckLogs: (params = {}) => engine.getFailedCheckLogs(params),
     listReleases: (params = {}) => engine.listReleases(params),
+    createIssue: (params = {}) => engine.createIssue(params),
+    updateIssue: (params = {}) => engine.updateIssue(params),
+    commentIssue: (params = {}) => engine.commentIssue(params),
+    getPullDiff: (params = {}) => engine.getPullDiff(params),
+    commentPull: (params = {}) => engine.commentPull(params),
+    reviewPull: (params = {}) => engine.reviewPull(params),
     mergeLocal: (params = {}) => engine.mergeLocal(params),
     mergePull: (params = {}) => engine.mergePull(params),
     listSessions: () => engine.scheduler.listSessions(),
@@ -340,6 +358,14 @@ async function activate(host, options = {}) {
             section: 'done'
           });
           engine._emitEvent('lifecycle:tasks-changed@1', { repoPath, taskId, stage: 'Done' });
+        } else if (resolvedAction === 'close_issue') {
+          const issueNum = Number(body.issueNumber || String(taskId || '').replace(/^#/, ''));
+          result = await engine.updateIssue({
+            repoPath,
+            number: issueNum,
+            state: 'closed',
+            stateReason: 'completed'
+          });
         } else {
           return {
             ok: false,

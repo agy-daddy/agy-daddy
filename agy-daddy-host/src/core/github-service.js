@@ -301,7 +301,7 @@ class HostGitHubService {
       'pr', 'list',
       '--state', state,
       '--limit', String(limit),
-      '--json', 'number,title,state,author,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,createdAt,updatedAt,mergedAt,closedAt,url'
+      '--json', 'number,title,body,state,author,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,closingIssuesReferences,createdAt,updatedAt,mergedAt,closedAt,url'
     ], params);
     return { ok: true, state, pulls: Array.isArray(pulls) ? pulls : [] };
   }

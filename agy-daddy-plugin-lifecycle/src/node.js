@@ -230,10 +230,12 @@ async function activate(host, options = {}) {
   if (host?.bridge && typeof host.bridge.registerRoute === 'function') {
     disposers.push(await host.bridge.registerRoute('/snapshot', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
-      const discovered = await engine._discoverWorkspaceRepos(body.repoPath ? [body.repoPath] : []);
-      const activeRepoPath = (typeof body.repoPath === 'string' && body.repoPath.trim())
-        ? body.repoPath.trim()
-        : (discovered[0] || '');
+      const snapCtx = await engine.resolveSnapshotContext({
+        repoPath: typeof body.repoPath === 'string' ? body.repoPath : '',
+        sessionId: typeof body.sessionId === 'string' ? body.sessionId : ''
+      });
+      const discovered = snapCtx.repoPaths;
+      const activeRepoPath = snapCtx.activeRepoPath;
 
       let tasksRes = null;
       let tasksError = null;
@@ -263,6 +265,9 @@ async function activate(host, options = {}) {
         repoPath: activeRepoPath || null,
         repoPaths: discovered,
         sessions: engine.scheduler.listSessions(),
+        externalSessions: Array.isArray(tasksRes?.externalSessions)
+          ? tasksRes.externalSessions
+          : snapCtx.externalSessions,
         maxConcurrency: engine.scheduler.maxConcurrency,
         watcher: {
           enabled: engine.watcher.defaults.enabled,

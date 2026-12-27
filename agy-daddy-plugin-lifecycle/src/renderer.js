@@ -48,6 +48,29 @@ function computeExpandedWidth(win) {
   return Math.max(420, Math.min(EXPANDED_PANEL_WIDTH, vw - 88));
 }
 
+function formatRepoOptionLabel(repoPath, allPaths = []) {
+  const clean = String(repoPath || '').replace(/[\\/]+$/, '');
+  if (!clean) return '';
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  const base = parts[parts.length - 1] || clean;
+  const dupes = (Array.isArray(allPaths) ? allPaths : []).filter((p) => {
+    const pParts = String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+    return (pParts[pParts.length - 1] || p) === base;
+  });
+  if (dupes.length > 1 && parts.length >= 2) {
+    return `${parts[parts.length - 2]}/${base}`;
+  }
+  return base;
+}
+
+function formatTasksError(tasksError, t) {
+  if (!tasksError) return '';
+  if (tasksError.code === 'GITHUB_SERVICE_UNAVAILABLE') {
+    return t('error.githubUnavailable');
+  }
+  return String(tasksError.message || tasksError.code || '');
+}
+
 /** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   dispose();
@@ -79,13 +102,17 @@ async function mount(ctx) {
   let snapshot = {
     ok: true,
     repoPath: null,
+    repoPaths: [],
     tasks: [],
     sessions: [],
+    externalSessions: [],
     maxConcurrency: settings.maxConcurrency || 2,
     watcher: { enabled: Boolean(settings.watchEnabled) },
     recoveryPoints: []
   };
 
+  let selectedRepoPath = '';
+  let refreshDebounceTimer = null;
   let isExpanded = Boolean(settings.drawerDefaultExpanded);
   let activeTab = isExpanded ? 'board' : 'pipeline';
   let activeLane = 'Plan';
@@ -123,11 +150,25 @@ async function mount(ctx) {
   });
   capsule.setMode(settings.topbarCapsuleMode);
 
-  async function refreshSnapshot() {
+  async function refreshSnapshot(opts = {}) {
     if (disposed || !ctx?.bridge?.post) return;
+    const requestedRepoPath = typeof opts.repoPath === 'string'
+      ? opts.repoPath.trim()
+      : selectedRepoPath;
+    let sessionId = '';
+    try {
+      const hostDomAny = /** @type {any} */ (ctx?.hostDom);
+      if (typeof hostDomAny?.getSessionId === 'function') {
+        sessionId = String(hostDomAny.getSessionId() || '').trim();
+      }
+    } catch {}
+    const payload = {
+      ...(requestedRepoPath ? { repoPath: requestedRepoPath } : {}),
+      ...(sessionId ? { sessionId } : {})
+    };
     try {
       /** @type {any} */
-      const res = await ctx.bridge.post('/snapshot', {});
+      const res = await ctx.bridge.post('/snapshot', payload);
       if (res && res.ok) {
         snapshot = res;
         capsule.updateSnapshot(snapshot);
@@ -141,6 +182,15 @@ async function mount(ctx) {
         renderPanel();
       }
     } catch {}
+  }
+
+  function scheduleRefreshSnapshot() {
+    if (disposed) return;
+    if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+    refreshDebounceTimer = setTimeout(() => {
+      refreshDebounceTimer = null;
+      void refreshSnapshot();
+    }, 150);
   }
 
   async function fetchPullChecks(repoPath, number) {
@@ -197,7 +247,7 @@ async function mount(ctx) {
   }
 
   async function handleOpenGuiSession(task) {
-    const cascadeId = task?.hostSession?.cascadeId;
+    const cascadeId = task?.hostSession?.cascadeId || task?.hostSession?.sessionId;
     if (cascadeId && ctx?.commands?.execute) {
       try {
         await ctx.commands.execute('host.openSession', cascadeId);
@@ -385,12 +435,58 @@ async function mount(ctx) {
     header.appendChild(headerActions);
     rootEl.appendChild(header);
 
-    if (noticeText) {
+    const repoList = Array.isArray(snapshot?.repoPaths) && snapshot.repoPaths.length > 0
+      ? snapshot.repoPaths
+      : (snapshot?.repoPath ? [snapshot.repoPath] : []);
+    if (repoList.length > 0) {
+      const repoBar = doc.createElement('div');
+      repoBar.className = 'agy-lc-repobar';
+
+      const repoSelect = doc.createElement('select');
+      repoSelect.className = 'agy-lc-select agy-lc-repo-select';
+      repoSelect.setAttribute('data-action', 'select-repo');
+      repoSelect.setAttribute('aria-label', t('drawer.repoSelect'));
+      const currentRepo = snapshot.repoPath || repoList[0] || '';
+      if (currentRepo) repoSelect.setAttribute('title', currentRepo);
+      for (const rp of repoList) {
+        const opt = doc.createElement('option');
+        opt.value = rp;
+        opt.textContent = formatRepoOptionLabel(rp, repoList);
+        opt.title = rp;
+        if (rp === currentRepo) opt.selected = true;
+        repoSelect.appendChild(opt);
+      }
+      repoSelect.addEventListener('change', () => {
+        const nextRepo = String(repoSelect.value || '').trim();
+        if (!nextRepo || nextRepo === snapshot.repoPath) return;
+        selectedRepoPath = nextRepo;
+        selectedTaskId = '';
+        openMoveMenuTaskId = '';
+        justMergedTaskId = '';
+        pullChecksCache = new Map();
+        setNotice('');
+        void refreshSnapshot({ repoPath: nextRepo });
+      });
+      repoBar.appendChild(repoSelect);
+
+      if (repoList.length > 1) {
+        const countPill = doc.createElement('span');
+        countPill.className = 'agy-lc-pill';
+        countPill.textContent = t('drawer.repoCount', { count: repoList.length });
+        repoBar.appendChild(countPill);
+      }
+      rootEl.appendChild(repoBar);
+    }
+
+    const effectiveNotice = noticeText || formatTasksError(snapshot?.tasksError, t);
+    const effectiveIsError = noticeText ? noticeIsError : Boolean(snapshot?.tasksError);
+
+    if (effectiveNotice) {
       const banner = doc.createElement('div');
-      banner.className = `agy-lc-banner ${noticeIsError ? 'agy-lc-banner-error' : 'agy-lc-banner-info'}`;
-      banner.setAttribute('role', noticeIsError ? 'alert' : 'status');
+      banner.className = `agy-lc-banner ${effectiveIsError ? 'agy-lc-banner-error' : 'agy-lc-banner-info'}`;
+      banner.setAttribute('role', effectiveIsError ? 'alert' : 'status');
       const msgSpan = doc.createElement('span');
-      msgSpan.textContent = noticeText;
+      msgSpan.textContent = effectiveNotice;
       const closeBanner = doc.createElement('button');
       closeBanner.type = 'button';
       closeBanner.className = 'agy-lc-btn agy-lc-btn-icon';
@@ -398,6 +494,9 @@ async function mount(ctx) {
       closeBanner.textContent = '×';
       closeBanner.addEventListener('click', () => {
         setNotice('');
+        if (snapshot?.tasksError) {
+          snapshot = { ...snapshot, tasksError: null };
+        }
         renderPanel();
       });
       banner.appendChild(msgSpan);
@@ -581,11 +680,13 @@ async function mount(ctx) {
     for (const topic of [
       'lifecycle:tasks-changed@1',
       'lifecycle:session-changed@1',
+      'lifecycle:pr-ci-changed@1',
+      'host:worktree-sessions-changed@1',
       'host:approval-requested@1',
       'host:approval-resolved@1'
     ]) {
       disposers.push(ctx.events.on(topic, () => {
-        if (!disposed) void refreshSnapshot();
+        if (!disposed) scheduleRefreshSnapshot();
       }));
     }
   }
@@ -628,12 +729,17 @@ async function mount(ctx) {
       activeTab,
       activeLane,
       selectedTaskId,
+      selectedRepoPath,
       capsule: capsule.getState(),
       snapshot
     }),
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (refreshDebounceTimer) {
+        clearTimeout(refreshDebounceTimer);
+        refreshDebounceTimer = null;
+      }
       capsule.dispose();
       for (const fn of disposers) {
         try { if (typeof fn === 'function') fn(); } catch {}

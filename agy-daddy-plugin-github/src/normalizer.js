@@ -79,6 +79,13 @@ function normalizePullItem(raw = {}) {
   const rawState = String(raw.state || 'open').toLowerCase();
   const isMerged = Boolean(raw.merged || raw.merged_at || rawState === 'merged');
   const state = isMerged ? 'MERGED' : (rawState === 'closed' ? 'CLOSED' : 'OPEN');
+  const closingIssueNumbers = Array.isArray(raw.closingIssuesReferences)
+    ? Array.from(new Set(
+        raw.closingIssuesReferences
+          .map((ref) => Number(typeof ref === 'object' && ref !== null ? ref.number : ref))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      ))
+    : [];
   return {
     number: Number(raw.number),
     title: String(raw.title || ''),
@@ -92,6 +99,7 @@ function normalizePullItem(raw = {}) {
     baseRefName: raw.baseRefName || raw.base?.ref || '',
     isDraft: Boolean(raw.isDraft ?? raw.draft),
     reviewDecision: raw.reviewDecision || '',
+    ...(closingIssueNumbers.length > 0 ? { closingIssueNumbers } : {}),
     ...(raw.additions !== undefined ? { additions: Number(raw.additions) || 0 } : {}),
     ...(raw.deletions !== undefined ? { deletions: Number(raw.deletions) || 0 } : {}),
     ...(raw.changedFiles !== undefined || raw.changed_files !== undefined

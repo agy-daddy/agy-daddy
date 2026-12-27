@@ -84,6 +84,44 @@
       "group": { "zh-CN": "PR 与交付策略", "en": "PR & Delivery" },
       "label": { "zh-CN": "创建 PR 时自动追加 Closes #N", "en": "Append Closes #N When Creating PR" },
       "description": { "zh-CN": "开启时在 PR 正文自动追加 Closes #N（合并时自动关闭 Issue）；关闭时改写 Refs #N，保留 Issue 至本机实测完成后手动关闭", "en": "When enabled, appends Closes #N to PR bodies (auto-closes issue on merge). When disabled, writes Refs #N so the issue stays open for manual local verification." }
+    },
+    {
+      "key": "requireChecksPassing",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "PR 与交付策略", "en": "PR & Delivery" },
+      "label": { "zh-CN": "合并前强制要求 CI 全绿", "en": "Require All CI Checks Passing Before Merge" },
+      "description": { "zh-CN": "开启后，若 PR 检查存在失败、运行中或未知状态，mergePull 直接 fail-closed 拦截合并", "en": "When enabled, mergePull fails closed unless all PR CI checks are passing." }
+    },
+    {
+      "key": "prWatchEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "PR CI 状态监听", "en": "PR CI Watcher" },
+      "label": { "zh-CN": "启用 PR CI 状态监听", "en": "Enable PR CI Status Watcher" },
+      "description": { "zh-CN": "开启后定期检查 open PR 的 CI 状态迁移并发出通知或触发只读 Review", "en": "Poll open PR CI status transitions to emit notifications or trigger read-only reviews." }
+    },
+    {
+      "key": "prWatchAction",
+      "type": "enum",
+      "default": "notify",
+      "visibleWhen": { "key": "prWatchEnabled", "equals": true },
+      "group": { "zh-CN": "PR CI 状态监听", "en": "PR CI Watcher" },
+      "options": [
+        { "value": "notify", "label": { "zh-CN": "仅通知", "en": "Notify Only" } },
+        { "value": "codex_review", "label": { "zh-CN": "CI 绿后触发只读 Review", "en": "Trigger Read-Only Review When Green" } }
+      ],
+      "label": { "zh-CN": "CI 通过后动作", "en": "Action When CI Passes" },
+      "description": { "zh-CN": "选择同一 commit 的 CI 全绿后的处理方式", "en": "Choose what happens when CI passes for a PR commit." }
+    },
+    {
+      "key": "prWatchReviewAdapterId",
+      "type": "string",
+      "default": "codex",
+      "visibleWhen": { "key": "prWatchAction", "equals": "codex_review" },
+      "group": { "zh-CN": "PR CI 状态监听", "en": "PR CI Watcher" },
+      "label": { "zh-CN": "自动 Review 适配器 ID", "en": "Auto-Review Adapter ID" },
+      "description": { "zh-CN": "CI 全绿后自动发起只读审阅会话时使用的外部 Agent 适配器 ID", "en": "External agent adapter ID used for automatic read-only review sessions." }
     }
   ]
 }

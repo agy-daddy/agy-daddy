@@ -150,6 +150,7 @@ class HeadlessScheduler {
       prompt: params.prompt || `Work on task ${taskId} described in ${path.join(worktreePath, '.agents', 'CURRENT_TASK.md')}`,
       runner,
       adapterId: params.adapterId || this.externalAdapterId || '',
+      mode: typeof params.mode === 'string' && params.mode.trim() ? params.mode.trim() : null,
       cliCommand: params.cliCommand || this.cliCommand,
       cliArgs: Array.isArray(params.cliArgs) ? params.cliArgs : null,
       externalSessionId: null,
@@ -200,7 +201,8 @@ class HeadlessScheduler {
         this._emitChange(session);
         const reply = await this.host.agents.sendMessage({
           sessionId: session.externalSessionId,
-          prompt: session.prompt
+          prompt: session.prompt,
+          ...(session.mode ? { mode: session.mode } : {})
         });
         if (session.status === 'running') {
           const outText = reply?.outputText || reply?.lastHandoff?.summary || reply?.text || '';

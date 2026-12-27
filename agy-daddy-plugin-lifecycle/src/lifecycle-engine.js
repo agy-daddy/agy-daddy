@@ -7,6 +7,7 @@ const { LifecycleDataSource, makeError } = require('./data-source');
 const { deriveOrReuseWorktree, buildBranchName } = require('./worktree-context');
 const { HeadlessScheduler } = require('./headless-scheduler');
 const { IssueWatcher } = require('./issue-watcher');
+const { PrCiWatcher } = require('./pr-ci-watcher');
 
 const LIFECYCLE_STAGES = Object.freeze(['Plan', 'Work', 'Review', 'Ship', 'Verify', 'Done']);
 
@@ -132,6 +133,7 @@ class LifecycleEngine {
   constructor(options = {}) {
     this.host = options.host;
     this.autoCloseIssue = options.autoCloseIssue !== undefined ? Boolean(options.autoCloseIssue) : true;
+    this.requireChecksPassing = Boolean(options.requireChecksPassing);
     this._knownRepoPaths = new Set();
     this.dataSource = options.dataSource || new LifecycleDataSource({
       host: options.host,
@@ -164,6 +166,73 @@ class LifecycleEngine {
         }
       }
     });
+    this.prWatcher = options.prWatcher || new PrCiWatcher({
+      host: options.host,
+      dataSource: this.dataSource,
+      pollIntervalMs: options.pollIntervalMs,
+      onCiStateChanged: (payload) => {
+        this._emitEvent('lifecycle:pr-ci-changed@1', {
+          ...payload,
+          notification: {
+            title: `PR #${payload.number} CI ${payload.overallState}`,
+            body: `${payload.title || ''} (${String(payload.headSha || '').slice(0, 7)})`.trim(),
+            level: payload.overallState === 'failing' ? 'error' : 'info'
+          }
+        });
+      },
+      onCiPassingReview: async ({ repoPath, pull, headSha, adapterId }) => {
+        const prNum = Number(pull?.number);
+        const baseRef = pull?.baseRefName || 'main';
+        const shortSha = String(headSha || '').slice(0, 7);
+        const taskId = `PR-${prNum}@${shortSha || 'head'}`;
+        let wtPath = pull?.worktreePath || '';
+
+        if (!wtPath && headSha && this.host?.git && typeof this.host.git.listWorktrees === 'function') {
+          try {
+            const wtRes = await this.host.git.listWorktrees({ repoPath });
+            const list = Array.isArray(wtRes?.worktrees) ? wtRes.worktrees : [];
+            const matched = list.find((w) => (
+              w?.head === headSha &&
+              w?.exists !== false &&
+              !w?.prunable
+            ));
+            if (matched?.path) wtPath = matched.path;
+          } catch {}
+        }
+
+        if (!wtPath && headSha && this.host?.git && typeof this.host.git.createWorktree === 'function') {
+          const targetWt = path.join(path.dirname(path.resolve(repoPath)), '.worktrees', `${path.basename(path.resolve(repoPath))}-pr-${prNum}-${shortSha}`);
+          const created = await this.host.git.createWorktree({
+            repoPath,
+            worktreePath: targetWt,
+            detach: true,
+            startPoint: headSha
+          });
+          wtPath = created?.worktreePath || targetWt;
+        }
+
+        if (!wtPath) {
+          throw makeError('REVIEW_WORKTREE_REQUIRED', `No checkout matching PR #${prNum} commit ${headSha} could be resolved`);
+        }
+
+        await this.scheduler.enqueue({
+          taskId,
+          role: 'review',
+          mode: 'read-only',
+          repoPath,
+          worktreePath: wtPath,
+          branch: pull?.headRefName || '',
+          runner: 'external',
+          adapterId: adapterId || 'codex',
+          prompt: [
+            '[READ-ONLY REVIEW CONSTRAINT]',
+            'Operate strictly in read-only review mode. Do NOT modify files, commit, push, or merge.',
+            `Review PR #${prNum} (${pull?.title || ''}) against ${baseRef} at commit ${headSha}.`,
+            'Report prioritized actionable findings.'
+          ].join('\n')
+        });
+      }
+    });
   }
 
   _emitEvent(topic, payload) {
@@ -186,6 +255,12 @@ class LifecycleEngine {
             requiredLabel: this.watcher.defaults.requiredLabel,
             projectCount: this.watcher.projects.size
           },
+          prWatcher: {
+            enabled: this.prWatcher.defaults.enabled,
+            action: this.prWatcher.defaults.action,
+            reviewAdapterId: this.prWatcher.defaults.reviewAdapterId,
+            projectCount: this.prWatcher.projects.size
+          },
           updatedAt: new Date().toISOString(),
           ...extra
         };
@@ -200,6 +275,9 @@ class LifecycleEngine {
     this._knownRepoPaths.add(clean);
     if (this.watcher.defaults.enabled && !this.watcher.projects.has(clean)) {
       this.watcher.configureProject(clean, this.watcher.getDefaultConfig());
+    }
+    if (this.prWatcher.defaults.enabled && !this.prWatcher.projects.has(clean)) {
+      this.prWatcher.configureProject(clean, this.prWatcher.getDefaultConfig());
     }
   }
 
@@ -248,6 +326,9 @@ class LifecycleEngine {
     if (typeof settings.autoCloseIssue === 'boolean') {
       this.autoCloseIssue = settings.autoCloseIssue;
     }
+    if (typeof settings.requireChecksPassing === 'boolean') {
+      this.requireChecksPassing = settings.requireChecksPassing;
+    }
     this.scheduler.setConfig({
       maxConcurrency: settings.maxConcurrency,
       runner: settings.headlessRunner,
@@ -262,6 +343,7 @@ class LifecycleEngine {
       if (typeof p === 'string' && p.trim()) this._knownRepoPaths.add(p.trim());
     }
     this.watcher.applySettings(settings, { repoPaths: extraRepoPaths });
+    this.prWatcher.applySettings(settings, { repoPaths: extraRepoPaths });
   }
 
   async syncWatcherFromWorkspace(settings = null, options = {}) {
@@ -270,6 +352,7 @@ class LifecycleEngine {
       ...(Array.isArray(settings?.watchRepoPaths) ? settings.watchRepoPaths : [])
     ];
     const repoPaths = await this._discoverWorkspaceRepos(extra);
+    this.prWatcher.applySettings(settings || {}, { repoPaths });
     return this.watcher.applySettings(settings || {}, { repoPaths });
   }
 
@@ -641,14 +724,18 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
-  async mergePull({ repoPath, number, mergeMethod, method, cleanupWorktree = false, worktreePath, taskId, ...rest } = {}) {
+  async mergePull({ repoPath, number, mergeMethod, method, cleanupWorktree = false, worktreePath, taskId, requireChecksPassing, ...rest } = {}) {
     assertNoBypassFlags(rest);
     const resolvedMethod = mergeMethod || method;
+    const enforceChecks = requireChecksPassing !== undefined
+      ? Boolean(requireChecksPassing)
+      : this.requireChecksPassing;
     // Approval is strictly enforced by agy-daddy.github / host.github; do not duplicate approval here
     const mergeRes = await this.dataSource.callGitHubService('mergePull', {
       repoPath,
       number,
-      ...(resolvedMethod ? { mergeMethod: resolvedMethod } : {})
+      ...(resolvedMethod ? { mergeMethod: resolvedMethod } : {}),
+      ...(enforceChecks ? { requireChecksPassing: true } : {})
     });
 
     let cleanupRes = null;
@@ -669,6 +756,7 @@ class LifecycleEngine {
 
   async dispose() {
     this.watcher.dispose();
+    this.prWatcher.dispose();
     await this.scheduler.dispose();
   }
 }

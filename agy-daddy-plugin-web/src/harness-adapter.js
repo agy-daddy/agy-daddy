@@ -2394,14 +2394,22 @@ function createHarnessAdapter({
     },
 
     /** @param {Record<string, any>} [opts] */
-    async createSession({ title, workspaceUri } = {}) {
+    async createSession({ title, workspaceUri, workspaceUris } = {}) {
       const baseParams = {
         source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
         metadata: { ...DEFAULT_METADATA }
       };
       const cleanUri = typeof workspaceUri === 'string' && workspaceUri.trim() ? workspaceUri.trim() : '';
-      const resp = await rpc.call('StartCascade', cleanUri
-        ? { ...baseParams, workspaceUris: [cleanUri] }
+      const uriList = [];
+      if (Array.isArray(workspaceUris)) {
+        for (const u of workspaceUris) {
+          const clean = typeof u === 'string' ? u.trim() : '';
+          if (clean && !uriList.includes(clean)) uriList.push(clean);
+        }
+      }
+      if (uriList.length === 0 && cleanUri) uriList.push(cleanUri);
+      const resp = await rpc.call('StartCascade', uriList.length > 0
+        ? { ...baseParams, workspaceUris: uriList }
         : baseParams);
       if (!resp?.cascadeId) {
         throw createAdapterError('StartCascade did not return cascadeId', 502, 'RPC_INVALID_RESPONSE');
@@ -2412,7 +2420,8 @@ function createHarnessAdapter({
         ok: true,
         cascadeId: resp.cascadeId,
         ...(title ? { title } : {}),
-        ...(cleanUri ? { workspaceUri: cleanUri } : {})
+        ...(uriList[0] ? { workspaceUri: uriList[0] } : {}),
+        ...(uriList.length > 0 ? { workspaceUris: uriList } : {})
       };
     },
 

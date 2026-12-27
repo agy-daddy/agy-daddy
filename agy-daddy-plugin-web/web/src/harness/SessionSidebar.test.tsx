@@ -481,6 +481,7 @@ describe('SessionSidebar', () => {
     fireEvent.click(screen.getByTestId('project-new-session-proj-alpha'));
     expect(onCreateSession).toHaveBeenCalledWith({
       projectId: 'proj-alpha',
+      targetScope: 'repo',
       workspaceUri: 'file:///Users/dev/alpha',
     });
     expect(onSelectProjectFilter).not.toHaveBeenCalled();
@@ -556,6 +557,7 @@ describe('SessionSidebar', () => {
     fireEvent.click(screen.getByTestId('project-new-session-app-proj-zero'));
     expect(onCreateSession).toHaveBeenCalledWith({
       projectId: 'app-proj-zero',
+      targetScope: 'repo',
       workspaceUri: 'file:///Users/dev/app-empty',
     });
 

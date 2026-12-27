@@ -299,9 +299,11 @@ class HeadlessScheduler {
     });
   }
 
-  async pause(taskId, role = 'code') {
+  async pause(taskId, role) {
     const rawKey = String(taskId || '').trim();
-    const key = this.sessions.has(rawKey) ? rawKey : resolveSessionKey(rawKey, role);
+    const key = role !== undefined
+      ? resolveSessionKey(rawKey, role)
+      : (this.sessions.has(rawKey) ? rawKey : resolveSessionKey(rawKey, 'code'));
     const session = this.sessions.get(key);
     if (!session) {
       return { ok: false, errorCode: 'SESSION_NOT_FOUND', taskId: key };

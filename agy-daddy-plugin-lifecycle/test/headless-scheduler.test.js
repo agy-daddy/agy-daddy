@@ -207,4 +207,22 @@ test('HeadlessScheduler keeps code and review sessions isolated for the same tas
   await scheduler.pause('T-99', 'code');
   assert.equal(scheduler.getSession('T-99', 'code').status, 'paused');
   assert.equal(scheduler.getSession('T-99', 'review').status, 'completed');
+
+  // Pausing explicit role='review' must target T-99:review and NOT stop T-99 code
+  await scheduler.enqueue({
+    taskId: 'T-99',
+    role: 'code',
+    worktreePath: wt,
+    cliArgs: ['-e', 'setInterval(() => {}, 1000);']
+  });
+  await scheduler.enqueue({
+    taskId: 'T-99',
+    role: 'review',
+    worktreePath: wt,
+    cliArgs: ['-e', 'setInterval(() => {}, 1000);']
+  });
+  await scheduler.pause('T-99', 'review');
+  assert.equal(scheduler.getSession('T-99', 'review').status, 'paused');
+  assert.equal(scheduler.getSession('T-99', 'code').status, 'running');
+  await scheduler.pause('T-99', 'code');
 });

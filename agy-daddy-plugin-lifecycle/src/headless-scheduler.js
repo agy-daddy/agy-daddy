@@ -193,7 +193,7 @@ class HeadlessScheduler {
           const outText = reply?.outputText || reply?.lastHandoff?.summary || reply?.text || '';
           if (outText) this._appendLog(session, 'stdout', outText);
           const replyStatus = String(reply?.status || '').toLowerCase();
-          if (replyStatus === 'error' || replyStatus === 'timed_out' || replyStatus === 'cancelled') {
+          if (replyStatus === 'error' || replyStatus === 'timed_out' || replyStatus === 'cancelled' || replyStatus === 'stopped') {
             const errMsg = reply?.error || `External agent session ${replyStatus}`;
             session.status = 'failed';
             session.error = errMsg;

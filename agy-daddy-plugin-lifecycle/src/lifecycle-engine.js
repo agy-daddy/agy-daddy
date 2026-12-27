@@ -72,9 +72,13 @@ function buildPullBody({ task, customBody, repoPath, autoCloseIssue = true }) {
     const num = Number(task.number);
     const joined = parts.join('\n\n');
     if (autoCloseIssue === false) {
-      const refsLine = `Refs #${num}`;
-      if (!new RegExp(`Refs\\s+#${num}\\b`, 'i').test(joined)) {
-        parts.push(refsLine);
+      const closingRe = new RegExp(`\\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\\s*:?\\s*#${num}\\b`, 'gi');
+      const neutralized = parts.map((p) => p.replace(closingRe, `Refs #${num}`));
+      parts.length = 0;
+      parts.push(...neutralized);
+      const updatedJoined = parts.join('\n\n');
+      if (!new RegExp(`\\bRefs\\s+#${num}\\b`, 'i').test(updatedJoined)) {
+        parts.push(`Refs #${num}`);
       }
     } else {
       const closesLine = `Closes #${num}`;

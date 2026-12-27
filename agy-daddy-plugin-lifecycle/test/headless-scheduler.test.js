@@ -80,7 +80,8 @@ test('HeadlessScheduler external runner captures outputText, lastHandoff.summary
     ['E-HO', { status: 'completed', outputText: '', lastHandoff: { summary: 'summary from handoff' } }],
     ['E-ERR', { status: 'error', outputText: 'partial output', error: 'auth failed' }],
     ['E-TO', { status: 'timed_out', outputText: '' }],
-    ['E-CXL', { status: 'cancelled', outputText: '', error: 'cancelled by user' }]
+    ['E-CXL', { status: 'cancelled', outputText: '', error: 'cancelled by user' }],
+    ['E-STOP', { status: 'stopped', outputText: '' }]
   ]);
 
   let seq = 0;
@@ -153,4 +154,8 @@ test('HeadlessScheduler external runner captures outputText, lastHandoff.summary
   const sCxl = scheduler.getSession('E-CXL');
   assert.equal(sCxl.status, 'failed');
   assert.equal(sCxl.error, 'cancelled by user');
+
+  const sStop = scheduler.getSession('E-STOP');
+  assert.equal(sStop.status, 'failed');
+  assert.equal(sStop.error, 'External agent session stopped');
 });

@@ -275,11 +275,11 @@ test('createPullRequest respects autoCloseIssue setting/override (Refs #N vs Clo
   assert.match(prRefs.pull.body, /Refs #42/);
   assert.doesNotMatch(prRefs.pull.body, /Closes #42/);
 
-  // 3. Plugin setting autoCloseIssue=false applies when not overridden
+  // 3. Plugin setting autoCloseIssue=false applies when not overridden and neutralizes existing closing keywords
   engine.applySettings({ autoCloseIssue: false });
-  const prSettingOff = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Setting off' });
+  const prSettingOff = await engine.createPullRequest({ repoPath: repoDir, taskId: '#42', body: 'Setting off\n\nFixes #42\nCloses: #42' });
   assert.match(prSettingOff.pull.body, /Refs #42/);
-  assert.doesNotMatch(prSettingOff.pull.body, /Closes #42/);
+  assert.doesNotMatch(prSettingOff.pull.body, /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*#42\b/i);
 
   // 4. mergePull forwards legacy `method` and explicit `mergeMethod` as `mergeMethod`
   await engine.mergePull({ repoPath: repoDir, number: 100, method: 'squash' });

@@ -128,7 +128,7 @@ const TOOLS = [
         body: { type: 'string' },
         base: { type: 'string' },
         draft: { type: 'boolean' },
-        autoCloseIssue: { type: 'boolean', description: 'If true (default), append Closes #N; if false, append Refs #N so the issue stays open for local verification' }
+        autoCloseIssue: { type: 'boolean', description: 'If false (default), append Refs #N so the issue stays open for local verification; if true, append Closes #N' }
       },
       required: ['repoPath', 'taskId'],
       additionalProperties: false

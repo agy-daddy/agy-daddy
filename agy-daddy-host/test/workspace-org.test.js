@@ -1058,3 +1058,111 @@ test('archiveWorktree persists metadata, rejects main worktree, keeps isMultiWor
     cleanupDir(tmp);
   }
 });
+
+test('resolveAndValidateSessionTarget supports group multi-workspace and repo/worktree scopes; bindSessionWorkspace persists groupId and workspaceUris', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wo-group-'));
+  try {
+    const repoA = path.join(tmp, 'repo-a');
+    const repoB = path.join(tmp, 'repo-b');
+    const wtA = path.join(tmp, 'repo-a-feat');
+    initGitRepo(repoA, 'main');
+    initGitRepo(repoB, 'main');
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/a', wtA], { cwd: repoA, stdio: 'ignore' });
+
+    const runtime = createWorkspaceOrgRuntime();
+    const orgPath = path.join(tmp, 'session-org.json');
+    const core = createSessionOrgCore({
+      orgPath,
+      dbPath: null,
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+
+    const grp = core.mutateGroup({ action: 'create', name: 'Platform' });
+    assert.equal(grp.ok, true);
+    const groupId = grp.group.id;
+
+    // Missing group -> 404 GROUP_NOT_FOUND
+    const missingRes = await resolveAndValidateSessionTarget(
+      { groupId: 'grp-missing', targetScope: 'group' },
+      { resolveGroupById: () => null }
+    );
+    assert.equal(missingRes.ok, false);
+    assert.equal(missingRes.statusCode, 404);
+    assert.equal(missingRes.error, 'GROUP_NOT_FOUND');
+
+    // Empty/invalid group -> 400 GROUP_HAS_NO_VALID_WORKSPACES
+    const emptyRes = await resolveAndValidateSessionTarget(
+      { groupId, targetScope: 'group' },
+      {
+        resolveGroupById: () => ({
+          id: groupId,
+          name: 'Platform',
+          workspaceUris: ['/etc', path.join(tmp, 'does-not-exist')]
+        })
+      }
+    );
+    assert.equal(emptyRes.ok, false);
+    assert.equal(emptyRes.statusCode, 400);
+    assert.equal(emptyRes.error, 'GROUP_HAS_NO_VALID_WORKSPACES');
+
+    // Valid group with duplicate + forbidden path -> deduplicated multi-workspace result
+    const groupRes = await resolveAndValidateSessionTarget(
+      { groupId, targetScope: 'group' },
+      {
+        getAllowedRoots: () => [repoA, repoB],
+        worktreeDiscovery: runtime.worktreeDiscovery,
+        resolveGroupById: () => ({
+          id: groupId,
+          name: 'Platform',
+          projects: [{ rootPath: repoA }, { rootPath: repoB }],
+          workspaceUris: [`file://${repoA}`, '/etc']
+        })
+      }
+    );
+    assert.equal(groupRes.ok, true);
+    assert.equal(groupRes.targetScope, 'group');
+    assert.equal(groupRes.groupId, groupId);
+    assert.equal(groupRes.groupName, 'Platform');
+    assert.equal(groupRes.workspacePaths.length, 2);
+    assert.equal(groupRes.workspaceUris.length, 2);
+    assert.equal(groupRes.worktreeId, null);
+
+    // Explicit repo vs worktree scopes
+    const repoRes = await resolveAndValidateSessionTarget(
+      { projectId: 'proj-a', targetScope: 'repo' },
+      { resolveProjectById: () => ({ id: 'proj-a', name: 'Repo A', rootPath: repoA }) }
+    );
+    assert.equal(repoRes.ok, true);
+    assert.equal(repoRes.targetScope, 'repo');
+    assert.equal(repoRes.workspaceUris.length, 1);
+
+    const wtRes = await resolveAndValidateSessionTarget(
+      { worktreePath: wtA },
+      { worktreeDiscovery: runtime.worktreeDiscovery }
+    );
+    assert.equal(wtRes.ok, true);
+    assert.equal(wtRes.targetScope, 'worktree');
+    assert.equal(wtRes.workspaceUris.length, 1);
+
+    // bindSessionWorkspace persists groupId, targetScope, workspaceUris, sessionGroupMap, groups[].sessionIds
+    const bindRes = core.bindSessionWorkspace('cid-group-1', {
+      groupId,
+      targetScope: 'group',
+      workspacePath: groupRes.workspacePath,
+      workspaceUri: groupRes.workspaceUri,
+      workspaceUris: groupRes.workspaceUris
+    });
+    assert.equal(bindRes.ok, true);
+    assert.equal(bindRes.binding.groupId, groupId);
+    assert.equal(bindRes.binding.targetScope, 'group');
+    assert.equal(bindRes.binding.worktreeId, null);
+    assert.equal(bindRes.binding.workspaceUris.length, 2);
+
+    const orgSnap = core.getOrg();
+    assert.equal(orgSnap.sessionGroupMap['cid-group-1'], groupId);
+    const savedGrp = orgSnap.groups.find((g) => g.id === groupId);
+    assert.ok(savedGrp?.sessionIds.includes('cid-group-1'));
+  } finally {
+    cleanupDir(tmp);
+  }
+});

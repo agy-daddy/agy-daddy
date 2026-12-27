@@ -3562,12 +3562,12 @@ export const SessionSidebar = React.memo(function SessionSidebar({
                   type="button"
                   className={`${styles.iconBtn} ${styles.groupDeleteBtn}`}
                   data-testid={`group-new-session-${group.id}`}
-                  disabled={!canCreateDefaultSession}
-                  title={t('sidebar.newSession')}
+                  disabled={!canMutateOrg}
+                  title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : t('sidebar.newSession')}
                   aria-label={`${t('sidebar.newSession')} ${group.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!canCreateDefaultSession) return;
+                    if (!canMutateOrg) return;
                     onCreateSession({
                       groupId: group.id,
                       targetScope: 'group',

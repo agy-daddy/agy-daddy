@@ -372,7 +372,8 @@ test('PAT mode mergePull with requireChecksPassing=true fails closed on failing/
   assert.equal(mergeCalled, 1);
 
   // Passing check-run + failing legacy commit status -> blocked before ApprovalQueue
-  let statusPayload = { statuses: [{ context: 'legacy/ci', state: 'failure', description: 'failed' }] };
+  let statusPayload = { total_count: 1, state: 'failure', statuses: [{ context: 'legacy/ci', state: 'failure', description: 'failed' }] };
+  let statusHttpCode = 200;
   const statusMock = createMockHost({
     settings: { defaultMode: 'pat', defaultPatSource: 'env', defaultEnvVar: 'TEST_PAT' },
     fetchHandler: async (url) => {
@@ -383,6 +384,7 @@ test('PAT mode mergePull with requireChecksPassing=true fails closed on failing/
         return jsonResponse({ total_count: 1, check_runs: [{ name: 'ci', status: 'completed', conclusion: 'success' }] });
       }
       if (url.includes('/commits/deadbeef/status')) {
+        if (statusHttpCode >= 400) return jsonResponse({ message: 'server error' }, statusHttpCode);
         return jsonResponse(statusPayload);
       }
       return jsonResponse({});
@@ -390,6 +392,14 @@ test('PAT mode mergePull with requireChecksPassing=true fails closed on failing/
   });
   await activate(statusMock.host, { env: { TEST_PAT: 'ghp_test_token' } });
   const statusSvc = statusMock.providedServices.get('github').methods;
+  await assert.rejects(
+    () => statusSvc.mergePull({ repo: 'agy-daddy/agy-daddy', number: 10, requireChecksPassing: true }),
+    (err) => err.code === 'GITHUB_CI_NOT_PASSING'
+  );
+  assert.equal(statusMock.approvalsCalls.length, 0);
+
+  // Passing check-run + /status HTTP 500 -> fails closed (blocked before ApprovalQueue)
+  statusHttpCode = 500;
   await assert.rejects(
     () => statusSvc.mergePull({ repo: 'agy-daddy/agy-daddy', number: 10, requireChecksPassing: true }),
     (err) => err.code === 'GITHUB_CI_NOT_PASSING'

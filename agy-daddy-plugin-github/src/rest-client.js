@@ -411,13 +411,21 @@ class GitHubRestClient {
         break;
       }
     }
-    try {
+    let statusCount = 0;
+    let statusTotal = NaN;
+    let combinedStatusState = '';
+    for (let page = 1; page <= maxPages; page += 1) {
       const { data: statusData } = await this._request(
-        `/repos/${slug}/commits/${sha}/status?per_page=${perPage}`,
+        `/repos/${slug}/commits/${sha}/status?per_page=${perPage}&page=${page}`,
         { token }
       );
+      if (page === 1) {
+        statusTotal = Number(statusData?.total_count);
+        combinedStatusState = String(statusData?.state || '').toLowerCase();
+      }
       const statuses = Array.isArray(statusData?.statuses) ? statusData.statuses : [];
       for (const st of statuses) {
+        statusCount += 1;
         const sState = String(st?.state || '').toLowerCase();
         const bucket = sState === 'success'
           ? 'pass'
@@ -434,7 +442,23 @@ class GitHubRestClient {
           completedAt: String(st?.updated_at || '')
         });
       }
-    } catch {}
+      if (statuses.length < perPage || (Number.isFinite(statusTotal) && statusCount >= statusTotal)) {
+        break;
+      }
+    }
+    if (Number.isFinite(statusTotal) && statusCount < statusTotal && ['failure', 'error', 'pending'].includes(combinedStatusState)) {
+      checks.push({
+        name: 'combined-status',
+        bucket: combinedStatusState === 'pending' ? 'pending' : 'fail',
+        state: combinedStatusState.toUpperCase(),
+        description: `Truncated combined commit status (${statusCount}/${statusTotal})`,
+        link: '',
+        workflow: '',
+        event: 'status',
+        startedAt: '',
+        completedAt: ''
+      });
+    }
     const { overallState, summary } = summarizeChecks(checks);
     return { ok: true, number: num, headSha: sha, overallState, summary, checks };
   }

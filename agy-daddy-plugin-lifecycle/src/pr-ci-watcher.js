@@ -164,8 +164,9 @@ class PrCiWatcher {
     this._loadedPersisted = true;
     try {
       const saved = await this.host.storage.readJson('pr-ci-watcher-state.json');
-      if (Array.isArray(saved?.reviewTriggeredKeys)) {
-        for (const k of saved.reviewTriggeredKeys) {
+      const keys = saved?.ok !== false ? saved?.data?.reviewTriggeredKeys : null;
+      if (Array.isArray(keys)) {
+        for (const k of keys) {
           if (typeof k === 'string' && k) this.reviewTriggeredKeys.add(k);
         }
       }

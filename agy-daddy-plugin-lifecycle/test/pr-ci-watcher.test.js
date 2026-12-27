@@ -83,14 +83,29 @@ test('PrCiWatcher detects pending->passing/failing transitions, deduplicates per
 test('LifecycleEngine wires prWatcher passing event into role=review external read-only session', async (t) => {
   const enqueued = [];
   const events = [];
-  const notified = [];
+  const createWtCalls = [];
   const host = {
     events: { emit: async (topic, payload) => { events.push({ topic, payload }); } },
-    notifications: { notify: async (n) => { notified.push(n); } },
+    git: {
+      async listWorktrees() {
+        return {
+          ok: true,
+          worktrees: [
+            // Stale checkout on same branch name and a prunable match must be ignored
+            { path: '/repo/stale-branch', branch: 'refs/heads/feat/x', head: 'oldsha0', exists: true, prunable: false },
+            { path: '/repo/prunable', branch: '', head: 'abc1234', exists: false, prunable: true }
+          ]
+        };
+      },
+      async createWorktree(params) {
+        createWtCalls.push(params);
+        return { ok: true, worktreePath: params.worktreePath };
+      }
+    },
     services: {
       async call(_svc, method) {
         if (method === 'listPulls') {
-          return { ok: true, pulls: [{ number: 88, title: 'Demo PR', headRefName: 'feat/x', baseRefName: 'main', headRefOid: 'abc1234', worktreePath: '/repo/demo-pr-88' }] };
+          return { ok: true, pulls: [{ number: 88, title: 'Demo PR', headRefName: 'feat/x', baseRefName: 'main', headRefOid: 'abc1234' }] };
         }
         if (method === 'getPullChecks') {
           return { ok: true, overallState: 'passing', summary: { total: 1, passed: 1, failed: 0, pending: 0, skipped: 0 } };
@@ -123,11 +138,14 @@ test('LifecycleEngine wires prWatcher passing event into role=review external re
 
   assert.equal(events.length, 1);
   assert.equal(events[0].topic, 'lifecycle:pr-ci-changed@1');
-  assert.equal(notified.length, 1);
+  assert.equal(events[0].payload.notification.title, 'PR #88 CI passing');
+  assert.equal(createWtCalls.length, 1);
+  assert.equal(createWtCalls[0].detach, true);
+  assert.equal(createWtCalls[0].startPoint, 'abc1234');
   assert.equal(enqueued.length, 1);
   assert.equal(enqueued[0].role, 'review');
   assert.equal(enqueued[0].mode, 'read-only');
-  assert.equal(enqueued[0].worktreePath, '/repo/demo-pr-88');
+  assert.equal(enqueued[0].worktreePath, createWtCalls[0].worktreePath);
   assert.equal(enqueued[0].runner, 'external');
   assert.equal(enqueued[0].adapterId, 'codex');
   assert.match(enqueued[0].prompt, /READ-ONLY REVIEW CONSTRAINT/);
@@ -139,8 +157,14 @@ test('PrCiWatcher isolates pollAll errors, persists reviewed keys, and skips PRs
   let calls = 0;
   const host = {
     storage: {
-      async readJson(k) { return storageMap.get(k) || null; },
-      async writeJson(k, v) { storageMap.set(k, v); }
+      readJson(k) {
+        const exists = storageMap.has(k);
+        return { ok: true, exists, data: exists ? storageMap.get(k) : null };
+      },
+      writeJson(k, v) {
+        storageMap.set(k, v);
+        return { ok: true };
+      }
     }
   };
   const dataSource = {

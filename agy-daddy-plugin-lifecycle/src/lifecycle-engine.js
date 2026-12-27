@@ -80,7 +80,7 @@ function buildPullBody({ task, customBody, repoPath, autoCloseIssue = true }) {
       parts.length = 0;
       parts.push(...neutralized);
       const updatedJoined = parts.join('\n\n');
-      if (!new RegExp(`\\bRefs\\s+(?:[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+#|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/|#)${num}\\b`, 'i').test(updatedJoined)) {
+      if (!new RegExp(`\\bRefs\\s+#${num}\\b`, 'i').test(updatedJoined)) {
         parts.push(`Refs #${num}`);
       }
     } else {

@@ -290,6 +290,15 @@ test('createPullRequest respects autoCloseIssue setting/override (Refs #N vs Clo
     /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*(?:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+#42|https?:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/42|#42)\b/i
   );
 
+  // Foreign-only reference must still append current-repo Refs #42
+  const prForeignOnly = await engine.createPullRequest({
+    repoPath: repoDir,
+    taskId: '#42',
+    body: 'Fixes other-org/other-repo#42'
+  });
+  assert.match(prForeignOnly.pull.body, /Refs other-org\/other-repo#42/);
+  assert.match(prForeignOnly.pull.body, /(?:^|\n)Refs #42$/m);
+
   // 4. mergePull forwards legacy `method` and explicit `mergeMethod` as `mergeMethod`
   await engine.mergePull({ repoPath: repoDir, number: 100, method: 'squash' });
   await engine.mergePull({ repoPath: repoDir, number: 101, mergeMethod: 'rebase' });

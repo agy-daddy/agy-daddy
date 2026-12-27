@@ -421,7 +421,7 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
     assert.equal(parsedCli.coreOnly, true);
     assert.equal(parsedCli.all, false);
     assert.equal(parsedCli.total, 4);
-    assert.equal(parsedCli.availableOfficialCount, 18);
+    assert.equal(parsedCli.availableOfficialCount, 17);
     assert.equal(parsedCli.failedCount, 4);
     assert.deepEqual(
       parsedCli.failed.map((item) => item.id).sort(),
@@ -450,9 +450,9 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
     assert.equal(parsedAllCli.ok, false);
     assert.equal(parsedAllCli.coreOnly, false);
     assert.equal(parsedAllCli.all, true);
-    assert.equal(parsedAllCli.total, 18);
-    assert.equal(parsedAllCli.availableOfficialCount, 18);
-    assert.equal(parsedAllCli.failedCount, 18);
+    assert.equal(parsedAllCli.total, 17);
+    assert.equal(parsedAllCli.availableOfficialCount, 17);
+    assert.equal(parsedAllCli.failedCount, 17);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -466,7 +466,7 @@ test('official registry defaults to 4 core plugins, keeps all T0 visible in Disc
   const t0Plugins = reg.plugins.filter((p) => (p.trustLevel || 'T0') === 'T0');
   const defaultEnabledIds = t0Plugins.filter((p) => p.defaultEnabled !== false).map((p) => p.id).sort();
   assert.deepEqual(defaultEnabledIds, [...CORE_OFFICIAL_PLUGIN_IDS].sort());
-  assert.equal(t0Plugins.length, 18);
+  assert.equal(t0Plugins.length, 17);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-core4-e2e-'));
   const pkgs = new Map();

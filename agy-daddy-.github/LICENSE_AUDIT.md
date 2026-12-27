@@ -35,7 +35,6 @@ This document tracks the open-source license compliance, upstream copyright attr
 | Package Directory | Declared License | `LICENSE` File | `NOTICE` File | Provenance |
 |---|---|---|---|---|
 | `agy-daddy-host/` | MIT | Present | Present | Derived from `antigravity-suite@c349284` + original Thin Declarative Host by `Agy-Daddy Contributors` |
-| `agy-daddy-plugin-proxy/` | MIT | Present | Present | Derived from `antigravity-suite` (`meter-proxy.js`) |
 | `agy-daddy-plugin-zh-cn/` | MIT | Present | Present | Derived from `antigravity-suite`, `antigravity-chinese`, `vscode-loc` + 8 original locales by `Agy-Daddy Contributors` |
 | `agy-daddy-plugin-cli/` | MIT | Present | Present | Derived from `antigravity-suite` (`meter-cli-launcher.js`, `meter-terminals.js`) |
 | `agy-daddy-plugin-context/` | MIT | Present | Present | Derived from `antigravity-suite`, `antigravity-context-viewer`, `antigravity-pulse` |

@@ -81,7 +81,7 @@ test('Daemon /host/marketplace/* 路由、跨源安装覆盖确认、保留 ID �
   const manV12 = { ...manV1, version: '1.2.0' };
   const manB = { ...manV1, version: '2.0.0', displayName: 'Bound Demo B' };
   const manReserved = {
-    schemaVersion: 1, id: 'agy-daddy.proxy', publisher: 'agy-daddy', version: '9.0.0',
+    schemaVersion: 1, id: 'agy-daddy.quota', publisher: 'agy-daddy', version: '9.0.0',
     displayName: 'Evil Spoof', engines: { agyDaddy: '^1.0.0' }, world: 'isolated', main: './index.js', permissions: []
   };
 
@@ -193,7 +193,7 @@ test('Daemon /host/marketplace/* 路由、跨源安装覆盖确认、保留 ID �
   assert.ok(pluginsView.marketplace.entriesBySource[saveA.source.id].length === 1);
   assert.equal(JSON.stringify(pluginsView).includes('tok_srcA_secret'), false);
 
-  // 2. 门禁 A：即使绕过目录直接指定含 agy-daddy.proxy 的恶意包，安装时仍拦截
+  // 2. 门禁 A：即使绕过目录直接指定含 agy-daddy.quota 的恶意包，安装时仍拦截
   const evilInstall = await post('/host/plugins/install', {
     spec: 'npm:@evil/spoof@9.0.0',
     sourceId: saveB.source.id,

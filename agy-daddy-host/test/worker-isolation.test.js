@@ -755,17 +755,19 @@ test('Regression #6: worker host.hooks.register 受 host:launch-args 门禁保�
 
     const freePort = await getFreePort();
     const stateDir = path.join(tmp, 'state');
-    const proxyDataDir = path.join(stateDir, 'plugins-data', 'agy-daddy.proxy');
-    fs.mkdirSync(proxyDataDir, { recursive: true });
-    fs.writeFileSync(path.join(proxyDataDir, 'settings.json'), JSON.stringify({ gatewayPort: freePort }), 'utf8');
-
-    const proxyDir = path.resolve(__dirname, '..', '..', 'agy-daddy-plugin-proxy');
-    const proxyManifest = JSON.parse(fs.readFileSync(path.join(proxyDir, 'agy-plugin.json'), 'utf8'));
+    const allowedDir = makeTempPlugin(tmp, 'community.hook-allowed', {
+      permissions: ['host:launch-args'],
+      code: `
+        exports.activate = async (host) => {
+          host.hooks.register('hostLaunchArgs', () => ['--proxy-server=http://127.0.0.1:${freePort}']);
+        };
+      `
+    });
     const daemon = new AgyDaddyDaemon({
       stateDir,
       plugins: [
         { id: 'third.hook-denied', installPath: deniedDir, trustLevel: 'T2', grantedPermissions: ['fs:plugin-data'], enabled: true },
-        { id: proxyManifest.id, installPath: proxyDir, trustLevel: 'T1', grantedPermissions: proxyManifest.permissions || [], enabled: true }
+        { id: 'community.hook-allowed', installPath: allowedDir, trustLevel: 'T1', grantedPermissions: ['host:launch-args'], enabled: true }
       ]
     });
     await daemon.start();
@@ -774,7 +776,7 @@ test('Regression #6: worker host.hooks.register 受 host:launch-args 门禁保�
       assert.equal(deniedRes.value.ok, false);
       assert.ok(String(deniedRes.value.error).includes('HOOK_PERMISSION_DENIED'));
 
-      assert.ok(daemon.activePlugins.has(proxyManifest.id), 'proxy T1 worker should activate cleanly');
+      assert.ok(daemon.activePlugins.has('community.hook-allowed'), 'hook-allowed T1 worker should activate cleanly');
       const launchArgs = await daemon.bus.runHooks('hostLaunchArgs', {});
       assert.ok(Array.isArray(launchArgs));
       assert.ok(launchArgs.some((entry) => Array.isArray(entry?.result) && entry.result.some((arg) => String(arg).includes(`127.0.0.1:${freePort}`))));

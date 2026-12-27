@@ -72,7 +72,6 @@
     "agy-daddy-plugin-pet/src/theme-pack-sandbox.js",
     "agy-daddy-plugin-codex-agent/src/**/*.js",
     "agy-daddy-plugin-pi-agent/src/**/*.js",
-    "agy-daddy-plugin-proxy/src/**/*.js",
     "agy-daddy-plugin-claude-code-agent/src/**/*.js",
     "agy-daddy-plugin-template/src/node.js",
     "agy-daddy-plugin-remote/src/approval-helpers.js",

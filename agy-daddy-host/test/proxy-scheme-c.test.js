@@ -17,7 +17,139 @@ const { loadAnchorsRegistry } = require('../src/core/anchors');
 const { readInstalledIndex, installPlugin } = require('../src/core/installer');
 
 const HOST_ROOT = path.resolve(__dirname, '..');
-const PROXY_PLUGIN_DIR = path.resolve(HOST_ROOT, '..', 'agy-daddy-plugin-proxy');
+
+function createFixtureProxyPlugin(workspaceDir, { gatewayPort = 0 } = {}) {
+  const pluginDir = path.join(workspaceDir, 'agy-daddy-plugin-proxy-fixture');
+  fs.mkdirSync(path.join(pluginDir, 'src'), { recursive: true });
+  const manifest = {
+    schemaVersion: 1,
+    id: 'agy-daddy.proxy-fixture',
+    publisher: 'agy-daddy',
+    version: '1.0.0',
+    displayName: { 'zh-CN': '测试代理网关', en: 'Test Proxy Gateway' },
+    description: { 'zh-CN': '测试用代理插件', en: 'Test proxy plugin' },
+    engines: { agyDaddy: '^1.0.0' },
+    world: 'isolated',
+    main: './src/node.js',
+    permissions: ['bridge:route', 'net:listen', 'net:outbound:*', 'host:launch-args'],
+    settingsSchema: './settings.schema.json'
+  };
+  const schema = {
+    title: { 'zh-CN': '测试代理网关', en: 'Test Proxy Gateway' },
+    fields: [
+      { key: 'mode', type: 'enum', default: 'direct', label: { 'zh-CN': '模式', en: 'Mode' }, options: [{ value: 'direct', label: { 'zh-CN': '直连', en: 'Direct' } }, { value: 'upstream', label: { 'zh-CN': '上游', en: 'Upstream' } }] },
+      { key: 'upstreamUrl', type: 'string', default: '', label: { 'zh-CN': '上游地址', en: 'Upstream URL' } },
+      { key: 'noProxy', type: 'string', default: '', label: { 'zh-CN': '直连名单', en: 'No Proxy' } },
+      { key: 'gatewayPort', type: 'number', default: gatewayPort, min: 0, max: 65535, label: { 'zh-CN': '端口', en: 'Port' } }
+    ]
+  };
+  const nodeCode = `'use strict';
+const http = require('node:http');
+let server = null;
+let boundPort = 0;
+let currentSettings = { mode: 'direct', upstreamUrl: '', noProxy: '', gatewayPort: ${Number(gatewayPort)} };
+
+function forwardRequest(req, res) {
+  const mode = currentSettings.mode || 'direct';
+  const target = new URL(req.url);
+  if (mode === 'upstream' && currentSettings.upstreamUrl) {
+    const up = new URL(currentSettings.upstreamUrl);
+    const fwd = http.request({
+      hostname: up.hostname,
+      port: Number(up.port || 80),
+      method: req.method,
+      path: req.url,
+      headers: { ...req.headers, host: target.host, connection: 'close' },
+      agent: false
+    }, (upRes) => {
+      res.writeHead(upRes.statusCode || 200, upRes.headers);
+      upRes.pipe(res);
+    });
+    fwd.on('error', (err) => { if (!res.headersSent) { res.writeHead(502); res.end(err.message); } });
+    req.pipe(fwd);
+    return;
+  }
+  const fwd = http.request({
+    hostname: target.hostname,
+    port: Number(target.port || 80),
+    method: req.method,
+    path: target.pathname + target.search,
+    headers: { ...req.headers, host: target.host, connection: 'close' },
+    agent: false
+  }, (tRes) => {
+    res.writeHead(tRes.statusCode || 200, tRes.headers);
+    tRes.pipe(res);
+  });
+  fwd.on('error', (err) => { if (!res.headersSent) { res.writeHead(502); res.end(err.message); } });
+  req.pipe(fwd);
+}
+
+exports.activate = async (host) => {
+  currentSettings = { ...currentSettings, ...(host.settings.get() || {}) };
+  server = http.createServer(forwardRequest);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(Number(currentSettings.gatewayPort || 0), '127.0.0.1', () => {
+      boundPort = server.address().port;
+      resolve();
+    });
+  });
+  const publishStatus = () => {
+    host.state.set('state:proxy.status@1', { listening: true, gatewayPort: boundPort, mode: currentSettings.mode });
+  };
+  publishStatus();
+  host.settings.onChange((vals) => {
+    currentSettings = { ...currentSettings, ...(vals || {}) };
+    publishStatus();
+  });
+  host.hooks.register('hostLaunchArgs', () => [\`--proxy-server=http://127.0.0.1:\${boundPort}\`]);
+  host.hooks.register('hostLaunchEnv', () => ({
+    HTTP_PROXY: \`http://127.0.0.1:\${boundPort}\`,
+    HTTPS_PROXY: \`http://127.0.0.1:\${boundPort}\`
+  }));
+  host.services.provide('proxy', {
+    getStatus: () => ({ listening: true, gatewayPort: boundPort, mode: currentSettings.mode })
+  });
+};
+
+exports.deactivate = async () => {
+  const s = server;
+  server = null;
+  if (s) {
+    await new Promise((r) => {
+      s.close(() => r());
+      try { s.closeAllConnections?.(); } catch {}
+    });
+  }
+};
+`;
+  fs.writeFileSync(path.join(pluginDir, 'agy-plugin.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  fs.writeFileSync(path.join(pluginDir, 'settings.schema.json'), JSON.stringify(schema, null, 2), 'utf8');
+  fs.writeFileSync(path.join(pluginDir, 'src', 'node.js'), nodeCode, 'utf8');
+
+  const regPath = path.join(workspaceDir, 'registry.json');
+  fs.writeFileSync(regPath, JSON.stringify({
+    schemaVersion: 1,
+    organization: 'agy-daddy',
+    updatedAt: '2026-12-27T00:00:00Z',
+    plugins: [
+      {
+        id: manifest.id,
+        shortName: 'proxy-fixture',
+        name: '测试代理网关',
+        displayName: manifest.displayName,
+        description: manifest.description,
+        layer: 1,
+        category: 'network',
+        trustLevel: 'T0',
+        version: '1.0.0',
+        permissions: manifest.permissions,
+        localRepo: 'agy-daddy-plugin-proxy-fixture'
+      }
+    ]
+  }, null, 2), 'utf8');
+  return { pluginId: manifest.id, pluginDir, regPath };
+}
 
 async function waitFor(predicate, timeoutMs = 8000, intervalMs = 20, label = 'condition') {
   const deadline = Date.now() + timeoutMs;
@@ -126,10 +258,17 @@ test('DirectProxyFallbackServer 与启动参数解析：直连 HTTP/CONNECT 转�
   }
 });
 
-test('方案C全链路：首次安装要求重启、停用切换18766直连直到重启且下次不带参数、卸载要求重启', async () => {
+test('方案C全链路：首次安装要求重启、停用切换固定端口直连直到重启且下次不带参数、卸载要求重启', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-scheme-c-'));
   const stateDir = path.join(root, 'state');
   const pluginsDir = path.join(root, 'plugins');
+  const fixtureWs = path.join(root, 'ws');
+  fs.mkdirSync(fixtureWs, { recursive: true });
+  const portProbe = net.createServer();
+  await new Promise((r) => portProbe.listen(0, '127.0.0.1', r));
+  const fixedGwPort = portProbe.address().port;
+  await new Promise((r) => portProbe.close(r));
+  const fixture = createFixtureProxyPlugin(fixtureWs, { gatewayPort: fixedGwPort });
 
   // 真实本地目标服务 & 模拟上游代理服务
   let upstreamHits = 0;
@@ -173,6 +312,8 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
   const daemon = new AgyDaddyDaemon({
     stateDir,
     pluginsDir,
+    workspaceRoot: fixtureWs,
+    registryPath: fixture.regPath,
     origin: '*',
     env: {},
     inspectHostProcess: () => ({ ...mockHostProc }),
@@ -212,24 +353,24 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     uiHost.toggleSettingsPanel(true);
     const shadow = uiDoc.getElementById('agy-daddy-host').shadowRoot;
     await waitFor(
-      () => Boolean(shadow.querySelector('#agy-open-discover-btn') || shadow.querySelector('[data-catalog-install="agy-daddy.proxy"]')),
+      () => Boolean(shadow.querySelector('#agy-open-discover-btn') || shadow.querySelector('[data-catalog-install="agy-daddy.proxy-fixture"]')),
       8000,
       20,
       'marketplace view ready'
     );
 
-    // 1. 首次从插件市场安装 agy-daddy.proxy（T0）：UI 层要求重启生效，并提示不重启将无法使用
+    // 1. 首次从插件市场安装测试代理插件（T0）：UI 层要求重启生效，并提示不重启将无法使用
     const moreBtn = shadow.querySelector('#agy-open-discover-btn');
     if (moreBtn) {
       moreBtn.click();
       await waitFor(
-        () => Boolean(shadow.querySelector('[data-catalog-install="agy-daddy.proxy"]') && !shadow.querySelector('[data-catalog-install="agy-daddy.proxy"]').disabled),
+        () => Boolean(shadow.querySelector('[data-catalog-install="agy-daddy.proxy-fixture"]') && !shadow.querySelector('[data-catalog-install="agy-daddy.proxy-fixture"]').disabled),
         8000,
         20,
         'catalog install button ready'
       );
     }
-    const catInstallBtn = shadow.querySelector('[data-catalog-install="agy-daddy.proxy"]');
+    const catInstallBtn = shadow.querySelector('[data-catalog-install="agy-daddy.proxy-fixture"]');
     assert.ok(catInstallBtn);
     catInstallBtn.click();
     await waitFor(
@@ -239,7 +380,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
       'install restart banner'
     );
 
-    assert.equal(daemon.activePlugins.has('agy-daddy.proxy'), true);
+    assert.equal(daemon.activePlugins.has('agy-daddy.proxy-fixture'), true);
     const installBanner = shadow.querySelector('#agy-host-restart-banner');
     assert.ok(installBanner);
     assert.match(installBanner.textContent, /需要重启 Antigravity 生效/);
@@ -265,7 +406,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     if (marketBackBtn) {
       marketBackBtn.click();
       await waitFor(
-        () => Boolean(shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]') && !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]').disabled),
+        () => Boolean(shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy-fixture"]') && !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy-fixture"]').disabled),
         8000,
         20,
         'plugin toggle ready'
@@ -274,7 +415,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     const proxySvc = daemon.bus.getServiceProxy('proxy');
     const gwPort = (await proxySvc.getStatus()).gatewayPort;
     assert.ok(gwPort > 0);
-    await daemon.updatePluginSettings('agy-daddy.proxy', {
+    await daemon.updatePluginSettings('agy-daddy.proxy-fixture', {
       mode: 'upstream',
       upstreamUrl: `http://127.0.0.1:${upstreamPort}`,
       noProxy: 'localhost'
@@ -283,18 +424,18 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     assert.equal(upRes.statusCode, 200);
     assert.equal(upstreamHits, 1);
 
-    // 3. 停用 agy-daddy.proxy：强制切换为当前网关端口直连直到重启，下次启动不带 --proxy-server=
-    const listToggle = shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]');
+    // 3. 停用测试代理插件：强制切换为当前网关端口直连直到重启，下次启动不带 --proxy-server=
+    const listToggle = shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy-fixture"]');
     assert.ok(listToggle);
     listToggle.checked = false;
     listToggle.dispatchEvent({ type: 'change', target: listToggle });
     await waitFor(
       () => (
-        !daemon.activePlugins.has('agy-daddy.proxy') &&
+        !daemon.activePlugins.has('agy-daddy.proxy-fixture') &&
         daemon.getSessionProxyFallbackStatus().active &&
         Boolean(shadow.querySelector('[data-proxy-fallback="true"]')) &&
         /当前直连/.test(shadow.querySelector('#agy-manage-toast')?.textContent || '') &&
-        !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]')?.disabled
+        !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy-fixture"]')?.disabled
       ),
       8000,
       20,
@@ -305,7 +446,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     assert.equal(shadow.querySelector('#agy-host-restart-banner'), null);
     assert.ok(shadow.querySelector('[data-proxy-fallback="true"]'));
     assert.match(shadow.querySelector('#agy-manage-toast').textContent, /当前直连/);
-    assert.equal(readInstalledIndex({ stateDir }).plugins['agy-daddy.proxy'].enabled, false);
+    assert.equal(readInstalledIndex({ stateDir }).plugins['agy-daddy.proxy-fixture'].enabled, false);
 
     // 验证同一端口依然可通，且强制走直连（不走 upstream，不 ECONNREFUSED）
     const fbStatus = daemon.getSessionProxyFallbackStatus();
@@ -323,15 +464,15 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     assert.equal(nextSpec.env.HTTPS_PROXY, undefined);
 
     // 4. 在未重启前重新启用：停止兜底端口并热恢复插件，无需重启
-    const reEnableToggle = shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]');
+    const reEnableToggle = shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy-fixture"]');
     reEnableToggle.checked = true;
     reEnableToggle.dispatchEvent({ type: 'change', target: reEnableToggle });
     await waitFor(
       () => (
-        daemon.activePlugins.has('agy-daddy.proxy') &&
+        daemon.activePlugins.has('agy-daddy.proxy-fixture') &&
         !daemon.getSessionProxyFallbackStatus().active &&
-        /已启用 免重启网络代理网关/.test(shadow.querySelector('#agy-manage-toast')?.textContent || '') &&
-        !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy"]')?.disabled
+        /已启用 测试代理网关/.test(shadow.querySelector('#agy-manage-toast')?.textContent || '') &&
+        !shadow.querySelector('[data-plugin-toggle="agy-daddy.proxy-fixture"]')?.disabled
       ),
       8000,
       20,
@@ -341,7 +482,7 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     assert.equal(shadow.querySelector('#agy-host-restart-banner'), null);
 
     // 5. 卸载插件：UI 层要求重启生效，并提示不重启将无法使用
-    shadow.querySelector('[data-plugin-detail="agy-daddy.proxy"]').click();
+    shadow.querySelector('[data-plugin-detail="agy-daddy.proxy-fixture"]').click();
     await waitFor(
       () => Boolean(shadow.querySelector('#agy-detail-more-menu-btn')),
       8000,
@@ -350,16 +491,16 @@ test('方案C全链路：首次安装要求重启、停用切换18766直连直�
     );
     shadow.querySelector('#agy-detail-more-menu-btn').click();
     await waitFor(
-      () => Boolean(shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy"]') && !shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy"]').disabled),
+      () => Boolean(shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy-fixture"]') && !shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy-fixture"]').disabled),
       8000,
       20,
       'uninstall button ready'
     );
-    shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy"]').click();
-    assert.equal(shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy"]').textContent, '确认卸载?');
-    shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy"]').click();
+    shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy-fixture"]').click();
+    assert.equal(shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy-fixture"]').textContent, '确认卸载?');
+    shadow.querySelector('[data-plugin-uninstall="agy-daddy.proxy-fixture"]').click();
     await waitFor(
-      () => !daemon.activePlugins.has('agy-daddy.proxy') && Boolean(shadow.querySelector('#agy-host-restart-banner') && !shadow.querySelector('#agy-host-restart-btn')?.disabled),
+      () => !daemon.activePlugins.has('agy-daddy.proxy-fixture') && Boolean(shadow.querySelector('#agy-host-restart-banner') && !shadow.querySelector('#agy-host-restart-btn')?.disabled),
       8000,
       20,
       'uninstall restart banner'
@@ -490,10 +631,13 @@ test('DirectProxyFallbackServer: handleConnect 握手前 ECONNRESET 与 http cli
   }
 });
 
-test('agy-daddy.proxy 默认关闭（defaultEnabled: false）：Host 启动参数不含 --proxy-server=http://127.0.0.1:18766', async () => {
+test('代理类插件默认关闭（defaultEnabled: false）：Host 启动参数不含 --proxy-server=', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-proxy-default-off-'));
   const stateDir = path.join(root, 'state');
   const pluginsDir = path.join(root, 'plugins');
+  const fixtureWs = path.join(root, 'ws');
+  fs.mkdirSync(fixtureWs, { recursive: true });
+  const fixture = createFixtureProxyPlugin(fixtureWs, { gatewayPort: 0 });
   const daemon = new AgyDaddyDaemon({
     stateDir,
     pluginsDir,
@@ -506,7 +650,7 @@ test('agy-daddy.proxy 默认关闭（defaultEnabled: false）：Host 启动参�
     allowRestart: false
   });
   try {
-    await installPlugin(`local:${PROXY_PLUGIN_DIR}`, {
+    await installPlugin(`local:${fixture.pluginDir}`, {
       stateDir,
       pluginsDir,
       trustLevel: 'T0',
@@ -515,10 +659,6 @@ test('agy-daddy.proxy 默认关闭（defaultEnabled: false）：Host 启动参�
     await daemon.start();
     const spec = await daemon.collectHostLaunchSpec();
     assert.equal(hasProxyServerArg(spec.args), false);
-    assert.equal(
-      spec.args.some((a) => String(a).includes('--proxy-server=http://127.0.0.1:18766')),
-      false
-    );
     assert.equal(daemon.getSessionProxyFallbackStatus().active, false);
   } finally {
     await daemon.stop();

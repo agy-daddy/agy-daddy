@@ -67,7 +67,7 @@ irm https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/install.p
 # 1. 全局安装底座 CLI（或使用 npx @agy-daddy/host doctor --json）
 npm install -g @agy-daddy/host
 
-# 2. 跨平台一键安装全部 10 个官方插件（或按需单装，例如 npm:@agy-daddy/plugin-proxy）
+# 2. 跨平台一键安装全部官方插件（或按需单装，例如 npm:@agy-daddy/plugin-quota）
 agy-daddy plugin install --official
 
 # 3. 环境诊断与日常管理

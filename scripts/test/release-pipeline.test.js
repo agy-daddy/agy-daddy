@@ -26,7 +26,7 @@ test('parseReleaseTag resolves coordinated root tags and package-scoped tags', (
   const allRes = parseReleaseTag('v1.0.0', ROOT_DIR);
   assert.equal(allRes.kind, 'all');
   assert.equal(allRes.expectedVersion, '1.0.0');
-  assert.equal(allRes.targets.length, 25);
+  assert.equal(allRes.targets.length, 24);
 
   const rcRes = parseReleaseTag('v1.2.3-rc.1', ROOT_DIR);
   assert.equal(rcRes.kind, 'all');
@@ -76,16 +76,16 @@ test('resolveEnvironmentConfig isolates dev / next / latest channels and allows 
 
 test('validateReleaseConsistency passes on current monorepo packages and catches version drift', () => {
   const packages = listPublishablePackages(ROOT_DIR);
-  assert.equal(packages.length, 25);
+  assert.equal(packages.length, 24);
 
   const okRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages });
   assert.equal(okRes.ok, true);
-  assert.equal(okRes.checked.length, 25);
+  assert.equal(okRes.checked.length, 24);
 
   const rootVersion = require(path.join(ROOT_DIR, 'package.json')).version;
   const coordinatedRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages, expectedVersion: rootVersion });
   assert.equal(coordinatedRes.ok, true, `Coordinated release version drift: ${coordinatedRes.errors.join('; ')}`);
-  assert.equal(coordinatedRes.checked.length, 25);
+  assert.equal(coordinatedRes.checked.length, 24);
 
   const exactRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages: [packages[0]], expectedVersion: packages[0].version });
   assert.equal(exactRes.ok, true);
@@ -93,7 +93,7 @@ test('validateReleaseConsistency passes on current monorepo packages and catches
 
   const driftRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages, expectedVersion: '9.9.9' });
   assert.equal(driftRes.ok, false);
-  assert.equal(driftRes.errors.length, 25);
+  assert.equal(driftRes.errors.length, 24);
 });
 
 test('publishRelease dry-run emits public access & dist-tag commands without mutating registry', () => {
@@ -189,7 +189,7 @@ test('parseCliArgs and publishRelease support --interactive, --otp, and explicit
 });
 
 test('buildRollbackPlan and executeRollback generate dist-tag and deprecate commands', () => {
-  const { targets } = resolveTargets('plugin-proxy', ROOT_DIR);
+  const { targets } = resolveTargets('plugin-quota', ROOT_DIR);
   const envConfig = resolveEnvironmentConfig('production');
   const plan = buildRollbackPlan({
     packages: targets,
@@ -199,7 +199,7 @@ test('buildRollbackPlan and executeRollback generate dist-tag and deprecate comm
   });
 
   assert.equal(plan.steps.length, 2);
-  assert.deepEqual(plan.steps[0].args.slice(0, 4), ['dist-tag', 'add', '@agy-daddy/plugin-proxy@1.0.0', 'latest']);
+  assert.deepEqual(plan.steps[0].args.slice(0, 4), ['dist-tag', 'add', '@agy-daddy/plugin-quota@1.0.0', 'latest']);
   assert.equal(plan.steps[1].action, 'deprecate');
 
   const dryRes = executeRollback(plan, {

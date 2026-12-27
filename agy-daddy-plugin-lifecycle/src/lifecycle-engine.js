@@ -73,14 +73,14 @@ function buildPullBody({ task, customBody, repoPath, autoCloseIssue = true }) {
     const joined = parts.join('\n\n');
     if (autoCloseIssue === false) {
       const closingRe = new RegExp(
-        `\\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\\s*:?\\s*(?:[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+#${num}|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/${num}|#${num})\\b`,
+        `\\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\\s*:?\\s*([a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+#${num}\\b|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/${num}\\b(?:\\/|[?#][^\\s)\\]]*)?|#${num}\\b)`,
         'gi'
       );
-      const neutralized = parts.map((p) => p.replace(closingRe, `Refs #${num}`));
+      const neutralized = parts.map((p) => p.replace(closingRe, 'Refs $1'));
       parts.length = 0;
       parts.push(...neutralized);
       const updatedJoined = parts.join('\n\n');
-      if (!new RegExp(`\\bRefs\\s+#${num}\\b`, 'i').test(updatedJoined)) {
+      if (!new RegExp(`\\bRefs\\s+(?:[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+#|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/|#)${num}\\b`, 'i').test(updatedJoined)) {
         parts.push(`Refs #${num}`);
       }
     } else {

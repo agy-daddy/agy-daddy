@@ -275,14 +275,16 @@ test('createPullRequest respects autoCloseIssue setting/override (Refs #N vs Clo
   assert.match(prRefs.pull.body, /Refs #42/);
   assert.doesNotMatch(prRefs.pull.body, /Closes #42/);
 
-  // 3. Plugin setting autoCloseIssue=false applies when not overridden and neutralizes existing closing keywords
+  // 3. Plugin setting autoCloseIssue=false applies when not overridden and neutralizes existing closing keywords while preserving original targets
   engine.applySettings({ autoCloseIssue: false });
   const prSettingOff = await engine.createPullRequest({
     repoPath: repoDir,
     taskId: '#42',
-    body: 'Setting off\n\nFixes #42\nCloses: #42\nResolves agy-daddy/demo#42\nFixes https://github.com/agy-daddy/demo/issues/42'
+    body: 'Setting off\n\nFixes #42\nCloses: #42\nResolves other-org/other-repo#42\nFixes https://github.com/other-org/other-repo/issues/42#issuecomment-99'
   });
   assert.match(prSettingOff.pull.body, /Refs #42/);
+  assert.match(prSettingOff.pull.body, /Refs other-org\/other-repo#42/);
+  assert.match(prSettingOff.pull.body, /Refs https:\/\/github\.com\/other-org\/other-repo\/issues\/42#issuecomment-99/);
   assert.doesNotMatch(
     prSettingOff.pull.body,
     /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*(?:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+#42|https?:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/42|#42)\b/i

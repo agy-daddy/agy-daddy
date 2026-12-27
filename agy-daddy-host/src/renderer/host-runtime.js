@@ -13187,9 +13187,11 @@
       const currentValues = getPluginSettings(p.id);
       const currentRuntimePlatform = (() => {
         try {
-          if (typeof process !== 'undefined' && typeof process.platform === 'string') return process.platform;
+          const proc = /** @type {any} */ (globalThis).process;
+          if (proc && typeof proc.platform === 'string') return proc.platform;
         } catch {}
-        const plat = String(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || globalThis.navigator?.userAgent || '').toLowerCase();
+        const nav = /** @type {any} */ (globalThis.navigator);
+        const plat = String(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || '').toLowerCase();
         if (plat.includes('win')) return 'win32';
         if (plat.includes('mac') || plat.includes('darwin')) return 'darwin';
         return 'linux';

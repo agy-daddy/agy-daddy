@@ -659,6 +659,14 @@ class HostGitHubService {
       }
     }
 
+    if (params.requireChecksPassing === true && ciState.overallState !== 'passing') {
+      throw makeError(
+        'GITHUB_CI_NOT_PASSING',
+        `Merge blocked: PR #${num} CI state is "${ciState.overallState}" (requireChecksPassing=true)`,
+        { ciState }
+      );
+    }
+
     const ciText = ciState.overallState === 'unknown'
       ? 'unknown'
       : `${ciState.overallState} (${ciState.summary.passed} passed, ${ciState.summary.failed} failed, ${ciState.summary.pending} pending)`;

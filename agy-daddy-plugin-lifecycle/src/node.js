@@ -218,7 +218,9 @@ async function activate(host, options = {}) {
     mergePull: (params = {}) => engine.mergePull(params),
     listSessions: () => engine.scheduler.listSessions(),
     configureWatcher: (params = {}) => engine.watcher.configureProject(params.repoPath, params),
-    pollWatcher: (params = {}) => (params.repoPath ? engine.watcher.pollProject(params.repoPath) : engine.watcher.pollAll())
+    pollWatcher: (params = {}) => (params.repoPath ? engine.watcher.pollProject(params.repoPath) : engine.watcher.pollAll()),
+    configurePrWatcher: (params = {}) => engine.prWatcher.configureProject(params.repoPath, params),
+    pollPrWatcher: (params = {}) => (params.repoPath ? engine.prWatcher.pollProject(params.repoPath) : engine.prWatcher.pollAll())
   };
 
   if (host?.services && typeof host.services.provide === 'function') {
@@ -292,6 +294,7 @@ async function activate(host, options = {}) {
         base,
         draft,
         autoCloseIssue,
+        requireChecksPassing,
         mergeMethod,
         method,
         cleanupWorktree,
@@ -340,6 +343,7 @@ async function activate(host, options = {}) {
             number,
             mergeMethod,
             method,
+            ...(requireChecksPassing !== undefined ? { requireChecksPassing } : {}),
             cleanupWorktree: Boolean(cleanupWorktree),
             worktreePath,
             taskId

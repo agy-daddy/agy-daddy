@@ -32,7 +32,6 @@ const ALLOWED_CONFIG_OPTION_KEYS = new Set([
   'model',
   'reasoning_effort',
   'reasoningEffort',
-  'profile',
   'effort'
 ]);
 
@@ -97,11 +96,10 @@ const TOOLS = Object.freeze([
             model: { type: 'string' },
             reasoning_effort: { type: 'string' },
             reasoningEffort: { type: 'string' },
-            profile: { type: 'string' },
             effort: { type: 'string' }
           },
           additionalProperties: false,
-          description: 'Optional per-turn model/effort/profile overrides only (mode and permission keys are forbidden)'
+          description: 'Optional per-turn model/effort overrides only (mode and permission keys are forbidden)'
         }
       },
       required: ['adapterId', 'prompt'],

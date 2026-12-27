@@ -324,3 +324,33 @@ test('deriveTaskStage transitions merged PR with open GitHub issue to Verify, an
     'Done'
   );
 });
+
+test('LifecycleEngine mergePull forwards requireChecksPassing from settings or call override', async (t) => {
+  const { baseDir, repoDir } = setupGitRepoWithBareRemote('https://github.com/agy-daddy/demo.git');
+  t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
+
+  const mergeCalls = [];
+  const host = {
+    services: {
+      async call(_svc, method, params) {
+        if (method === 'mergePull') {
+          mergeCalls.push(params);
+          return { ok: true, merged: true };
+        }
+        return { ok: true };
+      }
+    }
+  };
+  const engine = new LifecycleEngine({ host });
+  t.after(async () => engine.dispose());
+
+  await engine.mergePull({ repoPath: repoDir, number: 1 });
+  assert.equal(Boolean(mergeCalls[0].requireChecksPassing), false);
+
+  engine.applySettings({ requireChecksPassing: true });
+  await engine.mergePull({ repoPath: repoDir, number: 2 });
+  assert.equal(mergeCalls[1].requireChecksPassing, true);
+
+  await engine.mergePull({ repoPath: repoDir, number: 3, requireChecksPassing: false });
+  assert.equal(Boolean(mergeCalls[2].requireChecksPassing), false);
+});

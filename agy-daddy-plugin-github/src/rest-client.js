@@ -483,7 +483,8 @@ class GitHubRestClient {
     deleteBranch = false,
     worktreePath = null,
     sessionId = null,
-    approvalTimeoutMs
+    approvalTimeoutMs,
+    requireChecksPassing = false
   }) {
     const slug = this._requireRepo(repo);
     const num = assertPositiveInt(number, 'pull number');
@@ -507,6 +508,14 @@ class GitHubRestClient {
       const checksRes = await this.getPullChecks({ token, repo: slug, number: num });
       ciState = { overallState: checksRes.overallState, summary: checksRes.summary };
     } catch {}
+
+    if (requireChecksPassing === true && ciState.overallState !== 'passing') {
+      throw makeError(
+        'GITHUB_CI_NOT_PASSING',
+        `Merge blocked: PR #${num} CI state is "${ciState.overallState}" (requireChecksPassing=true)`,
+        { ciState }
+      );
+    }
 
     const ciText = ciState.overallState === 'unknown'
       ? (this.t ? this.t('node.mergePullCiUnknown') : 'unknown')

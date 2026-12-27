@@ -158,6 +158,7 @@ const TOOLS = [
         number: { type: 'number' },
         mergeMethod: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
         method: { type: 'string', enum: ['merge', 'squash', 'rebase'], description: 'Deprecated alias for mergeMethod' },
+        requireChecksPassing: { type: 'boolean', description: 'When true, fail-closed block merge unless all PR checks are passing' },
         cleanupWorktree: { type: 'boolean' },
         worktreePath: { type: 'string' },
         taskId: { type: 'string' }

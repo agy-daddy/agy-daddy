@@ -78,8 +78,7 @@ async function resolveAndValidateSessionTarget(body = {}, {
     const seenKeys = new Set();
     const validPaths = [];
     const validUris = [];
-    const knownWts = worktreeDiscovery ? worktreeDiscovery.getAllKnownWorktrees() : [];
-
+    const candidateEntries = [];
     for (const raw of rawCandidates) {
       const norm = pathCanonicalizer.normalizeLocalPath(raw);
       if (!norm || pathCanonicalizer.isForbiddenSystemRoot(norm)) continue;
@@ -87,7 +86,19 @@ async function resolveAndValidateSessionTarget(body = {}, {
       if (pathCanonicalizer.isForbiddenSystemRoot(canon)) continue;
       const key = pathCanonicalizer.canonicalKey(canon) || canon;
       if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      candidateEntries.push({ canon, key });
+    }
 
+    if (worktreeDiscovery && candidateEntries.length > 0) {
+      await worktreeDiscovery.warmRoots(
+        candidateEntries.map((c) => c.canon),
+        { refresh: false, softTimeoutMs: 150 }
+      );
+    }
+    const knownWts = worktreeDiscovery ? worktreeDiscovery.getAllKnownWorktrees() : [];
+
+    for (const { canon } of candidateEntries) {
       const wt = pathCanonicalizer.matchWorktreeByLongestPrefix(canon, knownWts);
       if (wt && (wt.bare || wt.status === 'bare' || wt.prunable || wt.status === 'missing')) continue;
       try {
@@ -100,7 +111,6 @@ async function resolveAndValidateSessionTarget(body = {}, {
       }
       const uri = pathCanonicalizer.pathToFileUri(canon);
       if (!uri) continue;
-      seenKeys.add(key);
       validPaths.push(canon);
       validUris.push(uri);
     }
@@ -233,9 +243,11 @@ async function resolveAndValidateSessionTarget(body = {}, {
     ? rawWorkspaceUri
     : (pathCanonicalizer.pathToFileUri(effectivePath) || '');
   const worktreeId = pathCanonicalizer.makeWorktreeId(effectivePath);
-  const targetScope = rawWorktreePath
+  const targetScope = requestedScope === 'worktree'
     ? 'worktree'
-    : (requestedScope === 'repo' ? 'repo' : (matchedWt && !matchedWt.isMain ? 'worktree' : 'repo'));
+    : (rawWorktreePath
+        ? 'worktree'
+        : (requestedScope === 'repo' ? 'repo' : (matchedWt && !matchedWt.isMain ? 'worktree' : 'repo')));
 
   return {
     ok: true,

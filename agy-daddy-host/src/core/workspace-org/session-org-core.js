@@ -2857,6 +2857,12 @@ function createSessionOrgCore(options = {}) {
       : (cleanScope === 'group' ? null : (normPath ? makeWorktreeId(normPath) : null));
 
     return mutateOrgAtomically((org) => {
+      if (cleanGroupId && (!Array.isArray(org.groups) || !org.groups.some((g) => g.id === cleanGroupId))) {
+        return {
+          skipWrite: true,
+          result: { ok: false, statusCode: 404, error: 'GROUP_NOT_FOUND' }
+        };
+      }
       if (!org.sessionWorktreeBindings) org.sessionWorktreeBindings = {};
       if (normPath || cleanUri || normalizedUris.length > 0 || cleanGroupId) {
         org.sessionWorktreeBindings[cleanCid] = {
@@ -2873,13 +2879,16 @@ function createSessionOrgCore(options = {}) {
         org.sessionProjectOverrides[cleanCid] = String(projectId).trim();
       }
       if (cleanGroupId && Array.isArray(org.groups)) {
+        for (const g of org.groups) {
+          if (Array.isArray(g.sessionIds)) {
+            g.sessionIds = g.sessionIds.filter((sid) => sid !== cleanCid);
+          }
+        }
         const targetGroup = org.groups.find((g) => g.id === cleanGroupId);
         if (targetGroup) {
           org.sessionGroupMap[cleanCid] = cleanGroupId;
           if (!Array.isArray(targetGroup.sessionIds)) targetGroup.sessionIds = [];
-          if (!targetGroup.sessionIds.includes(cleanCid)) {
-            targetGroup.sessionIds.push(cleanCid);
-          }
+          targetGroup.sessionIds.push(cleanCid);
         }
       }
       return {

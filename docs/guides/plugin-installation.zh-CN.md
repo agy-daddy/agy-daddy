@@ -63,7 +63,7 @@ agy-daddy plugin install community.pi-agent
 agy-daddy plugin install community.telegram-notifier
 
 # 从 npm、GitHub 或本地目录安装
-agy-daddy plugin install npm:@agy-daddy/plugin-proxy
+agy-daddy plugin install npm:@agy-daddy/plugin-quota
 agy-daddy plugin install github:agy-daddy/agy-plugin-design#v0.2.0
 agy-daddy plugin install local:/path/to/my-plugin
 ```
@@ -90,19 +90,19 @@ agy-daddy plugin list
 agy-daddy plugin check
 
 # 升级单个插件或执行全量更新检查
-agy-daddy plugin update agy-daddy.proxy
+agy-daddy plugin update agy-daddy.quota
 agy-daddy update --check
 agy-daddy update --target all --yes
 
 # 启用 / 停用 / 回滚 / 卸载插件
 agy-daddy plugin enable community.pi-agent
 agy-daddy plugin disable community.pi-agent
-agy-daddy plugin rollback agy-daddy.proxy
+agy-daddy plugin rollback agy-daddy.quota
 agy-daddy plugin uninstall community.pi-agent --yes
 
 # 锁定版本防止自动升级（加 --off 解除锁定）
-agy-daddy plugin pin agy-daddy.proxy
-agy-daddy plugin pin agy-daddy.proxy --off
+agy-daddy plugin pin agy-daddy.quota
+agy-daddy plugin pin agy-daddy.quota --off
 ```
 
 ### 3.4 市场源管理与能力审计

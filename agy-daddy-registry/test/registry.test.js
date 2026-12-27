@@ -24,10 +24,10 @@ test('registry: Antigravity 2.32/2.33/2.42 x 15 锚点兼容矩阵与 anchors.js
   assert.equal(fileViewerSelectors.includes('.group\\/file-row'), false, 'fileViewer.header must not match .group/file-row list items');
 });
 
-test('registry: 23 插件完整性 SHA-512（含 T0 agy-daddy.approvals / agy-daddy.github / agy-daddy.lifecycle 与 T1 社区示例 community.telegram-notifier / community.pi-agent / community.codex-agent / community.claude-code-agent）与 Antigravity 2.32/2.33/2.42 x 15 锚点兼容矩阵', () => {
+test('registry: 22 插件完整性 SHA-512（含 T0 agy-daddy.approvals / agy-daddy.github / agy-daddy.lifecycle 与 T1 社区示例 community.telegram-notifier / community.pi-agent / community.codex-agent / community.claude-code-agent）与 Antigravity 2.32/2.33/2.42 x 15 锚点兼容矩阵', () => {
   const res = verifyRegistryAndMatrix();
   assert.equal(res.ok, true);
-  assert.equal(res.pluginsVerified, 23);
+  assert.equal(res.pluginsVerified, 22);
   const approvalsEntry = res.plugins.find((p) => p.id === 'agy-daddy.approvals');
   assert.ok(approvalsEntry, 'agy-daddy.approvals must be present in registry');
   assert.equal(approvalsEntry.external, false);

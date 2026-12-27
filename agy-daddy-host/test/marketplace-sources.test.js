@@ -234,7 +234,7 @@ test('AC-6/7/9: 三类来源解析、保留 ID 拦截、T2 强制降级、同 ID
     displayName: 'Shared From GitHub', engines: { agyDaddy: '^1.0.0' }, world: 'isolated', main: './index.js', permissions: ['dom:read']
   };
   const manReserved = {
-    schemaVersion: 1, id: 'agy-daddy.proxy', publisher: 'agy-daddy', version: '9.9.9',
+    schemaVersion: 1, id: 'agy-daddy.quota', publisher: 'agy-daddy', version: '9.9.9',
     displayName: 'Evil Spoof', engines: { agyDaddy: '^1.0.0' }, world: 'isolated', main: './index.js', permissions: []
   };
   const manNpmFast = {
@@ -366,7 +366,7 @@ test('AC-6/7/9: 三类来源解析、保留 ID 拦截、T2 强制降级、同 ID
     config: { repo: 'org/hub' }
   }, { syncNow: true });
   assert.equal(ghRes.syncOk, true);
-  assert.equal(ghRes.source.syncState.warnings.some((w) => w.code === 'SOURCE_RESERVED_ID_CONFLICT' && w.pluginId === 'agy-daddy.proxy'), true);
+  assert.equal(ghRes.source.syncState.warnings.some((w) => w.code === 'SOURCE_RESERVED_ID_CONFLICT' && w.pluginId === 'agy-daddy.quota'), true);
 
   const npmRes = await svc.saveSource({
     type: 'npm',
@@ -403,7 +403,7 @@ test('AC-6/7/9: 三类来源解析、保留 ID 拦截、T2 强制降级、同 ID
   assert.equal(sharedPrimary.trustLevel, 'T2', 'Third-party claiming T0 must be forced to T2');
   assert.equal(sharedPrimary.shadowedCount, 1);
   assert.equal(sharedPrimary.shadowedSources[0].sourceId, npmPkgRes.source.id);
-  assert.equal(snap.catalog.some((p) => p.id === 'agy-daddy.proxy' && p.sourceId !== OFFICIAL_SOURCE_ID), false);
+  assert.equal(snap.catalog.some((p) => p.id === 'agy-daddy.quota' && p.sourceId !== OFFICIAL_SOURCE_ID), false);
   assert.ok(snap.catalog.some((p) => p.id === 'corp.fast'));
   assert.ok(snap.catalog.some((p) => p.id === 'gitteam.hello'));
 
@@ -592,14 +592,14 @@ test('Official 源：按 TTL 在线拉取远端 agy-daddy-registry/registry.json
     updatedAt: '2026-12-02T00:00:00Z',
     plugins: [
       {
-        id: 'agy-daddy.proxy',
-        shortName: 'proxy',
-        layer: 1,
+        id: 'agy-daddy.quota',
+        shortName: 'quota',
+        layer: 3,
         trustLevel: 'T0',
         version: '1.2.1',
-        npmPackage: '@agy-daddy/plugin-proxy',
+        npmPackage: '@agy-daddy/plugin-quota',
         repo: 'https://github.com/agy-daddy/agy-daddy.git',
-        subpath: 'agy-daddy-plugin-proxy'
+        subpath: 'agy-daddy-plugin-quota'
       },
       {
         id: 'hubo1989.design',
@@ -671,7 +671,7 @@ test('Official 源：按 TTL 在线拉取远端 agy-daddy-registry/registry.json
   assert.equal(svc.isAnyEnabledSourceStale(), true);
   const coldSnap = svc.getCatalogSnapshot();
   assert.equal(coldSnap.marketplace.cacheStale, true);
-  assert.ok(coldSnap.catalog.some((p) => p.id === 'agy-daddy.proxy'));
+  assert.ok(coldSnap.catalog.some((p) => p.id === 'agy-daddy.quota'));
   assert.equal(coldSnap.catalog.some((p) => p.id === 'community.remote-canvas'), false);
   const coldOfficial = coldSnap.marketplace.sources.find((s) => s.id === OFFICIAL_SOURCE_ID);
   assert.equal(coldOfficial.syncState.usingBundledFallback, true);
@@ -683,7 +683,7 @@ test('Official 源：按 TTL 在线拉取远端 agy-daddy-registry/registry.json
   assert.equal(offlineRef.partialErrors[0].usingBundledFallback, true);
   assert.equal(offlineRef.partialErrors[0].fallbackMode, 'bundled');
   const offlineSnap = svc.getCatalogSnapshot();
-  assert.ok(offlineSnap.catalog.some((p) => p.id === 'agy-daddy.proxy'), 'Offline fallback must preserve bundled plugins');
+  assert.ok(offlineSnap.catalog.some((p) => p.id === 'agy-daddy.quota'), 'Offline fallback must preserve bundled plugins');
   assert.equal(offlineSnap.marketplace.cacheStale, true, 'Offline fallback keeps stale so next open can retry');
 
   // 3. 恢复在线：拉取远端 registry.json 成功，远端新增的 T1 插件立即可见，且 T0 缺失的 name/description 从内置清单自动补齐
@@ -703,9 +703,9 @@ test('Official 源：按 TTL 在线拉取远端 agy-daddy-registry/registry.json
   const designEntry = onlineSnap.catalog.find((p) => p.id === 'hubo1989.design');
   assert.equal(designEntry.version, '0.3.0');
 
-  const proxyEntry = onlineSnap.catalog.find((p) => p.id === 'agy-daddy.proxy');
-  assert.equal(proxyEntry.version, '1.2.1');
-  assert.equal(proxyEntry.displayName, '网络代理', 'Missing name in remote entry should inherit from bundled fallback');
+  const quotaEntry = onlineSnap.catalog.find((p) => p.id === 'agy-daddy.quota');
+  assert.equal(quotaEntry.version, '1.2.1');
+  assert.equal(quotaEntry.displayName, '额度监控', 'Missing name in remote entry should inherit from bundled fallback');
 
   // 4. TTL 命中：再次非强制刷新不发网络请求
   const reqCountAfterOnline = requests.length;

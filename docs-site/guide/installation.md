@@ -89,7 +89,7 @@ Open **Antigravity Settings → Agy-Daddy → Discover** (or click the gear icon
 agy-daddy plugin install --official --tag next --registry https://registry.npmmirror.com
 
 # Install from npm, GitHub, or local directory
-agy-daddy plugin install npm:@agy-daddy/plugin-proxy
+agy-daddy plugin install npm:@agy-daddy/plugin-quota
 agy-daddy plugin install github:agy-daddy/agy-plugin-design#v0.2.0
 agy-daddy plugin install local:/path/to/my-plugin
 
@@ -99,14 +99,14 @@ agy-daddy plugin link /path/to/my-plugin
 # Lifecycle, updates, rollback & pinning
 agy-daddy plugin list
 agy-daddy plugin check
-agy-daddy plugin update agy-daddy.proxy
+agy-daddy plugin update agy-daddy.quota
 agy-daddy update --check
 agy-daddy update --target all --yes
 agy-daddy plugin enable community.pi-agent
 agy-daddy plugin disable community.pi-agent
-agy-daddy plugin rollback agy-daddy.proxy
-agy-daddy plugin pin agy-daddy.proxy
-agy-daddy plugin pin agy-daddy.proxy --off
+agy-daddy plugin rollback agy-daddy.quota
+agy-daddy plugin pin agy-daddy.quota
+agy-daddy plugin pin agy-daddy.quota --off
 
 # Marketplace sources & capability audit
 agy-daddy marketplace list

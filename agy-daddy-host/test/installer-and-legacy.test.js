@@ -185,17 +185,17 @@ test('安装器：Monorepo subpath 安装、升级、回滚与路径穿越拦截
   };
 
   try {
-    const ghParsed = parsePluginSource('github:agy-daddy/agy-daddy#main:agy-daddy-plugin-proxy');
+    const ghParsed = parsePluginSource('github:agy-daddy/agy-daddy#main:agy-daddy-plugin-quota');
     assert.equal(ghParsed.kind, 'git');
     assert.equal(ghParsed.url, 'https://github.com/agy-daddy/agy-daddy.git');
     assert.equal(ghParsed.ref, 'main');
-    assert.equal(ghParsed.subpath, 'agy-daddy-plugin-proxy');
+    assert.equal(ghParsed.subpath, 'agy-daddy-plugin-quota');
     assert.equal(ghParsed.trustLevel, 'T0');
 
-    const regParsed = parsePluginSource('proxy');
+    const regParsed = parsePluginSource('quota');
     assert.equal(regParsed.kind, 'git');
     assert.equal(regParsed.url, 'https://github.com/agy-daddy/agy-daddy.git');
-    assert.equal(regParsed.subpath, 'agy-daddy-plugin-proxy');
+    assert.equal(regParsed.subpath, 'agy-daddy-plugin-quota');
 
     fs.mkdirSync(path.join(monoOriginDir, pluginRelDir), { recursive: true });
     fs.mkdirSync(path.join(monoOriginDir, 'other-plugin'), { recursive: true });

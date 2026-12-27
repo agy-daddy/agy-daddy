@@ -127,15 +127,14 @@ All screenshots below were captured on `terminal-mac` running Antigravity with `
 
 ## Official & Registry Plugin Matrix
 
-Verified against [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json) (**18 official `T0` plugins** + **5 reviewed `T1` plugins**).
+Verified against [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json) (**17 official `T0` plugins** + **5 reviewed `T1` plugins**).
 
-### Official `T0` Plugins (4 Default-Enabled Core + 14 On-Demand Optional, `v1.2.1`)
+### Official `T0` Plugins (4 Default-Enabled Core + 13 On-Demand Optional, `v1.2.1`)
 
-> Default 4 core plugins (`defaultEnabled: true`): `agy-daddy.zh-cn`, `agy-daddy.quota`, `agy-daddy.context`, `agy-daddy.remote`. The remaining 14 official plugins can be enabled on demand in Discover or installed together via `agy-daddy plugin install --official --all` (existing user upgrades keep installed plugins intact).
+> Default 4 core plugins (`defaultEnabled: true`): `agy-daddy.zh-cn`, `agy-daddy.quota`, `agy-daddy.context`, `agy-daddy.remote`. The remaining 13 official plugins can be enabled on demand in Discover or installed together via `agy-daddy plugin install --official --all` (existing user upgrades keep installed plugins intact).
 
 | Layer | Plugin ID | Package | Core Features & Entry |
 |---|---|---|---|
-| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](./agy-daddy-plugin-proxy/README.md) | *(Optional / Deprecated observation, `defaultEnabled: false`)* Local forwarding gateway (`127.0.0.1:18766`); Antigravity v2.39+ supports OS proxy natively—keep only for no-TUN routing, SOCKS5 hot-switch, or Linux |
 | Layer 1 | `agy-daddy.zh-cn` | [`@agy-daddy/plugin-zh-cn`](./agy-daddy-plugin-zh-cn/README.md) | Reversible 10-language UI localization, zero-token thinking/title translation |
 | Layer 1 | `agy-daddy.cli` | [`@agy-daddy/plugin-cli`](./agy-daddy-plugin-cli/README.md) | Cross-platform terminal launcher with Rex / WezTerm / tmux multiplexer integration |
 | Layer 1 | `agy-daddy.approvals` | [`@agy-daddy/plugin-approvals`](./agy-daddy-plugin-approvals/README.md) | Desktop high-risk operation approval center with anti-misclick confirmation, multi-worktree queue, and RecoveryPoint rollback |

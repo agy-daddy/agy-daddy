@@ -25,7 +25,6 @@ const HOST_ROOT = path.resolve(__dirname, '..');
 const WORKSPACE_ROOT = path.resolve(HOST_ROOT, '..');
 
 const ALL_OFFICIAL_PLUGINS = [
-  { id: 'agy-daddy.proxy', dir: path.join(WORKSPACE_ROOT, 'agy-daddy-plugin-proxy') },
   { id: 'agy-daddy.zh-cn', dir: path.join(WORKSPACE_ROOT, 'agy-daddy-plugin-zh-cn') },
   { id: 'agy-daddy.cli', dir: path.join(WORKSPACE_ROOT, 'agy-daddy-plugin-cli') },
   { id: 'agy-daddy.context', dir: path.join(WORKSPACE_ROOT, 'agy-daddy-plugin-context') },
@@ -152,16 +151,12 @@ function createMockRpcTransport() {
   };
 }
 
-test('Phase 3 Full Matrix: 全 9 官方仓全员 Isolated 拓扑启动 + 全托管配置/命令数据流 + 零 page:main-world 与主题解耦门禁', async () => {
+test('Phase 3 Full Matrix: 全 8 官方仓全员 Isolated 拓扑启动 + 全托管配置/命令数据流 + 零 page:main-world 与主题解耦门禁', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-phase3-full-'));
   const stateDir = path.join(root, 'state');
   fs.mkdirSync(stateDir, { recursive: true });
-  const proxyGatewayPort = await getFreePort();
-  const proxyDataDir = path.join(stateDir, 'plugins-data', 'agy-daddy.proxy');
-  fs.mkdirSync(proxyDataDir, { recursive: true });
-  fs.writeFileSync(path.join(proxyDataDir, 'settings.json'), JSON.stringify({ gatewayPort: proxyGatewayPort }), 'utf8');
 
-  // 故意逆序传入 9 个官方插件以验证宿主拓扑激活顺序
+  // 故意逆序传入 8 个官方插件以验证宿主拓扑激活顺序
   const pluginSpecs = ALL_OFFICIAL_PLUGINS.slice().reverse().map((p) => ({
     id: p.id,
     trustLevel: 'T0',
@@ -179,7 +174,7 @@ test('Phase 3 Full Matrix: 全 9 官方仓全员 Isolated 拓扑启动 + 全托�
   try {
     const started = await daemon.start();
     assert.deepEqual(started.activationErrors, []);
-    assert.equal(daemon.activePlugins.size, 9);
+    assert.equal(daemon.activePlugins.size, 8);
 
     // 0. 确认全员 Isolated World、零 page:main-world、零 migrations，且旧包袱已彻底移除
     assert.equal(fs.existsSync(path.join(HOST_ROOT, 'plugins', 'legacy-suite')), false);
@@ -254,7 +249,7 @@ test('Phase 3 Full Matrix: 全 9 官方仓全员 Isolated 拓扑启动 + 全托�
       body: {}
     });
     assert.equal(plResp.status, 200);
-    assert.equal(plResp.json.plugins.length, 9);
+    assert.equal(plResp.json.plugins.length, 8);
     for (const p of plResp.json.plugins) {
       assert.equal(p.world, 'isolated');
       assert.ok(p.settingsSchema && Array.isArray(p.settingsSchema.fields), `${p.id} missing settingsSchema`);

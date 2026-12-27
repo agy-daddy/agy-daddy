@@ -63,7 +63,7 @@ agy-daddy plugin install community.pi-agent
 agy-daddy plugin install community.telegram-notifier
 
 # Install from npm, GitHub, or local directory
-agy-daddy plugin install npm:@agy-daddy/plugin-proxy
+agy-daddy plugin install npm:@agy-daddy/plugin-quota
 agy-daddy plugin install github:agy-daddy/agy-plugin-design#v0.2.0
 agy-daddy plugin install local:/path/to/my-plugin
 ```
@@ -90,19 +90,19 @@ agy-daddy plugin list
 agy-daddy plugin check
 
 # Update a specific plugin or all targets
-agy-daddy plugin update agy-daddy.proxy
+agy-daddy plugin update agy-daddy.quota
 agy-daddy update --check
 agy-daddy update --target all --yes
 
 # Enable / disable / rollback / uninstall a plugin
 agy-daddy plugin enable community.pi-agent
 agy-daddy plugin disable community.pi-agent
-agy-daddy plugin rollback agy-daddy.proxy
+agy-daddy plugin rollback agy-daddy.quota
 agy-daddy plugin uninstall community.pi-agent --yes
 
 # Pin a plugin to prevent automatic updates (use --off to unpin)
-agy-daddy plugin pin agy-daddy.proxy
-agy-daddy plugin pin agy-daddy.proxy --off
+agy-daddy plugin pin agy-daddy.quota
+agy-daddy plugin pin agy-daddy.quota --off
 ```
 
 ### 3.4 Marketplace Sources & Capability Audit

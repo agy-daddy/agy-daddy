@@ -83,12 +83,14 @@ test('PrCiWatcher detects pending->passing/failing transitions, deduplicates per
 test('LifecycleEngine wires prWatcher passing event into role=review external read-only session', async (t) => {
   const enqueued = [];
   const events = [];
+  const notified = [];
   const host = {
     events: { emit: async (topic, payload) => { events.push({ topic, payload }); } },
+    notifications: { notify: async (n) => { notified.push(n); } },
     services: {
       async call(_svc, method) {
         if (method === 'listPulls') {
-          return { ok: true, pulls: [{ number: 88, title: 'Demo PR', headRefName: 'feat/x', baseRefName: 'main', headRefOid: 'abc' }] };
+          return { ok: true, pulls: [{ number: 88, title: 'Demo PR', headRefName: 'feat/x', baseRefName: 'main', headRefOid: 'abc1234', worktreePath: '/repo/demo-pr-88' }] };
         }
         if (method === 'getPullChecks') {
           return { ok: true, overallState: 'passing', summary: { total: 1, passed: 1, failed: 0, pending: 0, skipped: 0 } };
@@ -121,9 +123,79 @@ test('LifecycleEngine wires prWatcher passing event into role=review external re
 
   assert.equal(events.length, 1);
   assert.equal(events[0].topic, 'lifecycle:pr-ci-changed@1');
+  assert.equal(notified.length, 1);
   assert.equal(enqueued.length, 1);
   assert.equal(enqueued[0].role, 'review');
+  assert.equal(enqueued[0].mode, 'read-only');
+  assert.equal(enqueued[0].worktreePath, '/repo/demo-pr-88');
   assert.equal(enqueued[0].runner, 'external');
   assert.equal(enqueued[0].adapterId, 'codex');
   assert.match(enqueued[0].prompt, /READ-ONLY REVIEW CONSTRAINT/);
+});
+
+test('PrCiWatcher isolates pollAll errors, persists reviewed keys, and skips PRs without a real headSha', async () => {
+  const storageMap = new Map();
+  let shouldThrow = true;
+  let calls = 0;
+  const host = {
+    storage: {
+      async readJson(k) { return storageMap.get(k) || null; },
+      async writeJson(k, v) { storageMap.set(k, v); }
+    }
+  };
+  const dataSource = {
+    async resolveMode(repoPath) {
+      if (repoPath === '/bad-repo') throw new Error('network down');
+      return { mode: 'github', remote: { fullRepo: 'agy-daddy/good' } };
+    },
+    async callGitHubService(method) {
+      if (method === 'listPulls') {
+        return {
+          ok: true,
+          pulls: [
+            { number: 1, title: 'No SHA PR', updatedAt: '2026-12-27T00:00:00Z' },
+            { number: 2, title: 'Real SHA PR', headRefOid: 'deadbeef' }
+          ]
+        };
+      }
+      if (method === 'getPull') return { ok: true, pull: {} };
+      if (method === 'getPullChecks') return { ok: true, overallState: 'passing', summary: { total: 1, passed: 1, failed: 0, pending: 0, skipped: 0 } };
+      return { ok: true };
+    }
+  };
+
+  const w1 = new PrCiWatcher({
+    host,
+    dataSource,
+    onCiPassingReview: async () => {
+      calls += 1;
+      if (shouldThrow) throw new Error('enqueue failed');
+    }
+  });
+  w1.configureProject('/bad-repo', { enabled: true, action: 'codex_review' });
+  w1.configureProject('/good-repo', { enabled: true, action: 'codex_review' });
+
+  const first = await w1.pollAll();
+  assert.equal(first.find((r) => r.repoPath === '/bad-repo').ok, false);
+  assert.equal(first.find((r) => r.repoPath === '/good-repo').ok, false);
+  // Failed enqueue must NOT mark deadbeef reviewed
+  assert.equal(w1.reviewTriggeredKeys.size, 0);
+
+  shouldThrow = false;
+  const second = await w1.pollProject('/good-repo');
+  assert.equal(second.events.length, 1);
+  assert.equal(second.events[0].number, 2);
+  assert.equal(second.events[0].reviewTriggered, true);
+  assert.equal(calls, 2);
+
+  // New watcher instance loading persisted state must NOT re-trigger PR #2@deadbeef
+  const w2 = new PrCiWatcher({
+    host,
+    dataSource,
+    onCiPassingReview: async () => { calls += 1; }
+  });
+  w2.configureProject('/good-repo', { enabled: true, action: 'codex_review' });
+  const third = await w2.pollProject('/good-repo');
+  assert.equal(third.events[0].reviewTriggered, false);
+  assert.equal(calls, 2);
 });

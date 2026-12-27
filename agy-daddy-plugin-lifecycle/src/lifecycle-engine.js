@@ -172,15 +172,55 @@ class LifecycleEngine {
       pollIntervalMs: options.pollIntervalMs,
       onCiStateChanged: (payload) => {
         this._emitEvent('lifecycle:pr-ci-changed@1', payload);
+        if (this.host?.notifications && typeof this.host.notifications.notify === 'function') {
+          try {
+            void Promise.resolve(this.host.notifications.notify({
+              title: `PR #${payload.number} CI ${payload.overallState}`,
+              body: `${payload.title || ''} (${String(payload.headSha || '').slice(0, 7)})`.trim(),
+              level: payload.overallState === 'failing' ? 'error' : 'info'
+            })).catch(() => {});
+          } catch {}
+        }
       },
       onCiPassingReview: async ({ repoPath, pull, headSha, adapterId }) => {
         const prNum = Number(pull?.number);
         const baseRef = pull?.baseRefName || 'main';
-        const taskId = `PR-${prNum}`;
-        const wtPath = pull?.worktreePath || repoPath;
+        const shortSha = String(headSha || '').slice(0, 7);
+        const taskId = `PR-${prNum}@${shortSha || 'head'}`;
+        let wtPath = pull?.worktreePath || '';
+
+        if (!wtPath && this.host?.git && typeof this.host.git.listWorktrees === 'function') {
+          try {
+            const wtRes = await this.host.git.listWorktrees({ repoPath });
+            const list = Array.isArray(wtRes?.worktrees) ? wtRes.worktrees : [];
+            const matched = list.find((w) => {
+              const wb = String(w?.branch || '').replace(/^refs\/heads\//, '');
+              return (headSha && w?.head === headSha) || (pull?.headRefName && wb === pull.headRefName);
+            });
+            if (matched?.path) wtPath = matched.path;
+          } catch {}
+        }
+
+        if (!wtPath && this.host?.git && typeof this.host.git.createWorktree === 'function') {
+          const targetWt = path.join(path.dirname(path.resolve(repoPath)), '.worktrees', `${path.basename(path.resolve(repoPath))}-pr-${prNum}-${shortSha}`);
+          const created = await this.host.git.createWorktree({
+            repoPath,
+            worktreePath: targetWt,
+            branch: pull?.headRefName || `review/pr-${prNum}-${shortSha}`,
+            createBranch: false,
+            ...(headSha ? { startPoint: headSha } : {})
+          });
+          wtPath = created?.worktreePath || targetWt;
+        }
+
+        if (!wtPath) {
+          throw makeError('REVIEW_WORKTREE_REQUIRED', `No checkout matching PR #${prNum} commit ${headSha} could be resolved`);
+        }
+
         await this.scheduler.enqueue({
           taskId,
           role: 'review',
+          mode: 'read-only',
           repoPath,
           worktreePath: wtPath,
           branch: pull?.headRefName || '',

@@ -145,9 +145,55 @@ class PrCiWatcher {
     const results = [];
     for (const [repoPath, cfg] of this.projects.entries()) {
       if (!cfg.enabled) continue;
-      results.push(await this.pollProject(repoPath));
+      try {
+        results.push(await this.pollProject(repoPath));
+      } catch (err) {
+        results.push({
+          ok: false,
+          repoPath,
+          error: err?.message || String(err),
+          events: []
+        });
+      }
     }
     return results;
+  }
+
+  async _loadPersistedKeys() {
+    if (this._loadedPersisted || !this.host?.storage || typeof this.host.storage.readJson !== 'function') return;
+    this._loadedPersisted = true;
+    try {
+      const saved = await this.host.storage.readJson('pr-ci-watcher-state.json');
+      if (Array.isArray(saved?.reviewTriggeredKeys)) {
+        for (const k of saved.reviewTriggeredKeys) {
+          if (typeof k === 'string' && k) this.reviewTriggeredKeys.add(k);
+        }
+      }
+    } catch {}
+  }
+
+  async _persistKeys() {
+    if (!this.host?.storage || typeof this.host.storage.writeJson !== 'function') return;
+    try {
+      await this.host.storage.writeJson('pr-ci-watcher-state.json', {
+        reviewTriggeredKeys: Array.from(this.reviewTriggeredKeys).slice(-500)
+      });
+    } catch {}
+  }
+
+  async _resolveRealHeadSha(repoPath, fullRepo, pr) {
+    const direct = String(pr?.headRefOid || pr?.headSha || pr?.head?.sha || '').trim();
+    if (direct) return direct;
+    try {
+      const fullPr = await this.dataSource.callGitHubService('getPull', {
+        repoPath,
+        repo: fullRepo,
+        number: Number(pr?.number)
+      });
+      const fetched = String(fullPr?.pull?.headRefOid || fullPr?.pull?.headSha || fullPr?.pull?.head?.sha || '').trim();
+      if (fetched) return fetched;
+    } catch {}
+    return '';
   }
 
   async pollProject(repoPath) {
@@ -161,6 +207,7 @@ class PrCiWatcher {
       return { ok: true, repoPath, skipped: true, reason: 'local_repo_no_github_prs', events: [] };
     }
 
+    await this._loadPersistedKeys();
     const pullsRes = await this.dataSource.callGitHubService('listPulls', {
       repoPath,
       repo: modeInfo.remote?.fullRepo,
@@ -172,7 +219,8 @@ class PrCiWatcher {
     for (const pr of pulls) {
       const prNum = Number(pr?.number);
       if (!Number.isInteger(prNum) || prNum <= 0) continue;
-      const headSha = String(pr?.headRefOid || pr?.headSha || pr?.head?.sha || pr?.updatedAt || 'unknown').trim();
+      const headSha = await this._resolveRealHeadSha(repoPath, modeInfo.remote?.fullRepo, pr);
+      if (!headSha) continue;
       const key = `${repoPath}#PR${prNum}@${headSha}`;
       if (this._inFlight.has(key)) continue;
 
@@ -185,7 +233,6 @@ class PrCiWatcher {
         });
         const overallState = resolveChecksOverallState(checksRes);
         const prevState = this.lastObservedState.get(key) || null;
-        this.lastObservedState.set(key, overallState);
 
         if (prevState !== overallState && (overallState === 'passing' || overallState === 'failing')) {
           const payload = {
@@ -199,11 +246,8 @@ class PrCiWatcher {
             overallState,
             summary: checksRes?.summary || null
           };
-          this.onCiStateChanged(payload);
           let reviewTriggered = false;
           if (overallState === 'passing' && cfg.action === 'codex_review' && !this.reviewTriggeredKeys.has(key)) {
-            this.reviewTriggeredKeys.add(key);
-            reviewTriggered = true;
             await this.onCiPassingReview({
               repoPath,
               pull: pr,
@@ -211,8 +255,15 @@ class PrCiWatcher {
               adapterId: cfg.reviewAdapterId,
               checks: checksRes
             });
+            this.reviewTriggeredKeys.add(key);
+            reviewTriggered = true;
+            await this._persistKeys();
           }
+          this.lastObservedState.set(key, overallState);
+          this.onCiStateChanged(payload);
           events.push({ ...payload, reviewTriggered });
+        } else {
+          this.lastObservedState.set(key, overallState);
         }
       } finally {
         this._inFlight.delete(key);

@@ -301,7 +301,7 @@ class HostGitHubService {
       'pr', 'list',
       '--state', state,
       '--limit', String(limit),
-      '--json', 'number,title,state,author,headRefName,baseRefName,isDraft,reviewDecision,createdAt,updatedAt,mergedAt,closedAt,url'
+      '--json', 'number,title,state,author,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,createdAt,updatedAt,mergedAt,closedAt,url'
     ], params);
     return { ok: true, state, pulls: Array.isArray(pulls) ? pulls : [] };
   }
@@ -310,7 +310,7 @@ class HostGitHubService {
     const num = this._assertIssueNumber(params.number);
     const pull = await this._runJson([
       'pr', 'view', num,
-      '--json', 'number,title,body,state,author,headRefName,baseRefName,isDraft,reviewDecision,additions,deletions,changedFiles,files,comments,reviews,createdAt,updatedAt,url'
+      '--json', 'number,title,body,state,author,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,additions,deletions,changedFiles,files,comments,reviews,createdAt,updatedAt,url'
     ], params);
     return { ok: true, pull };
   }
@@ -648,6 +648,7 @@ class HostGitHubService {
     const pull = pullRes?.pull || {};
     const prTitle = this._redactText(pull.title || `PR #${num}`);
     const baseBranch = pull.baseRefName || 'unknown';
+    const approvedSha = typeof pull.headRefOid === 'string' && pull.headRefOid.trim() ? pull.headRefOid.trim() : null;
 
     let ciState = { overallState: 'unknown', summary: { total: 0, passed: 0, failed: 0, pending: 0, skipped: 0 } };
     try {
@@ -682,6 +683,7 @@ class HostGitHubService {
         number: Number(num),
         title: prTitle,
         headBranch: pull.headRefName || null,
+        headSha: approvedSha,
         baseBranch,
         mergeMethod,
         deleteBranch: Boolean(params.deleteBranch),
@@ -692,7 +694,36 @@ class HostGitHubService {
       approvalTimeoutMs: params.approvalTimeoutMs
     });
 
+    if (params.requireChecksPassing === true) {
+      const rePullRes = await this.getPull({ repoPath: params.repoPath, repo: params.repo, number: Number(num) });
+      const currentSha = typeof rePullRes?.pull?.headRefOid === 'string' && rePullRes.pull.headRefOid.trim()
+        ? rePullRes.pull.headRefOid.trim()
+        : null;
+      if (approvedSha && currentSha && currentSha !== approvedSha) {
+        throw makeError(
+          'GITHUB_PR_HEAD_CHANGED',
+          `Merge blocked: PR #${num} head changed during approval (${approvedSha} -> ${currentSha})`,
+          { approvedSha, currentSha }
+        );
+      }
+      let reCiState = { overallState: 'unknown', summary: { total: 0, passed: 0, failed: 0, pending: 0, skipped: 0 } };
+      try {
+        const reChecks = await this.getPullChecks({ repoPath: params.repoPath, repo: params.repo, number: Number(num) });
+        reCiState = { overallState: reChecks.overallState, summary: reChecks.summary };
+      } catch (err) {
+        if (err?.code === 'GH_NOT_INSTALLED' || err?.code === 'GH_AUTH_REQUIRED') throw err;
+      }
+      if (reCiState.overallState !== 'passing') {
+        throw makeError(
+          'GITHUB_CI_NOT_PASSING',
+          `Merge blocked after approval: PR #${num} CI state is "${reCiState.overallState}"`,
+          { ciState: reCiState }
+        );
+      }
+    }
+
     const mergeArgs = ['pr', 'merge', num, `--${mergeMethod}`];
+    if (approvedSha) mergeArgs.push('--match-head-commit', approvedSha);
     if (params.deleteBranch) mergeArgs.push('--delete-branch');
     if (typeof params.commitTitle === 'string' && params.commitTitle.trim()) {
       mergeArgs.push('--subject', params.commitTitle.trim());

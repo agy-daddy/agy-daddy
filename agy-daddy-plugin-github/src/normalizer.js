@@ -86,6 +86,9 @@ function normalizePullItem(raw = {}) {
     state,
     author: { login: raw.author?.login || raw.user?.login || '' },
     headRefName: raw.headRefName || raw.head?.ref || '',
+    ...(raw.headRefOid || raw.headSha || raw.head?.sha
+      ? { headRefOid: String(raw.headRefOid || raw.headSha || raw.head?.sha) }
+      : {}),
     baseRefName: raw.baseRefName || raw.base?.ref || '',
     isDraft: Boolean(raw.isDraft ?? raw.draft),
     reviewDecision: raw.reviewDecision || '',

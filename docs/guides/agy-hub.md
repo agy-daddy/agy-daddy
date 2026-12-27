@@ -30,12 +30,12 @@ agy-daddy hub --attach --hub-port 4400
 
 > **鉴权说明**：为防止未鉴权请求泄露凭据，反代不会对 `GET /` 直接回吐 `csrfToken`。在 `--attach` 模式下，请将 `agy --hub` 启动输出中的 `#t=<bootstrapToken>` 粘贴到反代地址后访问（例如 `http://127.0.0.1:<proxyPort>/#t=<bootstrapToken>`），前端会自动完成 `POST /auth` 换取会话 cookie 与 `sessionToken`。
 
-### 代理环境变量说明（`agy-daddy.proxy`）
+### 代理环境变量说明
 
-`agy --hub` 为纯 CLI 进程，没有 Electron 启动参数（如 `--proxy-server`）。如需配合代理网关或出站代理使用，请在启动 `agy --hub` 前通过标准环境变量配置：
+`agy --hub` 为纯 CLI 进程，没有 Electron 启动参数（如 `--proxy-server`）。如需配合出站代理使用，请在启动 `agy --hub` 前通过标准环境变量配置：
 
 ```bash
-HTTP_PROXY=http://127.0.0.1:18766 HTTPS_PROXY=http://127.0.0.1:18766 agy --hub
+HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 agy --hub
 ```
 
 ---
@@ -51,12 +51,11 @@ HTTP_PROXY=http://127.0.0.1:18766 HTTPS_PROXY=http://127.0.0.1:18766 agy --hub
 
 ---
 
-## 3. 23 个官方插件兼容矩阵（`agy --hub` / `lsVersion 2.41.1`）
+## 3. 22 个官方插件兼容矩阵（`agy --hub` / `lsVersion 2.41.1`）
 
 | # | 插件 ID | 信任等级 | 形态 | Hub 模式状态 | 说明 / 原因 |
 |---|---|---|---|---|---|
-| 1 | `agy-daddy.proxy` | `T0` | 纯 Node | 可用 | 弃用观察期默认关闭；`agy --hub` 无 Electron 启动参数，需通过 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量生效 |
-| 2 | `agy-daddy.zh-cn` | `T0` | Node + Renderer | 可用 | 已适配 `>=2.41.0` `sidebar.conversationRows` 等锚点，实测 `2.41.1` `chat.thinkingTrigger` 命中 `[data-testid="worked-for-collapsible"]`，支持 10 语言切换与 CoT 翻译 |
+| 1 | `agy-daddy.zh-cn` | `T0` | Node + Renderer | 可用 | 已适配 `>=2.41.0` `sidebar.conversationRows` 等锚点，实测 `2.41.1` `chat.thinkingTrigger` 命中 `[data-testid="worked-for-collapsible"]`，支持 10 语言切换与 CoT 翻译 |
 | 3 | `agy-daddy.cli` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain` 与 `ListConversations` 回退 |
 | 4 | `agy-daddy.context` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/brain` 与 `ListConversations` 回退 |
 | 5 | `agy-daddy.usage` | `T0` | Node + Renderer | 可用 | 已兼容 `~/.gemini/antigravity-cli/{brain,conversations}` 与 `ListConversations` 回退 |

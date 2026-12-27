@@ -4,47 +4,6 @@
   "updatedAt": "2026-12-01T17:34:06Z",
   "plugins": [
     {
-      "id": "agy-daddy.proxy",
-      "shortName": "proxy",
-      "name": "免重启网络代理网关",
-      "status": "deprecated",
-      "deprecated": true,
-      "deprecationNotice": {
-        "zh-CN": "Antigravity v2.39+ 已原生支持 macOS/Windows 系统代理，新装默认关闭；仅建议无 TUN 单应用分流、SOCKS5 热切换或 Linux 用户手动安装启用。",
-        "en": "Antigravity v2.39+ natively supports macOS/Windows system proxy, so this plugin is disabled by default; keep for single-app routing without TUN, SOCKS5 hot-switching, or Linux."
-      },
-      "description": {
-        "zh-CN": "（弃用观察期，默认关闭）本地代理网关；Antigravity v2.39+ 系统代理用户建议停用并重启释放 18766，仅保留无 TUN 单应用分流 / SOCKS5 热切换 / Linux",
-        "en": "(Deprecated observation, disabled by default) Local proxy gateway; Antigravity v2.39+ OS proxy users should disable & restart to free 18766—keep only for no-TUN routing, SOCKS5 hot-switch, or Linux"
-      },
-      "layer": 1,
-      "category": "network",
-      "tags": [
-        "proxy",
-        "network",
-        "gateway"
-      ],
-      "permissions": [
-        "bridge:route",
-        "net:listen",
-        "net:outbound:*",
-        "host:launch-args",
-        "process:spawn"
-      ],
-      "trustLevel": "T0",
-      "defaultEnabled": false,
-      "version": "1.2.1",
-      "npmPackage": "@agy-daddy/plugin-proxy",
-      "repo": "https://github.com/agy-daddy/agy-daddy.git",
-      "subpath": "agy-daddy-plugin-proxy",
-      "localRepo": "agy-daddy-plugin-proxy",
-      "manifestSha512": "sha512-2e89tfCI9CU+KfaWLZabKcUW3jSv9huk7gShh3ICUTjz9IcGBJjcQ6zfhMtj3oAj68Lb1y5abWofuDGbamXfWg==",
-      "displayName": {
-        "zh-CN": "免重启网络代理网关",
-        "en": "Hot-Switch Proxy Gateway"
-      }
-    },
-    {
       "id": "agy-daddy.zh-cn",
       "shortName": "zh-cn",
       "name": "客户端多语言",

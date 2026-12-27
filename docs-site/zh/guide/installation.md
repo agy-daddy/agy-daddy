@@ -89,7 +89,7 @@ agy-daddy launcher
 agy-daddy plugin install --official --tag next --registry https://registry.npmmirror.com
 
 # 从 npm、GitHub 或本地目录安装
-agy-daddy plugin install npm:@agy-daddy/plugin-proxy
+agy-daddy plugin install npm:@agy-daddy/plugin-quota
 agy-daddy plugin install github:agy-daddy/agy-plugin-design#v0.2.0
 agy-daddy plugin install local:/path/to/my-plugin
 
@@ -99,14 +99,14 @@ agy-daddy plugin link /path/to/my-plugin
 # 生命周期、检查更新、回滚与版本锁定
 agy-daddy plugin list
 agy-daddy plugin check
-agy-daddy plugin update agy-daddy.proxy
+agy-daddy plugin update agy-daddy.quota
 agy-daddy update --check
 agy-daddy update --target all --yes
 agy-daddy plugin enable community.pi-agent
 agy-daddy plugin disable community.pi-agent
-agy-daddy plugin rollback agy-daddy.proxy
-agy-daddy plugin pin agy-daddy.proxy
-agy-daddy plugin pin agy-daddy.proxy --off
+agy-daddy plugin rollback agy-daddy.quota
+agy-daddy plugin pin agy-daddy.quota
+agy-daddy plugin pin agy-daddy.quota --off
 
 # 市场源管理与敏感能力审计
 agy-daddy marketplace list

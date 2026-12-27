@@ -35,7 +35,6 @@
 | 包目录 | 声明协议 | `LICENSE` 文件 | `NOTICE` 文件 | 来源与说明 |
 |---|---|---|---|---|
 | `agy-daddy-host/` | MIT | 已配备 | 已配备 | 衍生自 `antigravity-suite@c349284` + `Agy-Daddy Contributors` 原创纯净声明式底座 |
-| `agy-daddy-plugin-proxy/` | MIT | 已配备 | 已配备 | 衍生自 `antigravity-suite`（`meter-proxy.js`） |
 | `agy-daddy-plugin-zh-cn/` | MIT | 已配备 | 已配备 | 衍生自 `antigravity-suite`、`antigravity-chinese`、`vscode-loc` + `Agy-Daddy Contributors` 8 语原创翻译 |
 | `agy-daddy-plugin-cli/` | MIT | 已配备 | 已配备 | 衍生自 `antigravity-suite`（`meter-cli-launcher.js`、`meter-terminals.js`） |
 | `agy-daddy-plugin-context/` | MIT | 已配备 | 已配备 | 衍生自 `antigravity-suite`、`antigravity-context-viewer`、`antigravity-pulse` |

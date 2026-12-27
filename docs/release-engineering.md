@@ -118,7 +118,7 @@ When the signing and notarization Secrets below are configured in GitHub Reposit
 ### 4.1 Phased Rollout (Canary `next` -> Production `latest`)
 
 1. Push a pre-release tag (e.g., `v1.1.0-rc.1`) or select `environment=staging, dry_run=false` in GitHub Actions to publish to the `next` channel;
-2. Early adopters test via `npm install -g @agy-daddy/host@next` and `agy-daddy plugin install npm:@agy-daddy/plugin-proxy@next`;
+2. Early adopters test via `npm install -g @agy-daddy/host@next` and `agy-daddy plugin install npm:@agy-daddy/plugin-quota@next`;
 3. Once verified stable, merge the release and push `v1.1.0` (or trigger `workflow_dispatch` selecting `production`) to promote to `latest`.
 
 ### 4.2 Version Snapshot & Rapid Rollback

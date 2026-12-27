@@ -127,15 +127,14 @@ agy-daddy launcher
 
 ## 官方与注册表插件矩阵
 
-以下清单已逐一核对 [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json)（当前共收录 **18 个官方 `T0` 插件**与 **5 个已审 `T1` 插件**）。
+以下清单已逐一核对 [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json)（当前共收录 **17 个官方 `T0` 插件**与 **5 个已审 `T1` 插件**）。
 
-### 官方 `T0` 插件（4 个默认启用核心件套 + 14 个按需可选，版本号 `1.2.1`）
+### 官方 `T0` 插件（4 个默认启用核心件套 + 13 个按需可选，版本号 `1.2.1`）
 
-> 默认核心 4 件套（`defaultEnabled: true`）：`agy-daddy.zh-cn`、`agy-daddy.quota`、`agy-daddy.context`、`agy-daddy.remote`；其余 14 个官方插件默认按需在 Discover 开启，或运行 `agy-daddy plugin install --official --all` 一键全装（老用户升级不受影响）。
+> 默认核心 4 件套（`defaultEnabled: true`）：`agy-daddy.zh-cn`、`agy-daddy.quota`、`agy-daddy.context`、`agy-daddy.remote`；其余 13 个官方插件默认按需在 Discover 开启，或运行 `agy-daddy plugin install --official --all` 一键全装（老用户升级不受影响）。
 
 | 层级 | 插件 ID | npm 包名 | 核心功能与入口 |
 |---|---|---|---|
-| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](./agy-daddy-plugin-proxy/README.md) | *（可选 / 弃用观察期，`defaultEnabled: false`）* 本地转发网关（`127.0.0.1:18766`）；Antigravity v2.39+ 已原生支持系统代理，仅建议无 TUN 单应用分流、SOCKS5 热切换或 Linux 场景启用 |
 | Layer 1 | `agy-daddy.zh-cn` | [`@agy-daddy/plugin-zh-cn`](./agy-daddy-plugin-zh-cn/README.md) | 10 语言界面词典与正则翻译、无重启切换与零 Token 标题/思考翻译 |
 | Layer 1 | `agy-daddy.cli` | [`@agy-daddy/plugin-cli`](./agy-daddy-plugin-cli/README.md) | 跨平台终端启动器与 Rex / WezTerm / tmux 多路复用器拉起（顶栏 `cli` 胶囊） |
 | Layer 1 | `agy-daddy.approvals` | [`@agy-daddy/plugin-approvals`](./agy-daddy-plugin-approvals/README.md) | 桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列与快照回滚 |

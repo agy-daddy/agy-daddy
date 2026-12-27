@@ -107,7 +107,7 @@
 ### 4.1 平滑发布（金丝雀 `next` -> 生产 `latest`）
 
 1. 先打预发布 tag（如 `v1.1.0-rc.1`）或在 Actions 选择 `environment=staging, dry_run=false` 发布到 `next` 通道；
-2. 内测用户通过 `npm install -g @agy-daddy/host@next` 与 `agy-daddy plugin install npm:@agy-daddy/plugin-proxy@next` 验证；
+2. 内测用户通过 `npm install -g @agy-daddy/host@next` 与 `agy-daddy plugin install npm:@agy-daddy/plugin-quota@next` 验证；
 3. 确认稳定后合入正式版本并推送 `v1.1.0`（或通过 `workflow_dispatch` 选 `production`）晋升到 `latest`。
 
 ### 4.2 版本快照与快速回滚

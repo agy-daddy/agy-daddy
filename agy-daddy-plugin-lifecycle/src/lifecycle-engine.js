@@ -8,7 +8,7 @@ const { deriveOrReuseWorktree, buildBranchName } = require('./worktree-context')
 const { HeadlessScheduler } = require('./headless-scheduler');
 const { IssueWatcher } = require('./issue-watcher');
 
-const LIFECYCLE_STAGES = Object.freeze(['Plan', 'Work', 'Review', 'Ship', 'Done']);
+const LIFECYCLE_STAGES = Object.freeze(['Plan', 'Work', 'Review', 'Ship', 'Verify', 'Done']);
 
 function assertNoBypassFlags(params = {}) {
   const forbidden = ['noVerify', 'no-verify', 'force', 'forcePush', 'skipApproval', 'bypassApproval'];
@@ -99,7 +99,12 @@ function deriveTaskStage(task = {}, ctx = {}) {
   }
   if (ctx.pull) {
     const prState = String(ctx.pull.state || '').toLowerCase();
-    if (prState === 'merged' || ctx.pull.merged) return 'Done';
+    if (prState === 'merged' || ctx.pull.merged) {
+      if (task.source === 'github' && String(task.state || 'open').toLowerCase() === 'open') {
+        return 'Verify';
+      }
+      return 'Done';
+    }
     if (prState === 'open') return 'Ship';
   }
   if (
@@ -416,6 +421,7 @@ class LifecycleEngine {
   async startTask({
     repoPath,
     taskId,
+    role = 'code',
     branch,
     worktreePath,
     startPoint,
@@ -431,6 +437,7 @@ class LifecycleEngine {
     if (startHeadless) {
       session = await this.scheduler.enqueue({
         taskId,
+        role,
         repoPath,
         worktreePath: wtRes.worktreePath,
         branch: wtRes.branch,
@@ -449,8 +456,8 @@ class LifecycleEngine {
   }
 
   /** @param {Record<string, any>} [opts] */
-  async pauseTask({ taskId } = {}) {
-    return this.scheduler.pause(taskId);
+  async pauseTask({ taskId, role = 'code' } = {}) {
+    return this.scheduler.pause(taskId, role);
   }
 
   /** @param {Record<string, any>} [opts] */
@@ -543,6 +550,73 @@ class LifecycleEngine {
   /** @param {Record<string, any>} [opts] */
   async listReleases({ repoPath, limit = 10 } = {}) {
     return this.dataSource.callGitHubService('listReleases', { repoPath, limit });
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async createIssue({ repoPath, title, body, labels, assignees } = {}) {
+    this._trackRepoPath(repoPath);
+    const res = await this.dataSource.callGitHubService('createIssue', {
+      repoPath,
+      title,
+      ...(body !== undefined ? { body } : {}),
+      ...(labels !== undefined ? { labels } : {}),
+      ...(assignees !== undefined ? { assignees } : {})
+    });
+    this._emitEvent('lifecycle:tasks-changed@1', { repoPath, taskId: res?.number ? `#${res.number}` : null, reason: 'issue_created' });
+    return res;
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async updateIssue({ repoPath, number, title, body, state, stateReason, addLabels, removeLabels, addAssignees, removeAssignees } = {}) {
+    this._trackRepoPath(repoPath);
+    const res = await this.dataSource.callGitHubService('updateIssue', {
+      repoPath,
+      number,
+      ...(title !== undefined ? { title } : {}),
+      ...(body !== undefined ? { body } : {}),
+      ...(state !== undefined ? { state } : {}),
+      ...(stateReason !== undefined ? { stateReason } : {}),
+      ...(addLabels !== undefined ? { addLabels } : {}),
+      ...(removeLabels !== undefined ? { removeLabels } : {}),
+      ...(addAssignees !== undefined ? { addAssignees } : {}),
+      ...(removeAssignees !== undefined ? { removeAssignees } : {})
+    });
+    this._emitEvent('lifecycle:tasks-changed@1', {
+      repoPath,
+      taskId: number ? `#${number}` : null,
+      ...(state === 'closed' ? { stage: 'Done' } : {}),
+      reason: 'issue_updated'
+    });
+    return res;
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async commentIssue({ repoPath, number, body } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('commentIssue', { repoPath, number, body });
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async getPullDiff({ repoPath, number } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('getPullDiff', { repoPath, number });
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async commentPull({ repoPath, number, body } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('commentPull', { repoPath, number, body });
+  }
+
+  /** @param {Record<string, any>} [opts] */
+  async reviewPull({ repoPath, number, event, body } = {}) {
+    this._trackRepoPath(repoPath);
+    return this.dataSource.callGitHubService('reviewPull', {
+      repoPath,
+      number,
+      event,
+      ...(body !== undefined ? { body } : {})
+    });
   }
 
   /** @param {Record<string, any>} [opts] */

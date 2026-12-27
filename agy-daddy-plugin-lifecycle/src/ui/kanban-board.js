@@ -31,6 +31,10 @@ function getAdjacentStages(stage) {
   return { prev, next };
 }
 
+function resolveBoardLaneStage(stage) {
+  return stage === 'Verify' ? 'Ship' : (stage || 'Plan');
+}
+
 function getAllowedTargetStages(stage) {
   return BOARD_LANES.filter((lane) => canTransitionStage(stage, lane.stage));
 }
@@ -141,7 +145,7 @@ function renderKanbanBoard({
   laneTabs.setAttribute('aria-label', t('board.laneSelect'));
 
   for (const laneDef of BOARD_LANES) {
-    const count = tasks.filter((item) => (item.stage || 'Plan') === laneDef.stage).length;
+    const count = tasks.filter((item) => resolveBoardLaneStage(item.stage) === laneDef.stage).length;
     const laneTabBtn = doc.createElement('button');
     laneTabBtn.type = 'button';
     laneTabBtn.className = 'agy-lc-lane-tab';
@@ -171,7 +175,7 @@ function renderKanbanBoard({
   let draggedTask = null;
 
   for (const laneDef of BOARD_LANES) {
-    const laneTasks = tasks.filter((item) => (item.stage || 'Plan') === laneDef.stage);
+    const laneTasks = tasks.filter((item) => resolveBoardLaneStage(item.stage) === laneDef.stage);
     const laneEl = doc.createElement('div');
     laneEl.className = 'agy-lc-lane';
     if (laneDef.stage === currentLane) laneEl.classList.add('is-active-lane');
@@ -276,6 +280,12 @@ function renderKanbanBoard({
         const p = doc.createElement('span');
         p.className = 'agy-lc-pill agy-lc-pill-warn';
         p.textContent = t('topbar.badge.approval');
+        meta.appendChild(p);
+      }
+      if (task.stage === 'Verify') {
+        const p = doc.createElement('span');
+        p.className = 'agy-lc-pill agy-lc-pill-warn';
+        p.textContent = t('stage.verify');
         meta.appendChild(p);
       }
       if (task.pull?.number) {

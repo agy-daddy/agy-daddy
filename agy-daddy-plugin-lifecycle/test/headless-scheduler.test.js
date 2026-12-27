@@ -159,3 +159,70 @@ test('HeadlessScheduler external runner captures outputText, lastHandoff.summary
   assert.equal(sStop.status, 'failed');
   assert.equal(sStop.error, 'External agent session stopped');
 });
+
+test('HeadlessScheduler keeps code and review sessions isolated for the same taskId', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lc-roles-'));
+  const wt = path.join(tmpDir, 'T-99');
+  fs.mkdirSync(wt, { recursive: true });
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const host = {
+    agents: {
+      async startSession() { return { sessionId: 'ext-review-1' }; },
+      async sendMessage() { return { status: 'completed', outputText: 'review ok' }; },
+      async stopSession() {}
+    }
+  };
+  const scheduler = new HeadlessScheduler({ host, maxConcurrency: 2, cliCommand: process.execPath });
+  t.after(async () => scheduler.dispose());
+
+  const codeSess = await scheduler.enqueue({
+    taskId: 'T-99',
+    role: 'code',
+    worktreePath: wt,
+    cliArgs: ['-e', 'console.log("code-run"); setInterval(() => {}, 1000);']
+  });
+  const revSess = await scheduler.enqueue({
+    taskId: 'T-99',
+    role: 'review',
+    runner: 'external',
+    adapterId: 'codex',
+    worktreePath: wt,
+    prompt: 'review diff'
+  });
+
+  assert.equal(codeSess.sessionKey, 'T-99');
+  assert.equal(revSess.sessionKey, 'T-99:review');
+  assert.equal(revSess.role, 'review');
+
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (scheduler.getSession('T-99', 'review')?.status === 'completed') break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.equal(scheduler.getSession('T-99', 'code').status, 'running');
+  assert.equal(scheduler.getSession('T-99', 'review').status, 'completed');
+  assert.ok(scheduler.getSession('T-99', 'review').logTail.some((l) => l.includes('review ok')));
+
+  await scheduler.pause('T-99', 'code');
+  assert.equal(scheduler.getSession('T-99', 'code').status, 'paused');
+  assert.equal(scheduler.getSession('T-99', 'review').status, 'completed');
+
+  // Pausing explicit role='review' must target T-99:review and NOT stop T-99 code
+  await scheduler.enqueue({
+    taskId: 'T-99',
+    role: 'code',
+    worktreePath: wt,
+    cliArgs: ['-e', 'setInterval(() => {}, 1000);']
+  });
+  await scheduler.enqueue({
+    taskId: 'T-99',
+    role: 'review',
+    worktreePath: wt,
+    cliArgs: ['-e', 'setInterval(() => {}, 1000);']
+  });
+  await scheduler.pause('T-99', 'review');
+  assert.equal(scheduler.getSession('T-99', 'review').status, 'paused');
+  assert.equal(scheduler.getSession('T-99', 'code').status, 'running');
+  await scheduler.pause('T-99', 'code');
+});

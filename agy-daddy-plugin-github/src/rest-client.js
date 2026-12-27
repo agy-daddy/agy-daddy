@@ -201,7 +201,7 @@ class GitHubRestClient {
     };
   }
 
-  async updateIssue({ token, repo, number, title, body, state, labels, addLabels, removeLabels }) {
+  async updateIssue({ token, repo, number, title, body, state, stateReason, labels, addLabels, removeLabels, assignees, addAssignees, removeAssignees }) {
     const slug = this._requireRepo(repo);
     const num = assertPositiveInt(number, 'issue number');
     const patch = {};
@@ -213,15 +213,32 @@ class GitHubRestClient {
         throw makeError('GITHUB_INVALID_STATE', `Invalid issue state: ${state}`);
       }
       patch.state = cleanState;
+      if (cleanState === 'closed' && (stateReason === 'completed' || stateReason === 'not_planned')) {
+        patch.state_reason = stateReason;
+      }
+    }
+    const needLabelMerge = !Array.isArray(labels) && ((Array.isArray(addLabels) && addLabels.length) || (Array.isArray(removeLabels) && removeLabels.length));
+    const needAssigneeMerge = !Array.isArray(assignees) && ((Array.isArray(addAssignees) && addAssignees.length) || (Array.isArray(removeAssignees) && removeAssignees.length));
+    let currentData = null;
+    if (needLabelMerge || needAssigneeMerge) {
+      const current = await this._request(`/repos/${slug}/issues/${num}`, { token });
+      currentData = current.data || {};
     }
     if (Array.isArray(labels)) {
       patch.labels = labels;
-    } else if ((Array.isArray(addLabels) && addLabels.length) || (Array.isArray(removeLabels) && removeLabels.length)) {
-      const current = await this._request(`/repos/${slug}/issues/${num}`, { token });
-      const curSet = new Set((current.data?.labels || []).map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean));
+    } else if (needLabelMerge) {
+      const curSet = new Set((currentData?.labels || []).map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean));
       for (const l of (addLabels || [])) curSet.add(String(l));
       for (const l of (removeLabels || [])) curSet.delete(String(l));
       patch.labels = [...curSet];
+    }
+    if (Array.isArray(assignees)) {
+      patch.assignees = assignees;
+    } else if (needAssigneeMerge) {
+      const curAssignees = new Set((currentData?.assignees || []).map((a) => (typeof a === 'string' ? a : a?.login)).filter(Boolean));
+      for (const a of (addAssignees || [])) curAssignees.add(String(a));
+      for (const a of (removeAssignees || [])) curAssignees.delete(String(a));
+      patch.assignees = [...curAssignees];
     }
 
     if (Object.keys(patch).length === 0) {

@@ -33,7 +33,8 @@ function selectActiveTask(tasks = []) {
     const checks = task.pull?.checksSummary || task.checksSummary;
     if (checks && Number(checks.failed) > 0) s += 80;
     if (task.headlessSession?.status === 'running' || task.hostSession?.status === 'running') s += 60;
-    if (task.stage === 'Ship') s += 40;
+    if (task.stage === 'Verify') s += 50;
+    else if (task.stage === 'Ship') s += 40;
     else if (task.stage === 'Review') s += 30;
     else if (task.stage === 'Work') s += 20;
     else s += 10;
@@ -44,7 +45,7 @@ function selectActiveTask(tasks = []) {
 }
 
 function formatStageDots(stage) {
-  const idx = STAGE_ORDER.indexOf(stage);
+  const idx = stage === 'Verify' ? STAGE_ORDER.length - 1 : STAGE_ORDER.indexOf(stage);
   return STAGE_ORDER.map((_, i) => (i <= idx ? '●' : '○')).join(' ');
 }
 

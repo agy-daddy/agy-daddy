@@ -308,3 +308,19 @@ test('createPullRequest respects autoCloseIssue setting/override (Refs #N vs Clo
   assert.equal('method' in mergeCalls[0].params, false);
   assert.equal(mergeCalls[1].params.mergeMethod, 'rebase');
 });
+
+test('deriveTaskStage transitions merged PR with open GitHub issue to Verify, and closed issue to Done', () => {
+  const { deriveTaskStage } = require('../src/lifecycle-engine');
+  assert.equal(
+    deriveTaskStage({ source: 'github', state: 'open' }, { pull: { state: 'merged', merged: true } }),
+    'Verify'
+  );
+  assert.equal(
+    deriveTaskStage({ source: 'github', state: 'closed' }, { pull: { state: 'merged', merged: true } }),
+    'Done'
+  );
+  assert.equal(
+    deriveTaskStage({ source: 'local', state: 'open' }, { pull: { state: 'merged', merged: true } }),
+    'Done'
+  );
+});

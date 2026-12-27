@@ -17,6 +17,7 @@
   "action.unpinProject": "取消置顶项目",
   "action.moveToGroup": "移动到分组…",
   "action.newSession": "在此新建会话",
+  "action.newGroupSession": "在分组新建多工作区会话",
   "action.newWorktree": "+ 新建工作树",
   "action.removeWorktree": "移除工作树",
   "action.pruneWorktrees": "清理失效工作树",

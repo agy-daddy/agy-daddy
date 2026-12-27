@@ -2124,6 +2124,18 @@ async function activate(host) {
       archivedWorktrees: enriched.archivedWorktrees || {},
       archivedWorktreeCount: enriched.archivedWorktreeCount || 0,
       ...(includeArchived ? { archivedSessions: enriched.archivedSessions || {} } : {}),
+      resolveGroupById: (gid) => {
+        const orgNow = sessionOrgCore.loadPersistedOrg();
+        const grp = Array.isArray(orgNow.groups) ? orgNow.groups.find((g) => g.id === gid) : null;
+        if (!grp) return null;
+        const memberProjects = Array.isArray(orgNow.projects)
+          ? orgNow.projects.filter((p) => p.groupId === gid || (Array.isArray(grp.projectIds) && grp.projectIds.includes(p.id)))
+          : [];
+        return {
+          ...grp,
+          projects: memberProjects
+        };
+      },
       defaultSessionPath: enriched.defaultSessionPath,
       defaultWorktreeRoot: resolveDefaultWorktreeRoot(),
       includeCliSessions,
@@ -2354,6 +2366,18 @@ async function activate(host) {
         }
         return null;
       },
+      resolveGroupById: (gid) => {
+        const orgNow = sessionOrgCore.loadPersistedOrg();
+        const grp = Array.isArray(orgNow.groups) ? orgNow.groups.find((g) => g.id === gid) : null;
+        if (!grp) return null;
+        const memberProjects = Array.isArray(orgNow.projects)
+          ? orgNow.projects.filter((p) => p.groupId === gid || (Array.isArray(grp.projectIds) && grp.projectIds.includes(p.id)))
+          : [];
+        return {
+          ...grp,
+          projects: memberProjects
+        };
+      },
       defaultSessionPath
     });
 
@@ -2395,9 +2419,14 @@ async function activate(host) {
       }
     }
 
+    const targetUris = Array.isArray(target.workspaceUris) && target.workspaceUris.length > 0
+      ? target.workspaceUris
+      : (target.workspaceUri ? [target.workspaceUri] : []);
+    const isGroupScope = target.targetScope === 'group' || targetUris.length > 1;
+
     let createdCascadeId = '';
     let createdViaNative = false;
-    if (resolvedNativeProjectId && exactWorkspaceMatch) {
+    if (!isGroupScope && resolvedNativeProjectId && exactWorkspaceMatch) {
       /** @type {any} */
       const nativeResp = await callConversationService('CreateConversation', {
         projectId: resolvedNativeProjectId,
@@ -2413,11 +2442,11 @@ async function activate(host) {
       const rpcParams = {
         source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
         metadata: { ...DEFAULT_METADATA, locale: sessionLocale },
-        ...(target.workspaceUri ? { workspaceUris: [target.workspaceUri] } : {}),
-        ...(target.workspaceUri && (!resolvedNativeProjectId || !exactWorkspaceMatch)
-          ? { overrideWorkspaceUris: [target.workspaceUri] }
+        ...(targetUris.length > 0 ? { workspaceUris: targetUris } : {}),
+        ...(targetUris.length > 0 && (isGroupScope || !resolvedNativeProjectId || !exactWorkspaceMatch)
+          ? { overrideWorkspaceUris: targetUris }
           : {}),
-        ...(resolvedNativeProjectId && exactWorkspaceMatch
+        ...(!isGroupScope && resolvedNativeProjectId && exactWorkspaceMatch
           ? {
               projectEnvConfig: {
                 projectId: resolvedNativeProjectId,
@@ -2434,12 +2463,15 @@ async function activate(host) {
       createdCascadeId = String(resp.cascadeId).trim();
     }
 
-    if (target.workspacePath || target.workspaceUri || target.projectId) {
+    if (target.workspacePath || targetUris.length > 0 || target.projectId || target.groupId) {
       sessionOrgCore.bindSessionWorkspace(createdCascadeId, {
         projectId: target.projectId,
+        groupId: target.groupId || null,
+        targetScope: target.targetScope || null,
         worktreeId: target.worktreeId,
         workspacePath: target.workspacePath,
-        workspaceUri: target.workspaceUri
+        workspaceUri: target.workspaceUri,
+        workspaceUris: targetUris
       });
     }
 
@@ -2513,7 +2545,9 @@ async function activate(host) {
         lastCompletedTime: null,
         hasExplicitUnread: false,
         workspaceUri: target.workspaceUri || null,
-        workspaces: target.workspaceUri ? [{ workspaceFolderAbsoluteUri: target.workspaceUri }] : [],
+        workspaces: targetUris.map((u) => ({ workspaceFolderAbsoluteUri: u })),
+        groupId: target.groupId || null,
+        targetScope: target.targetScope || null,
         repoName: null,
         branchName: null,
         parentConversationId: null,
@@ -2534,6 +2568,10 @@ async function activate(host) {
       imageCount: normalizedImages.length,
       ...(resolvedModel ? { model: resolvedModel } : {}),
       workspaceUri: target.workspaceUri || '',
+      workspaceUris: targetUris,
+      targetScope: target.targetScope || 'repo',
+      groupId: target.groupId || null,
+      groupName: target.groupName || null,
       worktreeId: target.worktreeId || null,
       worktreePath: target.workspacePath || '',
       projectId: target.projectId || null

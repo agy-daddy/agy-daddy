@@ -72,7 +72,10 @@ function buildPullBody({ task, customBody, repoPath, autoCloseIssue = true }) {
     const num = Number(task.number);
     const joined = parts.join('\n\n');
     if (autoCloseIssue === false) {
-      const closingRe = new RegExp(`\\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\\s*:?\\s*#${num}\\b`, 'gi');
+      const closingRe = new RegExp(
+        `\\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\\s*:?\\s*(?:[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+#${num}|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/${num}|#${num})\\b`,
+        'gi'
+      );
       const neutralized = parts.map((p) => p.replace(closingRe, `Refs #${num}`));
       parts.length = 0;
       parts.push(...neutralized);

@@ -1641,6 +1641,17 @@ class WebServer {
           resolveProjectById: this.workspaceMetaStore
             ? (pid, opts) => this.workspaceMetaStore.getProjectById(pid, opts)
             : null,
+          resolveGroupById: this.workspaceMetaStore
+            ? (gid) => {
+                const st = this.workspaceMetaStore.getState?.() || {};
+                const grp = Array.isArray(st.groups) ? st.groups.find((g) => g.id === gid) : null;
+                if (!grp) return null;
+                const memberProjects = Array.isArray(st.projects)
+                  ? st.projects.filter((p) => p.groupId === gid || (Array.isArray(grp.projectIds) && grp.projectIds.includes(p.id)))
+                  : [];
+                return { ...grp, projects: memberProjects };
+              }
+            : null,
           defaultSessionPath: defaultPath
         });
         if (!target.ok) {
@@ -1649,15 +1660,23 @@ class WebServer {
         }
 
         const cleanProjectId = target.projectId;
-        let resolvedWorkspaceUri = target.workspaceUri || undefined;
+        const targetUris = Array.isArray(target.workspaceUris) && target.workspaceUris.length > 0
+          ? target.workspaceUris
+          : (target.workspaceUri ? [target.workspaceUri] : []);
+        let resolvedWorkspaceUri = targetUris[0] || undefined;
         const resolvedProject = target.resolvedProject;
-        if (!resolvedWorkspaceUri && !cleanProjectId && body.standalone && defaultPath && !isForbiddenSystemRoot(defaultPath)) {
+        if (!resolvedWorkspaceUri && !cleanProjectId && !target.groupId && body.standalone && defaultPath && !isForbiddenSystemRoot(defaultPath)) {
           resolvedWorkspaceUri = url.pathToFileURL(defaultPath).href;
         }
 
+        const finalTargetUris = targetUris.length > 0
+          ? targetUris
+          : (resolvedWorkspaceUri ? [resolvedWorkspaceUri] : []);
+
         const result = await adapter.createSession({
           ...(cleanTitle ? { title: cleanTitle } : {}),
-          ...(resolvedWorkspaceUri ? { workspaceUri: resolvedWorkspaceUri } : {})
+          ...(resolvedWorkspaceUri ? { workspaceUri: resolvedWorkspaceUri } : {}),
+          ...(finalTargetUris.length > 0 ? { workspaceUris: finalTargetUris } : {})
         });
         let assignedProjectId = cleanProjectId;
         if (result?.ok !== false && result?.cascadeId) {
@@ -1665,11 +1684,14 @@ class WebServer {
             this.workspaceMetaStore.recordUserCreatedSession?.(result.cascadeId);
             this.workspaceMetaStore.markSessionRead?.(result.cascadeId, { lastReadStepCount: 0 });
             this.onReadStateChanged?.();
-            if (target.worktreeId || target.workspacePath) {
+            if (target.worktreeId || target.workspacePath || target.groupId || (Array.isArray(target.workspaceUris) && target.workspaceUris.length > 0)) {
               this.workspaceMetaStore.bindSessionWorkspace?.(result.cascadeId, {
+                ...(target.groupId ? { groupId: target.groupId } : {}),
+                ...(target.targetScope ? { targetScope: target.targetScope } : {}),
                 worktreeId: target.worktreeId,
                 workspacePath: target.workspacePath,
-                workspaceUri: resolvedWorkspaceUri
+                workspaceUri: resolvedWorkspaceUri,
+                workspaceUris: finalTargetUris
               });
             }
             if (cleanProjectId && resolvedProject) {
@@ -1680,7 +1702,7 @@ class WebServer {
               if (assignRes?.ok !== false && assignRes?.projectId) {
                 assignedProjectId = assignRes.projectId;
               }
-            } else if (body.standalone === true && !target.worktreeId) {
+            } else if (body.standalone === true && !target.worktreeId && !target.groupId) {
               this.workspaceMetaStore.assignSessionProject(result.cascadeId, null);
             }
           }
@@ -1689,6 +1711,10 @@ class WebServer {
         sendActionResult(res, {
           ...result,
           ...(finalWorkspaceUri ? { workspaceUri: finalWorkspaceUri } : {}),
+          ...(finalTargetUris.length > 0 ? { workspaceUris: finalTargetUris } : {}),
+          ...(target.targetScope ? { targetScope: target.targetScope } : {}),
+          ...(target.groupId ? { groupId: target.groupId } : {}),
+          ...(target.groupName ? { groupName: target.groupName } : {}),
           ...(target.worktreeId ? { worktreeId: target.worktreeId } : {}),
           projectId: assignedProjectId || result?.projectId || null,
           projectName: resolvedProject?.name || null,

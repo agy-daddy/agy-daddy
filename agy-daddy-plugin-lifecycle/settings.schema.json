@@ -102,7 +102,7 @@
     {
       "key": "autoCloseIssue",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "label": {
         "zh-CN": "PR 自动关闭 Issue",
         "en": "Auto-close issue on PR"

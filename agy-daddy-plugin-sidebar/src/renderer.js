@@ -3724,6 +3724,8 @@ async function mount(ctx) {
 
     const res = await (/** @type {any} */ (ctx.bridge)).post('/session/create', {
       ...(currentDraft.projectId ? { projectId: currentDraft.projectId } : {}),
+      ...(currentDraft.groupId ? { groupId: currentDraft.groupId } : {}),
+      ...(currentDraft.targetScope ? { targetScope: currentDraft.targetScope } : {}),
       ...(currentDraft.nativeProjectId ? { nativeProjectId: currentDraft.nativeProjectId } : {}),
       ...(currentDraft.worktreePath ? { worktreePath: currentDraft.worktreePath } : {}),
       ...(currentDraft.workspaceUri ? { workspaceUri: currentDraft.workspaceUri } : {}),
@@ -4391,6 +4393,9 @@ async function mount(ctx) {
 
   function startDraftSession({
     projectId = null,
+    groupId = null,
+    groupName = '',
+    targetScope = null,
     nativeProjectId = null,
     projectName = '',
     worktreeId = null,
@@ -4443,8 +4448,11 @@ async function mount(ctx) {
       draftId: `draft_${++draftSeq}`,
       status: 'draft',
       projectId: projectId || null,
+      groupId: groupId || null,
+      groupName: groupName || '',
+      targetScope: targetScope || null,
       nativeProjectId: resolvedNativeProjectId,
-      projectName: projectName || '',
+      projectName: projectName || groupName || '',
       worktreeId: worktreeId || null,
       worktreePath: cleanWsPath,
       workspaceUri: cleanWsUri,
@@ -4459,6 +4467,9 @@ async function mount(ctx) {
     inlineDialog = null;
     guidanceBanner = null;
 
+    if (groupId) {
+      transientExpandedIds.add(`group:${groupId}`);
+    }
     if (projectId) {
       transientExpandedIds.add(`project:${projectId}`);
       const proj = orgState.projects.find((p) => p.id === projectId);
@@ -7154,6 +7165,7 @@ async function mount(ctx) {
           : null;
         startDraftSession({
           projectId: proj.id,
+          targetScope: 'repo',
           nativeProjectId: firstReadyWt?.nativeProjectId || proj.nativeProjectId || null,
           projectName: proj.name || proj.rootPath || proj.id,
           worktreeId: firstReadyWt?.worktreeId || null,
@@ -7569,6 +7581,22 @@ async function mount(ctx) {
     meta.appendChild(metaIdle);
 
     const rowActions = buildEl('span', 'agy-sb-row-actions');
+    const addGroupSessionBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_PLUS_SVG);
+    addGroupSessionBtn.type = 'button';
+    addGroupSessionBtn.setAttribute('data-action', 'new-group-session');
+    addGroupSessionBtn.setAttribute('title', t('action.newGroupSession'));
+    addGroupSessionBtn.setAttribute('aria-label', t('action.newGroupSession'));
+    addGroupSessionBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      startDraftSession({
+        groupId: group.id,
+        groupName: group.name,
+        targetScope: 'group',
+        projectName: group.name
+      });
+    });
+    rowActions.appendChild(addGroupSessionBtn);
+
     const menuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
     menuBtn.type = 'button';
     menuBtn.setAttribute('data-action', 'group-menu');

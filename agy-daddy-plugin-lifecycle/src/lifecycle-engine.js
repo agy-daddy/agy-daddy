@@ -57,7 +57,7 @@ function readLocalPrTemplate(repoPath) {
   return '';
 }
 
-function buildPullBody({ task, customBody, repoPath, autoCloseIssue = true }) {
+function buildPullBody({ task, customBody, repoPath, autoCloseIssue = false }) {
   const parts = [];
   if (customBody && String(customBody).trim()) {
     parts.push(String(customBody).trim());
@@ -132,7 +132,7 @@ function deriveTaskStage(task = {}, ctx = {}) {
 class LifecycleEngine {
   constructor(options = {}) {
     this.host = options.host;
-    this.autoCloseIssue = options.autoCloseIssue !== undefined ? Boolean(options.autoCloseIssue) : true;
+    this.autoCloseIssue = options.autoCloseIssue !== undefined ? Boolean(options.autoCloseIssue) : false;
     this.requireChecksPassing = Boolean(options.requireChecksPassing);
     this._knownRepoPaths = new Set();
     this.dataSource = options.dataSource || new LifecycleDataSource({

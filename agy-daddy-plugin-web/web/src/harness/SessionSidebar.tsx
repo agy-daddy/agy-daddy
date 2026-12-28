@@ -51,6 +51,8 @@ export interface SessionSidebarProps {
   onSelectSession: (cascadeId: string) => void;
   onCreateSession: (opts?: {
     projectId?: string | null;
+    groupId?: string | null;
+    targetScope?: 'worktree' | 'repo' | 'group';
     workspaceUri?: string;
     worktreePath?: string;
     standalone?: boolean;
@@ -1178,6 +1180,8 @@ interface ProjectTreeItemProps {
   onHeaderClick: (projectId: string) => void;
   onCreateSession: (opts?: {
     projectId?: string | null;
+    groupId?: string | null;
+    targetScope?: 'worktree' | 'repo' | 'group';
     workspaceUri?: string;
     worktreePath?: string;
     standalone?: boolean;
@@ -1583,12 +1587,14 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
                   if (defaultWorktree) {
                     onCreateSession({
                       projectId: project.id,
+                      targetScope: 'repo',
                       workspaceUri: defaultWorktree.uri,
                       worktreePath: defaultWorktree.path,
                     });
                   } else {
                     onCreateSession({
                       projectId: project.id,
+                      targetScope: 'repo',
                       workspaceUri,
                     });
                   }
@@ -3552,6 +3558,24 @@ export const SessionSidebar = React.memo(function SessionSidebar({
                 </span>
               )}
               <div className={styles.groupActions} data-no-drag="1">
+                <button
+                  type="button"
+                  className={`${styles.iconBtn} ${styles.groupDeleteBtn}`}
+                  data-testid={`group-new-session-${group.id}`}
+                  disabled={!canMutateOrg}
+                  title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : t('sidebar.newSession')}
+                  aria-label={`${t('sidebar.newSession')} ${group.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!canMutateOrg) return;
+                    onCreateSession({
+                      groupId: group.id,
+                      targetScope: 'group',
+                    });
+                  }}
+                >
+                  <PlusGlyph size={12} />
+                </button>
                 {onPinGroup && (
                   <button
                     type="button"

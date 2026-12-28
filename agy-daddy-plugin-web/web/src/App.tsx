@@ -2529,6 +2529,8 @@ export function App() {
   const handleCreateSession = useCallback(
     async (opts?: {
       projectId?: string | null;
+      groupId?: string | null;
+      targetScope?: 'worktree' | 'repo' | 'group';
       workspaceUri?: string;
       worktreePath?: string;
       standalone?: boolean;
@@ -2539,6 +2541,12 @@ export function App() {
         const payload: CreateSessionRequest = {};
         if (opts?.projectId !== undefined) {
           payload.projectId = opts.projectId;
+        }
+        if (opts?.groupId) {
+          payload.groupId = opts.groupId;
+        }
+        if (opts?.targetScope) {
+          payload.targetScope = opts.targetScope;
         }
         if (opts?.standalone !== undefined) {
           payload.standalone = opts.standalone;
@@ -2555,7 +2563,7 @@ export function App() {
           if (matchedProject?.rootPath) {
             payload.workspaceUri = `file://${matchedProject.rootPath}`;
           }
-        } else if (!opts?.standalone) {
+        } else if (!opts?.standalone && !opts?.groupId) {
           const workspaceRoot = health?.allowedRoots?.[0];
           if (workspaceRoot) {
             payload.workspaceUri = `file://${workspaceRoot}`;

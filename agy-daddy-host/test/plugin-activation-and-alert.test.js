@@ -872,3 +872,340 @@ test('已安装列表与诊断区对路径失效插件提供一键修复、手�
     await host.dispose();
   }
 });
+
+test('一键激活与逐个激活语义对齐：重注入渲染失败插件、不吞 reload 错误、跳过缺失路径、权限确认不误熔断且 Hub 可同步', async () => {
+  buildHostRenderer();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-act-all-parity-'));
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const renderPluginDir = path.join(root, 'plugin-render');
+  const permPluginDir = path.join(root, 'plugin-perm');
+  const missingPluginDir = path.join(root, 'plugin-missing-does-not-exist');
+  const neverFlag = path.join(root, 'never.flag');
+
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+
+  writeFlagDrivenPlugin(renderPluginDir, {
+    id: 'agy-daddy.renderonly',
+    displayName: '渲染重试插件',
+    unitId: 'renderonly',
+    unitLabel: 'RenderOK',
+    flagFile: neverFlag
+  });
+
+  // T2 插件声明需确认权限（rpc:write），未授权时激活应触发 PERMISSION_CONFIRMATION_REQUIRED
+  fs.mkdirSync(path.join(permPluginDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(permPluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'third.needperm',
+    publisher: 'third',
+    version: '1.0.0',
+    displayName: { 'zh-CN': '待授权插件', en: 'Need Perm' },
+    description: 'Requires confirmable permission',
+    engines: { agyDaddy: '^1.0.0' },
+    main: './src/index.js',
+    permissions: ['rpc:write'],
+    contributes: {}
+  }, null, 2));
+  fs.writeFileSync(path.join(permPluginDir, 'src', 'index.js'), `'use strict';\nmodule.exports = { activate() {}, deactivate() {} };\n`);
+
+  fs.writeFileSync(path.join(stateDir, 'installed-plugins.json'), JSON.stringify({
+    schemaVersion: 1,
+    plugins: {
+      'agy-daddy.renderonly': {
+        id: 'agy-daddy.renderonly',
+        version: '1.0.0',
+        trustLevel: 'T0',
+        enabled: true,
+        installPath: renderPluginDir,
+        sourceKind: 'local'
+      },
+      'third.needperm': {
+        id: 'third.needperm',
+        version: '1.0.0',
+        trustLevel: 'T2',
+        enabled: true,
+        installPath: permPluginDir,
+        grantedPermissions: [],
+        sourceKind: 'local'
+      },
+      'agy-daddy.missing': {
+        id: 'agy-daddy.missing',
+        version: '1.0.0',
+        trustLevel: 'T0',
+        enabled: true,
+        installPath: missingPluginDir,
+        sourceKind: 'local'
+      }
+    }
+  }, null, 2));
+
+  const cdpHarness = await createLocalCdpHarness();
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    workspaceRoot: root,
+    origin: '*',
+    startRetryDelayMs: 5,
+    maxCrashes: 2,
+    WebSocket: cdpHarness.MockCdpWebSocket,
+    cdpOptions: { ports: [cdpHarness.cdpPort], allowLsof: false }
+  });
+
+  try {
+    const started = await daemon.start();
+    assert.equal(daemon.activePlugins.has('agy-daddy.renderonly'), true);
+    assert.equal(daemon.activePlugins.has('third.needperm'), false);
+    assert.equal(daemon.activePlugins.has('agy-daddy.missing'), false);
+
+    // 注入宿主壳到 CDP 页面
+    await daemon.injectActiveTargets({ skipActivateInactive: true });
+    const shadow = cdpHarness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
+
+    // 场景 1：模拟后端已 active，但渲染层注入超时失败（RENDERER_INJECT_FAILED）
+    daemon.recordPluginDiagnostic('agy-daddy.renderonly', new Error('CDP Runtime.evaluate timeout'), 'renderer');
+    await daemon.syncPluginMetaToSessions();
+
+    // 1a. 先模拟 reloadPlugin 持续返回错误（不 throw）：一键激活不得吞错、不得假报成功
+    const origReload = daemon.injector.reloadPlugin.bind(daemon.injector);
+    let failReload = true;
+    daemon.injector.reloadPlugin = async (pluginId, entry) => {
+      if (pluginId === 'agy-daddy.renderonly' && failReload) {
+        return { ok: false, sessionsUpdated: 0, errors: [{ targetId: 't1', error: 'CDP eval hard failure' }] };
+      }
+      return origReload(pluginId, entry);
+    };
+
+    const actFail = await postHost(started.port, daemon.bridge.hostToken, '/host/plugins/activate', {
+      all: true,
+      resetCircuit: true,
+      includeRendererErrors: true,
+      skipMissingPath: true,
+      pluginIds: ['agy-daddy.renderonly', 'third.needperm']
+    });
+    assert.equal(actFail.status, 200);
+    assert.equal(actFail.data.ok, false);
+    assert.equal(actFail.data.activated.includes('agy-daddy.renderonly'), false);
+    assert.ok(actFail.data.failed.some((f) => f.id === 'agy-daddy.renderonly' && f.code === 'RENDERER_INJECT_FAILED'));
+    // skipMissingPath: true 时不把缺失路径插件算进本次失败计数
+    assert.equal(actFail.data.failed.some((f) => f.id === 'agy-daddy.missing'), false);
+    // 权限确认错误应保留 PERMISSION_CONFIRMATION_REQUIRED 与 needsPermissionConfirm，且不计入崩溃/熔断
+    const permFail = actFail.data.failed.find((f) => f.id === 'third.needperm');
+    assert.ok(permFail);
+    assert.equal(permFail.code, 'PERMISSION_CONFIRMATION_REQUIRED');
+    assert.equal(permFail.needsPermissionConfirm, true);
+    assert.ok(Array.isArray(permFail.trustPolicy?.denied) && permFail.trustPolicy.denied.includes('rpc:write'));
+    assert.equal(actFail.data.pendingPermissions?.length, 1);
+    assert.equal(daemon.getPluginHealth('third.needperm').crashesInWindow, 0);
+    assert.equal(daemon.getPluginHealth('third.needperm').circuitOpen, false);
+
+    // 1b. 多次触发一键激活仍不应使待授权插件熔断，且渲染层恢复后 agy-daddy.renderonly 能被一键激活直接救活
+    failReload = false;
+    const actRecovered = await postHost(started.port, daemon.bridge.hostToken, '/host/plugins/activate', {
+      all: true,
+      resetCircuit: true,
+      includeRendererErrors: true,
+      skipMissingPath: true,
+      pluginIds: ['agy-daddy.renderonly', 'third.needperm']
+    });
+    assert.equal(actRecovered.status, 200);
+    assert.ok(actRecovered.data.activated.includes('agy-daddy.renderonly'));
+    assert.equal(daemon.getPluginHealth('agy-daddy.renderonly').lastError, null);
+    assert.equal(daemon.getPluginHealth('third.needperm').crashesInWindow, 0);
+    assert.equal(daemon.getPluginHealth('third.needperm').circuitOpen, false);
+    const barTexts = shadow.querySelector('#agy-topbar-slots').children.map((c) => c.textContent);
+    assert.ok(barTexts.includes('RenderOK'));
+
+    // 场景 2：单飞锁不误复用后台弱参数激活任务
+    let releaseFirst = null;
+    const firstBarrier = new Promise((r) => { releaseFirst = r; });
+    const origActivate = daemon._activateSortedLoadables.bind(daemon);
+    let interceptedFirst = false;
+    daemon._activateSortedLoadables = async (sorted, opts) => {
+      if (!interceptedFirst) {
+        interceptedFirst = true;
+        await firstBarrier;
+      }
+      return origActivate(sorted, opts);
+    };
+    daemon.recordPluginDiagnostic('agy-daddy.renderonly', new Error('CDP Runtime.evaluate timeout'), 'renderer');
+    const bgPromise = daemon.ensureEnabledPluginsActivated({
+      resetCircuit: false,
+      injectSessions: false,
+      includeRendererErrors: false,
+      retryTransient: false
+    });
+    // 等待后台任务进入 _activateSortedLoadables
+    await new Promise((r) => setTimeout(r, 20));
+    const userPromise = daemon.ensureEnabledPluginsActivated({
+      resetCircuit: true,
+      injectSessions: true,
+      includeRendererErrors: true,
+      skipMissingPath: true,
+      pluginIds: ['agy-daddy.renderonly']
+    });
+    releaseFirst();
+    const [, userRes] = await Promise.all([bgPromise, userPromise]);
+    assert.ok(userRes.activated.includes('agy-daddy.renderonly'));
+    assert.equal(daemon.getPluginHealth('agy-daddy.renderonly').lastError, null);
+
+    // 场景 3：Hub 模式（injector.sessions.size === 0）下也必须调用 syncPluginMetaToSessions
+    let syncCalled = 0;
+    const origSync = daemon.injector.syncPluginMeta.bind(daemon.injector);
+    const savedSessions = daemon.injector.sessions;
+    daemon.injector.sessions = new Map();
+    daemon.injector.syncPluginMeta = async (map) => {
+      syncCalled++;
+      return origSync(map);
+    };
+    daemon.recordPluginDiagnostic('agy-daddy.renderonly', new Error('CDP Runtime.evaluate timeout'), 'renderer');
+    const hubRes = await daemon.ensureEnabledPluginsActivated({
+      resetCircuit: true,
+      injectSessions: true,
+      includeRendererErrors: true,
+      skipMissingPath: true,
+      pluginIds: ['agy-daddy.renderonly']
+    });
+    daemon.injector.sessions = savedSessions;
+    assert.ok(hubRes.activated.includes('agy-daddy.renderonly'));
+    assert.ok(syncCalled >= 1);
+  } finally {
+    await daemon.stop();
+    await cdpHarness.cleanup();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('设置页「一键激活」UI：携带当前可激活 pluginIds 并弹出待授权插件的权限确认框', async () => {
+  const doc = createMockDocument();
+  const win = { innerWidth: 1920, innerHeight: 1000, location: { href: 'https://127.0.0.1:51410/' } };
+
+  let pluginsState = [
+    {
+      id: 'agy-daddy.renderbad',
+      displayName: '渲染异常插件',
+      version: '1.0.0',
+      trustLevel: 'T0',
+      enabled: true,
+      active: true,
+      health: {
+        active: true,
+        crashesInWindow: 0,
+        circuitOpen: false,
+        lastErrorCode: 'RENDERER_INJECT_FAILED',
+        lastErrorStage: 'renderer',
+        lastError: 'CDP Runtime.evaluate timeout'
+      }
+    },
+    {
+      id: 'third.needperm',
+      displayName: '待授权插件',
+      version: '1.0.0',
+      trustLevel: 'T2',
+      enabled: true,
+      active: false,
+      health: {
+        active: false,
+        crashesInWindow: 0,
+        circuitOpen: false,
+        lastErrorCode: 'PERMISSION_CONFIRMATION_REQUIRED',
+        lastErrorStage: 'activate',
+        lastError: 'Permission denied for third.needperm: rpc:write'
+      }
+    },
+    {
+      id: 'agy-daddy.missing',
+      displayName: '断链插件',
+      version: '1.0.0',
+      trustLevel: 'T0',
+      enabled: true,
+      active: false,
+      health: {
+        active: false,
+        crashesInWindow: 0,
+        circuitOpen: false,
+        lastErrorCode: 'INSTALL_PATH_MISSING',
+        lastErrorStage: 'load',
+        lastError: 'INSTALL_PATH_MISSING: /tmp/nope'
+      },
+      installHealth: { status: 'missing_dir', exists: false, repairCandidates: [] }
+    }
+  ];
+
+  const bridgeCalls = [];
+  const fetchFn = async (url, init = {}) => {
+    const u = new URL(url);
+    const body = init.body ? JSON.parse(init.body) : {};
+    bridgeCalls.push({ path: u.pathname, body });
+
+    if (u.pathname === '/host/plugins') {
+      return { ok: true, status: 200, json: async () => ({ ok: true, plugins: pluginsState, catalog: [] }) };
+    }
+    if (u.pathname === '/host/plugins/activate' && body.all) {
+      pluginsState = pluginsState.map((p) => (p.id === 'agy-daddy.renderbad'
+        ? { ...p, active: true, health: { active: true, crashesInWindow: 0, circuitOpen: false, lastError: null } }
+        : p));
+      const permFail = {
+        id: 'third.needperm',
+        code: 'PERMISSION_CONFIRMATION_REQUIRED',
+        needsPermissionConfirm: true,
+        error: 'Permission denied for third.needperm: rpc:write',
+        trustPolicy: {
+          trustLevel: 'T2',
+          denied: ['rpc:write'],
+          needsConfirmation: ['rpc:write'],
+          granted: [],
+          warnings: []
+        }
+      };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: false,
+          activated: ['agy-daddy.renderbad'],
+          failed: [permFail],
+          pendingPermissions: [permFail],
+          plugins: pluginsState,
+          catalog: []
+        })
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, plugins: pluginsState, catalog: [] }) };
+  };
+
+  const host = createHostRuntime({
+    document: doc,
+    window: win,
+    fetch: fetchFn,
+    bridgePort: 19997,
+    hostToken: 'test-token',
+    anchorsRegistry: loadAnchorsRegistry(),
+    hostSettings: { injectNativeSettings: false },
+    pluginMeta: Object.fromEntries(pluginsState.map((p) => [p.id, p]))
+  });
+
+  try {
+    await host.openSettings({ tab: 'plugins' });
+    await new Promise((r) => setTimeout(r, 30));
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    const actAllBtn = shadow.querySelector('#agy-manage-activate-all-btn');
+    assert.ok(actAllBtn);
+    actAllBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+
+    const call = bridgeCalls.find((c) => c.path === '/host/plugins/activate' && c.body.all === true);
+    assert.ok(call);
+    assert.equal(call.body.includeRendererErrors, true);
+    assert.equal(call.body.skipMissingPath, true);
+    assert.deepEqual(call.body.pluginIds, ['agy-daddy.renderbad', 'third.needperm']);
+
+    // 应渲染权限确认框，让用户可以直接授权待确认插件
+    const permBox = shadow.querySelector('#agy-perm-confirm-box');
+    assert.ok(permBox);
+    assert.ok(shadow.querySelector('#agy-perm-confirm-btn'));
+  } finally {
+    await host.dispose();
+  }
+});

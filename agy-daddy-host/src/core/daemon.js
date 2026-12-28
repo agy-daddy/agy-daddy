@@ -203,6 +203,7 @@ const HOST_CONTROL_TRUST_RANK = Object.freeze({
 
 const PERMANENT_ACTIVATION_ERROR_CODES = new Set([
   'PERMISSION_DENIED',
+  'PERMISSION_CONFIRMATION_REQUIRED',
   'MANIFEST_INVALID',
   'INSTALL_PATH_MISSING',
   'CIRCUIT_OPEN'
@@ -220,6 +221,9 @@ function classifyPluginError(err, stage = 'activate') {
   } else if (rawCode === 'MANIFEST_INVALID' || /agy-plugin\.json|Invalid manifest/i.test(message)) {
     code = 'MANIFEST_INVALID';
     suggestion = '请检查插件根目录下的 agy-plugin.json 声明是否有效。';
+  } else if (rawCode === 'PERMISSION_CONFIRMATION_REQUIRED' || err?.needsPermissionConfirm) {
+    code = 'PERMISSION_CONFIRMATION_REQUIRED';
+    suggestion = '该插件声明了需要您确认的权限，请点击「激活」并在权限确认提示中审核授权。';
   } else if (rawCode === 'PERMISSION_DENIED' || /Permission denied/i.test(message)) {
     code = 'PERMISSION_DENIED';
     suggestion = '该插件缺少必要权限授权，请重新安装并确认授权或检查信任等级。';
@@ -781,6 +785,7 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this._liveWorkers = new Set();  // tracks all forked plugin workers including in-flight init
     this._activatingInactivePromise = null;
+    this._activatingInactiveMeta = null;
     this.sessionProxyFallback = null; // { server, pluginId, port, reason, since }
     this.pendingHostRestart = null;   // { required: true, reason, pluginId, displayName, action, message, since }
     this.lastHostLaunchUsedProxy = false;
@@ -4497,7 +4502,10 @@ class AgyDaddyDaemon extends EventEmitter {
         const res = await this.ensureEnabledPluginsActivated({
           resetCircuit: body?.resetCircuit !== false,
           injectSessions: true,
-          retryTransient: true
+          retryTransient: true,
+          includeRendererErrors: body?.includeRendererErrors !== false,
+          skipMissingPath: body?.skipMissingPath === true,
+          ...(Array.isArray(body?.pluginIds) ? { pluginIds: body.pluginIds } : {})
         });
         return { ...this.buildPluginManagePayload(), ...res };
       }
@@ -5585,10 +5593,25 @@ class AgyDaddyDaemon extends EventEmitter {
       });
     }
 
+    const toFailureEntry = (id, err, diag) => {
+      const needsPermissionConfirm = Boolean(
+        err?.needsPermissionConfirm
+        || err?.code === 'PERMISSION_CONFIRMATION_REQUIRED'
+        || diag?.code === 'PERMISSION_CONFIRMATION_REQUIRED'
+      );
+      return {
+        id,
+        error: err?.message || String(err),
+        code: needsPermissionConfirm ? 'PERMISSION_CONFIRMATION_REQUIRED' : diag.code,
+        ...(needsPermissionConfirm ? { needsPermissionConfirm: true } : {}),
+        ...(err?.trustPolicy ? { trustPolicy: err.trustPolicy } : {})
+      };
+    };
+
     const failed = [];
     if (!retryTransient) {
       for (const f of pass1Failures) {
-        failed.push({ id: f.item.manifest.id, error: f.err?.message || String(f.err), code: f.diag.code });
+        failed.push(toFailureEntry(f.item.manifest.id, f.err, f.diag));
       }
       return { activated, failed };
     }
@@ -5596,8 +5619,12 @@ class AgyDaddyDaemon extends EventEmitter {
     const retryList = [];
     for (const f of pass1Failures) {
       if (PERMANENT_ACTIVATION_ERROR_CODES.has(f.diag.code)) {
-        this.recordPluginFailure(f.item.manifest.id, f.err, 'activate');
-        failed.push({ id: f.item.manifest.id, error: f.err?.message || String(f.err), code: f.diag.code });
+        if (f.diag.code === 'PERMISSION_CONFIRMATION_REQUIRED' || f.err?.needsPermissionConfirm) {
+          this.recordPluginDiagnostic(f.item.manifest.id, f.err, 'activate');
+        } else {
+          this.recordPluginFailure(f.item.manifest.id, f.err, 'activate');
+        }
+        failed.push(toFailureEntry(f.item.manifest.id, f.err, f.diag));
       } else {
         retryList.push(f);
       }
@@ -5625,7 +5652,7 @@ class AgyDaddyDaemon extends EventEmitter {
             activated.push(res.value);
           } else {
             const diag2 = classifyPluginError(res.reason, 'activate');
-            failed.push({ id: item.manifest.id, error: res.reason?.message || String(res.reason), code: diag2.code });
+            failed.push(toFailureEntry(item.manifest.id, res.reason, diag2));
           }
         });
       }
@@ -5737,30 +5764,103 @@ class AgyDaddyDaemon extends EventEmitter {
   }
 
   async ensureEnabledPluginsActivated(opts = {}) {
+    const reqResetCircuit = opts.resetCircuit === true;
+    const reqInjectSessions = opts.injectSessions === true;
+    const reqIncludeRendererErrors = opts.includeRendererErrors === true;
+    const reqSkipMissingPath = opts.skipMissingPath === true;
+    const explicitIds = Array.isArray(opts.pluginIds)
+      ? new Set(opts.pluginIds.map((x) => String(x || '').trim()).filter(Boolean))
+      : null;
+    const hasExplicitIds = Boolean(explicitIds && explicitIds.size > 0);
+
     if (this._activatingInactivePromise) {
-      return this._activatingInactivePromise;
+      const meta = this._activatingInactiveMeta;
+      const canReuse = Boolean(
+        meta
+        && (!reqResetCircuit || meta.resetCircuit)
+        && (!reqInjectSessions || meta.injectSessions)
+        && (!reqIncludeRendererErrors || meta.includeRendererErrors)
+        && (reqSkipMissingPath === meta.skipMissingPath)
+        && !hasExplicitIds
+      );
+      if (canReuse) {
+        return this._activatingInactivePromise;
+      }
+      await this._activatingInactivePromise.catch(() => {});
     }
 
     const run = (async () => {
       const rawRecords = Array.isArray(this.options.plugins)
         ? this.options.plugins
         : Object.values(readInstalledIndex(this.options).plugins || {});
-      const inactiveEnabled = rawRecords.filter((rec) => rec && rec.id && rec.enabled !== false && !this.activePlugins.has(rec.id));
-      if (inactiveEnabled.length === 0) {
-        return { ok: true, attempted: 0, activated: [], failed: [] };
+      const enabledRecords = rawRecords.filter((rec) => rec && rec.id && rec.enabled !== false);
+
+      const inactiveEnabled = [];
+      const rendererReloadTargets = [];
+      const fullReactivateTargets = [];
+
+      for (const rec of enabledRecords) {
+        const activeEntry = this.activePlugins.get(rec.id);
+        if (!activeEntry) {
+          inactiveEnabled.push(rec);
+          continue;
+        }
+        const isExplicit = Boolean(explicitIds && explicitIds.has(rec.id));
+        if (!reqIncludeRendererErrors && !isExplicit) {
+          continue;
+        }
+        const diag = this.pluginErrors.get(rec.id) || null;
+        const health = this.getPluginHealth(rec.id);
+        if (!isExplicit && !diag && !health.circuitOpen) {
+          continue;
+        }
+        const worker = activeEntry?.workerHandle?.worker;
+        const workerDead = Boolean(worker && (worker.killed || worker.exitCode !== null));
+        if (!reqInjectSessions && !workerDead && !health.circuitOpen && (!diag || diag.stage === 'renderer')) {
+          continue;
+        }
+        const canReloadRendererOnly = Boolean(
+          !workerDead
+          && !health.circuitOpen
+          && (!diag || diag.stage === 'renderer')
+          && activeEntry?.manifest?.renderer
+          && reqInjectSessions
+        );
+        if (canReloadRendererOnly) {
+          rendererReloadTargets.push(rec);
+        } else {
+          fullReactivateTargets.push(rec);
+        }
       }
 
-      if (opts.resetCircuit === true) {
-        for (const rec of inactiveEnabled) {
+      if (inactiveEnabled.length === 0 && rendererReloadTargets.length === 0 && fullReactivateTargets.length === 0) {
+        return { ok: true, attempted: 0, activated: [], failed: [], pendingPermissions: [] };
+      }
+
+      for (const rec of fullReactivateTargets) {
+        if (reqResetCircuit) {
+          this.resetPluginCircuit(rec.id);
+        }
+        await this.deactivatePlugin(rec.id);
+      }
+
+      const toActivateRecords = [...inactiveEnabled, ...fullReactivateTargets];
+      if (reqResetCircuit) {
+        for (const rec of toActivateRecords) {
           this.resetPluginCircuit(rec.id);
         }
       }
 
       const loadable = [];
       const preloadFailed = [];
-      for (const rec of inactiveEnabled) {
+      let skippedMissingCount = 0;
+      for (const rec of toActivateRecords) {
         if (!rec.installPath || !fs.existsSync(rec.installPath)) {
           const { diag } = this.recordMissingInstallDiagnostic(rec, rec.id);
+          if (reqSkipMissingPath && !(explicitIds && explicitIds.has(rec.id))) {
+            skippedMissingCount++;
+            continue;
+          }
           preloadFailed.push({ id: rec.id, error: diag.message, code: 'INSTALL_PATH_MISSING' });
           continue;
         }
@@ -5776,44 +5876,115 @@ class AgyDaddyDaemon extends EventEmitter {
       }
 
       const sorted = sortPluginsByDependency(loadable);
-      const { activated, failed: actFailed } = await this._activateSortedLoadables(sorted, {
+      const { activated: backendActivated, failed: actFailed } = await this._activateSortedLoadables(sorted, {
         retryTransient: opts.retryTransient !== false,
         retryDelayMs: opts.retryDelayMs
       });
+
+      const activatedSet = new Set(backendActivated);
       const failed = [...preloadFailed, ...actFailed];
 
-      if (activated.length > 0) {
+      if (backendActivated.length > 0) {
         this.updateLiveSessionFile();
-        if (opts.injectSessions === true && this.injector) {
-          await runWithConcurrency(activated, this._getPluginActivationConcurrency(opts), async (id) => {
-            const entry = this.activePlugins.get(id);
-            if (entry) {
-              await this.injector.reloadPlugin(id, entry).catch((err) => {
-                this.recordPluginDiagnostic(id, err, 'renderer');
-              });
+      }
+
+      const reloadIds = [];
+      const seenReload = new Set();
+      if (reqInjectSessions && this.injector) {
+        for (const id of backendActivated) {
+          if (!seenReload.has(id)) {
+            seenReload.add(id);
+            reloadIds.push({ id, fromBackendActivate: true });
+          }
+        }
+        for (const rec of rendererReloadTargets) {
+          if (!seenReload.has(rec.id)) {
+            seenReload.add(rec.id);
+            if (reqResetCircuit) {
+              this.resetPluginCircuit(rec.id);
+            } else if (this.pluginErrors.get(rec.id)?.stage === 'renderer') {
+              this.clearPluginDiagnostic(rec.id);
             }
-          });
+            reloadIds.push({ id: rec.id, fromBackendActivate: false });
+          }
         }
       }
 
-      if (this.injector?.sessions?.size > 0) {
+      if (reloadIds.length > 0 && this.injector) {
+        const retryTransient = opts.retryTransient !== false;
+        const retryDelayMs = Number.isFinite(Number(opts.retryDelayMs))
+          ? Math.max(0, Number(opts.retryDelayMs))
+          : (isTestMode() ? 20 : 250);
+        // 限制渲染层重载并发，避免同时向单线程 Electron 渲染进程打多个 isolated world/evaluate 导致 CDP 超时
+        const reloadConcurrency = Math.max(1, Math.min(2, this._getPluginActivationConcurrency(opts)));
+        await runWithConcurrency(reloadIds, reloadConcurrency, async ({ id }) => {
+          const entry = this.activePlugins.get(id);
+          if (!entry) return;
+          const runReloadOnce = async () => {
+            try {
+              return await this.injector.reloadPlugin(id, entry);
+            } catch (err) {
+              return { ok: false, errors: [{ error: err?.message || String(err) }] };
+            }
+          };
+          let injRes = await runReloadOnce();
+          let injErrors = Array.isArray(injRes?.errors) ? injRes.errors : [];
+          if (
+            retryTransient
+            && (injRes?.ok === false || injErrors.length > 0)
+            && /timeout/i.test(String(injErrors[0]?.error || ''))
+          ) {
+            if (retryDelayMs > 0) {
+              await new Promise((r) => setTimeout(r, retryDelayMs));
+            }
+            injRes = await runReloadOnce();
+            injErrors = Array.isArray(injRes?.errors) ? injRes.errors : [];
+          }
+          if (injRes?.ok === false || injErrors.length > 0) {
+            const errMsg = injErrors[0]?.error || 'Renderer inject failed';
+            this.recordPluginDiagnostic(id, new Error(errMsg), 'renderer');
+            activatedSet.delete(id);
+            failed.push({ id, error: errMsg, code: 'RENDERER_INJECT_FAILED' });
+          } else {
+            if (this.pluginErrors.get(id)?.stage === 'renderer') {
+              this.clearPluginDiagnostic(id);
+            }
+            activatedSet.add(id);
+          }
+        });
+      }
+
+      const activated = Array.from(activatedSet);
+      const attempted = (toActivateRecords.length - skippedMissingCount) + rendererReloadTargets.length;
+      const pendingPermissions = failed.filter((f) => Boolean(f?.needsPermissionConfirm));
+
+      if (this.injector) {
         await this.syncPluginMetaToSessions();
       }
 
       return {
         ok: failed.length === 0,
-        attempted: inactiveEnabled.length,
+        attempted,
         activated,
-        failed
+        failed,
+        pendingPermissions
       };
     })();
 
+    const meta = {
+      resetCircuit: reqResetCircuit,
+      injectSessions: reqInjectSessions,
+      includeRendererErrors: reqIncludeRendererErrors,
+      skipMissingPath: reqSkipMissingPath
+    };
     this._activatingInactivePromise = run;
+    this._activatingInactiveMeta = meta;
     try {
       return await run;
     } finally {
       if (this._activatingInactivePromise === run) {
         this._activatingInactivePromise = null;
+        this._activatingInactiveMeta = null;
       }
     }
   }

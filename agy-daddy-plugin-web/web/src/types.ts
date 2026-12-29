@@ -175,9 +175,13 @@ export interface CreateSessionResponse {
   cascadeId: string;
   title?: string;
   workspaceUri?: string;
+  workspaceUris?: string[];
   worktreeId?: string;
   worktreePath?: string;
   projectId?: string | null;
+  groupId?: string | null;
+  groupName?: string | null;
+  targetScope?: 'worktree' | 'repo' | 'group';
 }
 
 export interface ProjectRemoteMeta {

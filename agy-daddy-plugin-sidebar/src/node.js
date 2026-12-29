@@ -2124,18 +2124,6 @@ async function activate(host) {
       archivedWorktrees: enriched.archivedWorktrees || {},
       archivedWorktreeCount: enriched.archivedWorktreeCount || 0,
       ...(includeArchived ? { archivedSessions: enriched.archivedSessions || {} } : {}),
-      resolveGroupById: (gid) => {
-        const orgNow = sessionOrgCore.loadPersistedOrg();
-        const grp = Array.isArray(orgNow.groups) ? orgNow.groups.find((g) => g.id === gid) : null;
-        if (!grp) return null;
-        const memberProjects = Array.isArray(orgNow.projects)
-          ? orgNow.projects.filter((p) => p.groupId === gid || (Array.isArray(grp.projectIds) && grp.projectIds.includes(p.id)))
-          : [];
-        return {
-          ...grp,
-          projects: memberProjects
-        };
-      },
       defaultSessionPath: enriched.defaultSessionPath,
       defaultWorktreeRoot: resolveDefaultWorktreeRoot(),
       includeCliSessions,

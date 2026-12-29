@@ -3677,6 +3677,9 @@ async function mount(ctx) {
 
   function clearDraftTransientExpansions(draft) {
     if (!draft) return;
+    if (draft.groupId) {
+      transientExpandedIds.delete(`group:${draft.groupId}`);
+    }
     if (draft.projectId) {
       transientExpandedIds.delete(`project:${draft.projectId}`);
       const proj = orgState.projects.find((p) => p.id === draft.projectId);
@@ -7485,11 +7488,14 @@ async function mount(ctx) {
     return pWrap;
   }
 
-  function renderGroupNode(group, allProjects, sessionsByProj, shortcutCounter, sortProjectsFn = null, sortSessionsFn = null) {
+  function renderGroupNode(group, allProjects, sessionsByProj, shortcutCounter, sortProjectsFn = null, sortSessionsFn = null, groupDirectSessions = []) {
     const gWrap = buildEl('div', 'agy-sb-group-wrap');
     gWrap.setAttribute('data-group-id', group.id);
     const groupProjects = allProjects.filter((p) => p.groupId === group.id);
-    const hasDraftInGroup = Boolean(draftSession?.projectId && groupProjects.some((p) => p.id === draftSession.projectId));
+    const groupDraft = (draftSession && !draftSession.projectId && draftSession.groupId === group.id)
+      ? draftSession
+      : null;
+    const hasDraftInGroup = Boolean(groupDraft || (draftSession?.projectId && groupProjects.some((p) => p.id === draftSession.projectId)));
     const isExpanded = (searchQuery || hasDraftInGroup) ? true : isNodeExpanded('group', group.id);
 
     const projectSorter = sortProjectsFn || ((list, orderIds) => sortByOrderIds(list, orderIds, (p) => p.id));
@@ -7675,7 +7681,19 @@ async function mount(ctx) {
     }
 
     if (isExpanded) {
-      if (groupProjects.length === 0) {
+      if (groupDirectSessions.length > 0 || groupDraft) {
+        const directList = renderSessionList(
+          groupDirectSessions,
+          `group:${group.id}`,
+          1,
+          shortcutCounter,
+          sortSessionsFn,
+          groupDraft
+        );
+        directList.setAttribute('data-group-sessions', group.id);
+        gWrap.appendChild(directList);
+      }
+      if (groupProjects.length === 0 && groupDirectSessions.length === 0 && !groupDraft) {
         const emptySlot = buildEl('div', 'agy-sb-drop-slot', t('drop.emptyGroupHint'));
         emptySlot.setAttribute('data-slot', 'empty-group');
         emptySlot.setAttribute('data-group-id', group.id);
@@ -10015,6 +10033,8 @@ async function mount(ctx) {
       : searchFilteredSessions.filter((s) => s.archived || classifySessionStatusBucket(s) === activeStatusFilter);
 
     const sessionsByProj = new Map();
+    const sessionsByGroup = new Map();
+    const knownGroupIds = new Set(orgState.groups.map((g) => g.id));
     const standaloneSessions = [];
     const pinnedGlobalSessions = [];
     const archivedSessions = [];
@@ -10028,6 +10048,9 @@ async function mount(ctx) {
       if (s.projectId) {
         if (!sessionsByProj.has(s.projectId)) sessionsByProj.set(s.projectId, []);
         sessionsByProj.get(s.projectId).push(s);
+      } else if (s.groupId && knownGroupIds.has(s.groupId)) {
+        if (!sessionsByGroup.has(s.groupId)) sessionsByGroup.set(s.groupId, []);
+        sessionsByGroup.get(s.groupId).push(s);
       } else {
         standaloneSessions.push(s);
       }
@@ -10071,7 +10094,7 @@ async function mount(ctx) {
 
     const filteredProjByGroup = new Set(activeProjects.map((p) => p.groupId).filter(Boolean));
     const visibleGroups = q
-      ? orgState.groups.filter((g) => groupNameMatchedIds.has(g.id) || filteredProjByGroup.has(g.id))
+      ? orgState.groups.filter((g) => groupNameMatchedIds.has(g.id) || filteredProjByGroup.has(g.id) || (sessionsByGroup.get(g.id) || []).length > 0)
       : orgState.groups;
 
     const shortcutCounter = { count: 0 };
@@ -10093,6 +10116,10 @@ async function mount(ctx) {
     const groupLatestMsMap = new Map();
     for (const g of visibleGroups) {
       let maxMs = 0;
+      for (const s of (sessionsByGroup.get(g.id) || [])) {
+        const sms = getLatestReplyMs(s);
+        if (sms > maxMs) maxMs = sms;
+      }
       for (const p of activeProjects) {
         if (p.groupId === g.id) {
           const pms = projLatestMsMap.get(p.id) || 0;
@@ -10221,7 +10248,7 @@ async function mount(ctx) {
       orgState.groupOrder?.normal || []
     );
     for (const g of [...pinnedGroups, ...normalGroups]) {
-      body.appendChild(renderGroupNode(g, activeProjects, sessionsByProj, shortcutCounter, sortProjectsForView, sortSessionsForView));
+      body.appendChild(renderGroupNode(g, activeProjects, sessionsByProj, shortcutCounter, sortProjectsForView, sortSessionsForView, sessionsByGroup.get(g.id) || []));
     }
 
     // 2d. Ungrouped non-pinned projects + ungrouped drop slot (revealed via CSS on drag without DOM rebuild)
@@ -10279,7 +10306,7 @@ async function mount(ctx) {
     body.appendChild(ungroupedSection);
 
     // 2e. Standalone sessions
-    const standaloneDraft = (draftSession && !draftSession.projectId && !draftSession.worktreeId && !draftSession.worktreePath)
+    const standaloneDraft = (draftSession && !draftSession.projectId && !draftSession.groupId && !draftSession.worktreeId && !draftSession.worktreePath)
       ? draftSession
       : null;
     if (standaloneSessions.length > 0 || standaloneDraft) {

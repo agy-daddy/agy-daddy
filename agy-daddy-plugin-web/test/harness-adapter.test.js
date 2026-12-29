@@ -867,6 +867,17 @@ test('B7: createSession passes workspaceUris and fails fast without silent fallb
   assert.equal(plainRes.ok, true);
   assert.equal('workspaceUris' in calls[2].params, false);
   assert.equal('workspaceUri' in plainRes, false);
+
+  // Multi-workspace workspaceUris[] forwarding with dedup & blank filtering (#346)
+  const multiRes = await adapter.createSession({
+    title: 'Group Multi',
+    workspaceUri: 'file:///tmp/project-a',
+    workspaceUris: [' file:///tmp/project-a ', '', 'file:///tmp/project-b', 'file:///tmp/project-a']
+  });
+  assert.equal(multiRes.ok, true);
+  assert.equal(multiRes.workspaceUri, 'file:///tmp/project-a');
+  assert.deepEqual(multiRes.workspaceUris, ['file:///tmp/project-a', 'file:///tmp/project-b']);
+  assert.deepEqual(calls[3].params.workspaceUris, ['file:///tmp/project-a', 'file:///tmp/project-b']);
 });
 
 test('B8: tool_generic 提取有意义 toolName、紧凑 target hint 与 humanized rawType', () => {

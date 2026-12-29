@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { LifecycleDataSource, makeError } = require('./data-source');
-const { deriveOrReuseWorktree, buildBranchName } = require('./worktree-context');
+const { deriveOrReuseWorktree, buildBranchName, sanitizeBranchSlug } = require('./worktree-context');
 const { HeadlessScheduler } = require('./headless-scheduler');
 const { IssueWatcher } = require('./issue-watcher');
 const { PrCiWatcher } = require('./pr-ci-watcher');
@@ -32,6 +32,130 @@ function normalizePathKey(p = '') {
     resolved = path.resolve(p);
   }
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isPathWithin(childPath = '', parentPath = '') {
+  const childKey = normalizePathKey(childPath);
+  const parentKey = normalizePathKey(parentPath);
+  if (!childKey || !parentKey) return false;
+  if (childKey === parentKey) return true;
+  const sep = parentKey.endsWith(path.sep) ? '' : path.sep;
+  return childKey.startsWith(`${parentKey}${sep}`);
+}
+
+function stripRefsHeads(branch = '') {
+  return String(branch || '').replace(/^refs\/heads\//, '').trim();
+}
+
+function isDefaultBranchName(branch = '') {
+  const b = stripRefsHeads(branch).toLowerCase();
+  return !b || b === 'main' || b === 'master' || b === 'head';
+}
+
+function branchMatchesIssue(branch = '', issueNumber = 0) {
+  const num = Number(issueNumber);
+  if (!Number.isInteger(num) || num <= 0) return false;
+  const clean = stripRefsHeads(branch);
+  if (!clean) return false;
+  return new RegExp(`(?:^|[/_-])issue[-_]?${num}(?:$|[/_-])`, 'i').test(clean);
+}
+
+function extractLinkedIssueNumbers(pull = {}) {
+  const nums = new Set();
+  if (Array.isArray(pull?.closingIssueNumbers)) {
+    for (const n of pull.closingIssueNumbers) {
+      const parsed = Number(n);
+      if (Number.isInteger(parsed) && parsed > 0) nums.add(parsed);
+    }
+  }
+  if (Array.isArray(pull?.closingIssuesReferences)) {
+    for (const ref of pull.closingIssuesReferences) {
+      const parsed = Number(typeof ref === 'object' && ref !== null ? ref.number : ref);
+      if (Number.isInteger(parsed) && parsed > 0) nums.add(parsed);
+    }
+  }
+  const body = String(pull?.body || '');
+  if (body) {
+    const refRe = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s*:?\s*(?:[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+#|https?:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/|#)(\d+)\b/gi;
+    let m;
+    while ((m = refRe.exec(body)) !== null) {
+      const parsed = Number(m[1]);
+      if (Number.isInteger(parsed) && parsed > 0) nums.add(parsed);
+    }
+  }
+  return Array.from(nums);
+}
+
+const EXTERNAL_SESSION_STATUS_PRIORITY = Object.freeze({
+  running: 5,
+  needs_approval: 5,
+  error: 4,
+  timed_out: 4,
+  completed: 3,
+  idle: 2,
+  cancelled: 1,
+  stopped: 1
+});
+
+/** @param {Record<string, any>} [raw] */
+function normalizeExternalSession(raw = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const sessionId = String(raw.sessionId || raw.id || '').trim();
+  if (!sessionId) return null;
+  const status = String(raw.status || 'idle').trim().toLowerCase() || 'idle';
+  return {
+    sessionId,
+    adapterId: String(raw.adapterId || '').trim(),
+    adapterName: String(raw.adapterName || raw.adapterTitle || raw.adapterId || '').trim(),
+    title: String(raw.title || raw.name || '').trim(),
+    cwd: String(raw.cwd || '').trim(),
+    status,
+    error: raw.error ? String(raw.error) : null,
+    summary: String(raw.lastHandoff?.summary || raw.summary || '').trim(),
+    createdAt: raw.createdAt || null,
+    startedAt: raw.startedAt || raw.createdAt || null,
+    updatedAt: raw.updatedAt || raw.createdAt || null
+  };
+}
+
+function isVisibleExternalSession(session) {
+  if (!session) return false;
+  return session.status === 'running'
+    || session.status === 'needs_approval'
+    || session.status === 'completed'
+    || session.status === 'error'
+    || session.status === 'timed_out';
+}
+
+function pickBestExternalSession(sessions = []) {
+  const list = Array.isArray(sessions) ? sessions.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  return list.slice().sort((a, b) => {
+    const pa = EXTERNAL_SESSION_STATUS_PRIORITY[a.status] || 0;
+    const pb = EXTERNAL_SESSION_STATUS_PRIORITY[b.status] || 0;
+    if (pa !== pb) return pb - pa;
+    return String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''));
+  })[0] || null;
+}
+
+function findLongestPrefixWorktree(targetPath, worktrees = []) {
+  const cleanTarget = normalizePathKey(targetPath);
+  if (!cleanTarget) return null;
+  let best = null;
+  let bestLen = -1;
+  for (const wt of worktrees) {
+    if (!wt?.path) continue;
+    const wtKey = normalizePathKey(wt.path);
+    if (!wtKey) continue;
+    const sep = wtKey.endsWith(path.sep) ? '' : path.sep;
+    if (cleanTarget === wtKey || cleanTarget.startsWith(`${wtKey}${sep}`)) {
+      if (wtKey.length > bestLen) {
+        best = wt;
+        bestLen = wtKey.length;
+      }
+    }
+  }
+  return best;
 }
 
 function extractWorktreeSessionItems(res) {
@@ -108,9 +232,17 @@ function deriveTaskStage(task = {}, ctx = {}) {
     }
     if (prState === 'open') return 'Ship';
   }
+  const hasRunningAgent =
+    ctx.headlessSession?.status === 'running' ||
+    ctx.externalSession?.status === 'running' ||
+    ctx.externalSession?.status === 'needs_approval';
+  if (hasRunningAgent) {
+    return 'Work';
+  }
   if (
     task.section === 'in_review' ||
     ctx.headlessSession?.status === 'completed' ||
+    ctx.externalSession?.status === 'completed' ||
     (ctx.worktree && (ctx.worktreeDirty || ctx.commitsAhead > 0))
   ) {
     return 'Review';
@@ -118,11 +250,12 @@ function deriveTaskStage(task = {}, ctx = {}) {
   if (
     task.section === 'in_progress' ||
     ctx.worktree ||
-    ctx.headlessSession?.status === 'running' ||
     ctx.headlessSession?.status === 'queued' ||
     ctx.headlessSession?.status === 'paused' ||
     ctx.hostSession?.status === 'running' ||
-    ctx.hostSession?.status === 'needs_approval'
+    ctx.hostSession?.status === 'needs_approval' ||
+    ctx.externalSession?.status === 'error' ||
+    ctx.externalSession?.status === 'timed_out'
   ) {
     return 'Work';
   }
@@ -135,6 +268,7 @@ class LifecycleEngine {
     this.autoCloseIssue = options.autoCloseIssue !== undefined ? Boolean(options.autoCloseIssue) : false;
     this.requireChecksPassing = Boolean(options.requireChecksPassing);
     this._knownRepoPaths = new Set();
+    this._preferredRepoPath = '';
     this.dataSource = options.dataSource || new LifecycleDataSource({
       host: options.host,
       execGitFn: options.execGitFn
@@ -281,13 +415,40 @@ class LifecycleEngine {
     }
   }
 
-  async _discoverWorkspaceRepos(extraRepoPaths = []) {
-    const seen = new Set();
+  setPreferredRepoPath(repoPath) {
+    const clean = typeof repoPath === 'string' ? repoPath.trim() : '';
+    if (clean) {
+      this._preferredRepoPath = clean;
+      this._trackRepoPath(clean);
+    }
+  }
+
+  async _listExternalAgentSessions() {
+    if (!this.host?.agents || typeof this.host.agents.listSessions !== 'function') {
+      return [];
+    }
+    try {
+      const res = await this.host.agents.listSessions();
+      const rawList = Array.isArray(res)
+        ? res
+        : (Array.isArray(/** @type {any} */ (res)?.sessions)
+            ? /** @type {any} */ (res).sessions
+            : (Array.isArray(/** @type {any} */ (res)?.items) ? /** @type {any} */ (res).items : []));
+      return rawList.map(normalizeExternalSession).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  async _discoverWorkspaceRepos(extraRepoPaths = [], preloaded = null) {
+    const seenKeys = new Set();
     const out = [];
     const add = (p) => {
       const clean = typeof p === 'string' ? p.trim() : '';
-      if (!clean || seen.has(clean)) return;
-      seen.add(clean);
+      if (!clean) return;
+      const key = normalizePathKey(clean);
+      if (!key || seenKeys.has(key)) return;
+      seenKeys.add(key);
       this._knownRepoPaths.add(clean);
       out.push(clean);
     };
@@ -295,16 +456,116 @@ class LifecycleEngine {
     for (const p of this._knownRepoPaths) add(p);
     for (const p of (Array.isArray(extraRepoPaths) ? extraRepoPaths : [])) add(p);
 
+    let worktreeSessions = Array.isArray(preloaded?.worktreeSessions) ? preloaded.worktreeSessions : null;
+    if (!worktreeSessions) {
+      worktreeSessions = [];
+      if (this.host?.workspace && typeof this.host.workspace.listWorktreeSessions === 'function') {
+        try {
+          const wsRes = await this.host.workspace.listWorktreeSessions({});
+          worktreeSessions = extractWorktreeSessionItems(wsRes);
+        } catch {}
+      }
+    }
+    for (const item of worktreeSessions) {
+      add(item?.repoRoot || item?.worktreePath);
+    }
+
+    let externalSessions = Array.isArray(preloaded?.externalSessions) ? preloaded.externalSessions : null;
+    if (!externalSessions) {
+      externalSessions = await this._listExternalAgentSessions();
+    }
+    for (const ext of externalSessions) {
+      if (!ext?.cwd || !isVisibleExternalSession(ext)) continue;
+      const matchedWs = worktreeSessions.find((item) =>
+        (item?.worktreePath && isPathWithin(ext.cwd, item.worktreePath)) ||
+        (item?.repoRoot && isPathWithin(ext.cwd, item.repoRoot))
+      );
+      if (matchedWs) {
+        add(matchedWs.repoRoot || matchedWs.worktreePath);
+      } else {
+        add(ext.cwd);
+      }
+    }
+
+    return out;
+  }
+
+  async resolveSnapshotContext({ repoPath = '', sessionId = '' } = {}) {
+    const requestedRepoPath = typeof repoPath === 'string' ? repoPath.trim() : '';
+    const requestedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+
+    let worktreeSessions = [];
     if (this.host?.workspace && typeof this.host.workspace.listWorktreeSessions === 'function') {
       try {
         const wsRes = await this.host.workspace.listWorktreeSessions({});
-        const items = extractWorktreeSessionItems(wsRes);
-        for (const item of items) {
-          add(item?.repoRoot || item?.worktreePath);
-        }
+        worktreeSessions = extractWorktreeSessionItems(wsRes);
       } catch {}
     }
-    return out;
+
+    const externalSessions = await this._listExternalAgentSessions();
+    const discovered = await this._discoverWorkspaceRepos(
+      requestedRepoPath ? [requestedRepoPath] : [],
+      { worktreeSessions, externalSessions }
+    );
+
+    const resolveKnownPath = (candidate) => {
+      const clean = typeof candidate === 'string' ? candidate.trim() : '';
+      if (!clean) return '';
+      const key = normalizePathKey(clean);
+      const existing = discovered.find((p) => normalizePathKey(p) === key);
+      return existing || clean;
+    };
+
+    let activeRepoPath = '';
+    if (requestedRepoPath) {
+      activeRepoPath = resolveKnownPath(requestedRepoPath);
+      this.setPreferredRepoPath(activeRepoPath);
+    }
+
+    if (!activeRepoPath && requestedSessionId) {
+      const matchedWs = worktreeSessions.find((item) =>
+        String(item?.sessionId || '').trim() === requestedSessionId ||
+        String(item?.cascadeId || '').trim() === requestedSessionId
+      );
+      if (matchedWs) {
+        activeRepoPath = resolveKnownPath(matchedWs.repoRoot || matchedWs.worktreePath);
+      }
+    }
+
+    if (!activeRepoPath && this._preferredRepoPath) {
+      const prefKey = normalizePathKey(this._preferredRepoPath);
+      const matchedPref = discovered.find((p) => normalizePathKey(p) === prefKey);
+      if (matchedPref) activeRepoPath = matchedPref;
+    }
+
+    if (!activeRepoPath) {
+      const runningExt = externalSessions.find((s) => s.status === 'running' || s.status === 'needs_approval');
+      if (runningExt?.cwd) {
+        const matchedWs = worktreeSessions.find((item) =>
+          (item?.worktreePath && isPathWithin(runningExt.cwd, item.worktreePath)) ||
+          (item?.repoRoot && isPathWithin(runningExt.cwd, item.repoRoot))
+        );
+        activeRepoPath = resolveKnownPath(matchedWs ? (matchedWs.repoRoot || matchedWs.worktreePath) : runningExt.cwd);
+      }
+    }
+
+    if (!activeRepoPath) {
+      const activeWs = worktreeSessions.find((item) => item?.status === 'needs_approval' || item?.status === 'running');
+      if (activeWs) {
+        activeRepoPath = resolveKnownPath(activeWs.repoRoot || activeWs.worktreePath);
+      }
+    }
+
+    if (!activeRepoPath) {
+      activeRepoPath = discovered[0] || '';
+    }
+
+    return {
+      activeRepoPath,
+      repoPaths: discovered,
+      worktreeSessions,
+      externalSessions
+    };
   }
 
   async _onSessionChanged(session) {
@@ -378,6 +639,26 @@ class LifecycleEngine {
       } catch {}
     }
 
+    const allExternalSessions = await this._listExternalAgentSessions();
+    const repoExternalSessions = allExternalSessions.filter((s) => {
+      if (!s?.cwd || !isVisibleExternalSession(s)) return false;
+      if (repoPath && isPathWithin(s.cwd, repoPath)) return true;
+      return worktrees.some((w) => w?.path && isPathWithin(s.cwd, w.path));
+    });
+
+    const externalSessionsByWtKey = new Map();
+    const orphanExternalSessions = [];
+    for (const ext of repoExternalSessions) {
+      const matchedWt = findLongestPrefixWorktree(ext.cwd, worktrees);
+      if (matchedWt?.path) {
+        const key = normalizePathKey(matchedWt.path);
+        if (!externalSessionsByWtKey.has(key)) externalSessionsByWtKey.set(key, []);
+        externalSessionsByWtKey.get(key).push(ext);
+      } else {
+        orphanExternalSessions.push(ext);
+      }
+    }
+
     let pulls = [];
     if (listRes.dataSource === 'github') {
       try {
@@ -394,32 +675,87 @@ class LifecycleEngine {
       } catch {}
     }
 
-    const enriched = await Promise.all(tasks.map(async (task) => {
-      const expectedBranch = buildBranchName(task);
-      const wt = worktrees.find((w) => {
-        if (w.isMain) return false;
-        const wb = String(w.branch || '').replace(/^refs\/heads\//, '');
-        if (wb && wb === expectedBranch) return true;
-        if (task.worktreePath && w.path && normalizePathKey(w.path) === normalizePathKey(task.worktreePath)) return true;
-        return false;
-      }) || null;
-
-      let worktreeDirty = false;
-      if (wt?.path && this.host?.git && typeof this.host.git.getStatus === 'function') {
+    const dirtyCache = new Map();
+    const getWorktreeDirty = async (wtPath) => {
+      const key = normalizePathKey(wtPath);
+      if (!key) return false;
+      if (dirtyCache.has(key)) return dirtyCache.get(key);
+      let dirty = false;
+      if (this.host?.git && typeof this.host.git.getStatus === 'function') {
         try {
-          const st = await this.host.git.getStatus({ repoPath: wt.path });
-          worktreeDirty = Boolean(st?.dirty || (Array.isArray(st?.files) && st.files.length > 0));
+          const st = await this.host.git.getStatus({ repoPath: wtPath });
+          dirty = Boolean(st?.dirty || (Array.isArray(st?.files) && st.files.length > 0));
         } catch {}
       }
+      dirtyCache.set(key, dirty);
+      return dirty;
+    };
+
+    const matchPullForTask = (task, expectedBranch) => {
+      if (task.pr) {
+        const byPr = pulls.find((p) => Number(p.number) === Number(task.pr));
+        if (byPr) return byPr;
+      }
+      const byExactBranch = pulls.find((p) => stripRefsHeads(p.headRefName) === expectedBranch);
+      if (byExactBranch) return byExactBranch;
+      if (task.number && Number.isInteger(Number(task.number))) {
+        const issueNum = Number(task.number);
+        const byRef = pulls.find((p) => extractLinkedIssueNumbers(p).includes(issueNum));
+        if (byRef) return byRef;
+        const byBranchPattern = pulls.find((p) => branchMatchesIssue(p.headRefName, issueNum));
+        if (byBranchPattern) return byBranchPattern;
+      }
+      return null;
+    };
+
+    const matchWorktreeForTask = (task, expectedBranch, pull) => {
+      const prBranch = pull?.headRefName ? stripRefsHeads(pull.headRefName) : '';
+      const issueNum = task.number && Number.isInteger(Number(task.number)) ? Number(task.number) : 0;
+
+      const nonMain = worktrees.find((w) => {
+        if (w.isMain || w.exists === false || w.prunable) return false;
+        const wb = stripRefsHeads(w.branch);
+        if (wb && wb === expectedBranch) return true;
+        if (wb && prBranch && wb === prBranch) return true;
+        if (task.worktreePath && w.path && normalizePathKey(w.path) === normalizePathKey(task.worktreePath)) return true;
+        if (issueNum && wb && branchMatchesIssue(wb, issueNum)) return true;
+        return false;
+      });
+      if (nonMain) return nonMain;
+
+      const mainWt = worktrees.find((w) => w.isMain && w.exists !== false && !w.prunable);
+      if (mainWt) {
+        const wb = stripRefsHeads(mainWt.branch);
+        if (!isDefaultBranchName(wb)) {
+          if (wb === expectedBranch) return mainWt;
+          if (prBranch && wb === prBranch) return mainWt;
+          if (issueNum && branchMatchesIssue(wb, issueNum)) return mainWt;
+        }
+      }
+      return null;
+    };
+
+    const matchedPullNumbers = new Set();
+    const matchedWorktreeKeys = new Set();
+    const matchedExternalSessionIds = new Set();
+
+    const enriched = await Promise.all(tasks.map(async (task) => {
+      const expectedBranch = buildBranchName(task);
+      const pull = matchPullForTask(task, expectedBranch);
+      const wt = matchWorktreeForTask(task, expectedBranch, pull);
+
+      if (pull?.number) matchedPullNumbers.add(Number(pull.number));
+      if (wt?.path) matchedWorktreeKeys.add(normalizePathKey(wt.path));
+
+      const worktreeDirty = wt?.path ? await getWorktreeDirty(wt.path) : false;
 
       const hostSession = wt?.path
         ? hostSessions.find((s) => s.worktreePath && normalizePathKey(s.worktreePath) === normalizePathKey(wt.path)) || null
         : null;
       const headlessSession = this.scheduler.getSession(task.id);
-      const pull = pulls.find((p) =>
-        (p.headRefName && p.headRefName === expectedBranch) ||
-        (task.pr && Number(p.number) === Number(task.pr))
-      ) || null;
+      const wtExternalSessions = wt?.path ? (externalSessionsByWtKey.get(normalizePathKey(wt.path)) || []) : [];
+      for (const s of wtExternalSessions) matchedExternalSessionIds.add(s.sessionId);
+      const externalSession = pickBestExternalSession(wtExternalSessions);
 
       const taskApprovals = pendingApprovals.filter((a) =>
         (wt?.path && a.worktreePath && normalizePathKey(a.worktreePath) === normalizePathKey(wt.path)) ||
@@ -431,21 +767,194 @@ class LifecycleEngine {
         worktreeDirty,
         hostSession,
         headlessSession,
+        externalSession,
         pull
       });
 
+      const resolvedBranch = wt
+        ? (stripRefsHeads(wt.branch) || expectedBranch)
+        : (pull?.headRefName ? stripRefsHeads(pull.headRefName) : expectedBranch);
+
       return {
         ...task,
-        branch: wt ? String(wt.branch || expectedBranch).replace(/^refs\/heads\//, '') : expectedBranch,
+        kind: task.kind || (task.source === 'github' ? 'issue' : 'local'),
+        branch: resolvedBranch,
         worktreePath: wt?.path || task.worktreePath || null,
+        ...(wt?.isMain ? { isMainWorktree: true } : {}),
         worktreeDirty,
         hostSession,
         headlessSession,
+        ...(externalSession ? { externalSession } : {}),
+        ...(wtExternalSessions.length > 0 ? { externalSessions: wtExternalSessions } : {}),
         pull,
         pendingApprovals: taskApprovals,
         stage: derivedStage
       };
     }));
+
+    // Synthesize visible active work items that have no linked Open Issue
+    // (open standalone PRs, active worktrees, and active external agent sessions)
+    const includeStandaloneActive = String(state || 'open').toLowerCase() !== 'closed';
+    if (includeStandaloneActive) {
+      // 1. Standalone open PRs
+      for (const p of pulls) {
+        if (String(p?.state || '').toLowerCase() !== 'open') continue;
+        const prNum = Number(p.number);
+        if (!Number.isInteger(prNum) || prNum <= 0 || matchedPullNumbers.has(prNum)) continue;
+        matchedPullNumbers.add(prNum);
+
+        const prBranch = stripRefsHeads(p.headRefName);
+        const wt = worktrees.find((w) => {
+          if (w.exists === false || w.prunable) return false;
+          const wb = stripRefsHeads(w.branch);
+          return Boolean(wb && prBranch && wb === prBranch);
+        }) || null;
+        if (wt?.path) matchedWorktreeKeys.add(normalizePathKey(wt.path));
+
+        const worktreeDirty = wt?.path ? await getWorktreeDirty(wt.path) : false;
+        const hostSession = wt?.path
+          ? hostSessions.find((s) => s.worktreePath && normalizePathKey(s.worktreePath) === normalizePathKey(wt.path)) || null
+          : null;
+        const wtExternalSessions = wt?.path ? (externalSessionsByWtKey.get(normalizePathKey(wt.path)) || []) : [];
+        for (const s of wtExternalSessions) matchedExternalSessionIds.add(s.sessionId);
+        const externalSession = pickBestExternalSession(wtExternalSessions);
+        const taskApprovals = pendingApprovals.filter((a) =>
+          (wt?.path && a.worktreePath && normalizePathKey(a.worktreePath) === normalizePathKey(wt.path)) ||
+          a.payload?.taskId === `pr-${prNum}`
+        );
+
+        enriched.push({
+          id: `pr-${prNum}`,
+          kind: 'pull',
+          source: 'github-pr',
+          title: p.title || `PR #${prNum}`,
+          body: p.body || '',
+          state: 'open',
+          done: false,
+          url: p.url || '',
+          createdAt: p.createdAt || '',
+          updatedAt: p.updatedAt || '',
+          branch: prBranch,
+          worktreePath: wt?.path || null,
+          ...(wt?.isMain ? { isMainWorktree: true } : {}),
+          worktreeDirty,
+          hostSession,
+          headlessSession: this.scheduler.getSession(`pr-${prNum}`),
+          ...(externalSession ? { externalSession } : {}),
+          ...(wtExternalSessions.length > 0 ? { externalSessions: wtExternalSessions } : {}),
+          pull: p,
+          pendingApprovals: taskApprovals,
+          stage: 'Ship'
+        });
+      }
+
+      // 2. Active unmatched worktrees (non-main worktrees, or main worktree with running agent/session)
+      for (const w of worktrees) {
+        if (!w?.path || w.exists === false || w.prunable) continue;
+        const wtKey = normalizePathKey(w.path);
+        if (!wtKey || matchedWorktreeKeys.has(wtKey)) continue;
+
+        const wb = stripRefsHeads(w.branch);
+        const hostSession = hostSessions.find((s) => s.worktreePath && normalizePathKey(s.worktreePath) === wtKey) || null;
+        const wtExternalSessions = externalSessionsByWtKey.get(wtKey) || [];
+        const externalSession = pickBestExternalSession(wtExternalSessions);
+        const hasActiveSession =
+          hostSession?.status === 'running' ||
+          hostSession?.status === 'needs_approval' ||
+          externalSession?.status === 'running' ||
+          externalSession?.status === 'needs_approval';
+        const hasVisibleExternal = wtExternalSessions.some((s) =>
+          s.status === 'running' || s.status === 'needs_approval' || s.status === 'error' || s.status === 'timed_out'
+        );
+
+        if (w.isMain && !hasActiveSession && !hasVisibleExternal) {
+          continue;
+        }
+        if (!w.isMain && !wb && !hasActiveSession && !hasVisibleExternal) {
+          continue;
+        }
+
+        matchedWorktreeKeys.add(wtKey);
+        for (const s of wtExternalSessions) matchedExternalSessionIds.add(s.sessionId);
+
+        const worktreeDirty = await getWorktreeDirty(w.path);
+        const taskId = `wt-${sanitizeBranchSlug(wb || path.basename(w.path))}`;
+        const headlessSession = this.scheduler.getSession(taskId);
+        const taskApprovals = pendingApprovals.filter((a) =>
+          (a.worktreePath && normalizePathKey(a.worktreePath) === wtKey) ||
+          a.payload?.taskId === taskId
+        );
+
+        const syntheticTask = {
+          id: taskId,
+          kind: 'worktree',
+          source: 'worktree',
+          title: externalSession?.title || wb || path.basename(w.path),
+          state: 'open',
+          done: false,
+          createdAt: externalSession?.createdAt || hostSession?.updatedAt || '',
+          startedAt: externalSession?.startedAt || null
+        };
+        const derivedStage = deriveTaskStage(syntheticTask, {
+          worktree: w,
+          worktreeDirty,
+          hostSession,
+          headlessSession,
+          externalSession,
+          pull: null
+        });
+
+        enriched.push({
+          ...syntheticTask,
+          branch: wb || '',
+          worktreePath: w.path,
+          ...(w.isMain ? { isMainWorktree: true } : {}),
+          worktreeDirty,
+          hostSession,
+          headlessSession,
+          ...(externalSession ? { externalSession } : {}),
+          ...(wtExternalSessions.length > 0 ? { externalSessions: wtExternalSessions } : {}),
+          pull: null,
+          pendingApprovals: taskApprovals,
+          stage: derivedStage
+        });
+      }
+
+      // 3. Orphan visible external agent sessions in this repo (not attached to any worktree entry)
+      for (const ext of orphanExternalSessions) {
+        if (!ext || matchedExternalSessionIds.has(ext.sessionId)) continue;
+        matchedExternalSessionIds.add(ext.sessionId);
+        const taskId = `agent-${ext.sessionId}`;
+        const stageForAgent = deriveTaskStage({ id: taskId, state: 'open', done: false }, {
+          worktree: null,
+          worktreeDirty: false,
+          hostSession: null,
+          headlessSession: null,
+          externalSession: ext,
+          pull: null
+        });
+        enriched.push({
+          id: taskId,
+          kind: 'agent',
+          source: 'external-agent',
+          title: ext.title || ext.summary || `${ext.adapterName || ext.adapterId || 'Agent'} (${path.basename(ext.cwd || repoPath || '')})`,
+          state: 'open',
+          done: false,
+          createdAt: ext.createdAt || '',
+          startedAt: ext.startedAt || null,
+          branch: '',
+          worktreePath: ext.cwd || repoPath || null,
+          worktreeDirty: false,
+          hostSession: null,
+          headlessSession: null,
+          externalSession: ext,
+          externalSessions: [ext],
+          pull: null,
+          pendingApprovals: pendingApprovals.filter((a) => a.sessionId === ext.sessionId),
+          stage: stageForAgent === 'Plan' ? 'Work' : stageForAgent
+        });
+      }
+    }
 
     const filtered = stage ? enriched.filter((t) => t.stage === stage) : enriched;
     return {
@@ -453,6 +962,7 @@ class LifecycleEngine {
       dataSource: listRes.dataSource,
       ...(listRes.repo ? { repo: listRes.repo } : {}),
       ...(listRes.filePath ? { filePath: listRes.filePath } : {}),
+      externalSessions: repoExternalSessions,
       tasks: filtered
     };
   }
@@ -546,7 +1056,16 @@ class LifecycleEngine {
   /** @param {Record<string, any>} [opts] */
   async submitForReview({ repoPath, taskId, worktreePath, message, files } = {}) {
     this._trackRepoPath(repoPath);
-    const taskRes = await this.dataSource.getTask({ repoPath, taskId });
+    let taskRes = null;
+    try {
+      taskRes = await this.dataSource.getTask({ repoPath, taskId });
+    } catch (err) {
+      if ((err?.code === 'INVALID_TASK_ID' || err?.code === 'TASK_NOT_FOUND') && worktreePath) {
+        taskRes = { dataSource: 'worktree', task: { id: taskId, title: taskId, worktreePath } };
+      } else {
+        throw err;
+      }
+    }
     const task = taskRes.task;
     let targetWt = worktreePath || task.worktreePath;
     if (!targetWt) {
@@ -579,7 +1098,20 @@ class LifecycleEngine {
   async createPullRequest({ repoPath, taskId, worktreePath, branch, title, body, base, draft = false, autoCloseIssue, ...rest } = {}) {
     assertNoBypassFlags(rest);
     this._trackRepoPath(repoPath);
-    const taskRes = await this.dataSource.getTask({ repoPath, taskId });
+    let taskRes = null;
+    try {
+      taskRes = await this.dataSource.getTask({ repoPath, taskId });
+    } catch (err) {
+      if ((err?.code === 'INVALID_TASK_ID' || err?.code === 'TASK_NOT_FOUND') && (branch || worktreePath)) {
+        const modeInfo = await this.dataSource.resolveMode(repoPath);
+        taskRes = {
+          dataSource: modeInfo.mode,
+          task: { id: taskId, title: title || branch || taskId, branch, worktreePath }
+        };
+      } else {
+        throw err;
+      }
+    }
     const task = taskRes.task;
     if (taskRes.dataSource !== 'github') {
       throw makeError('LOCAL_REPO_NO_GITHUB', 'Cannot create GitHub PR in a pure local repository without a GitHub remote');
@@ -765,6 +1297,8 @@ module.exports = {
   LIFECYCLE_STAGES,
   assertNoBypassFlags,
   buildPullBody,
+  branchMatchesIssue,
+  extractLinkedIssueNumbers,
   deriveTaskStage,
   LifecycleEngine
 };

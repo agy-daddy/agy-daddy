@@ -17,7 +17,11 @@ function getTaskAlertInfo(task, t) {
   if (checks && Number(checks.failed) > 0) {
     return { kind: 'ciFailed', tone: 'danger', text: t('topbar.badge.ciFailed') };
   }
-  if (task.headlessSession?.status === 'running' || task.hostSession?.status === 'running') {
+  if (
+    task.headlessSession?.status === 'running' ||
+    task.hostSession?.status === 'running' ||
+    task.externalSession?.status === 'running'
+  ) {
     return { kind: 'running', tone: 'accent', text: t('topbar.badge.running') };
   }
   return null;
@@ -32,7 +36,11 @@ function selectActiveTask(tasks = []) {
     if (Array.isArray(task.pendingApprovals) && task.pendingApprovals.length > 0) s += 100;
     const checks = task.pull?.checksSummary || task.checksSummary;
     if (checks && Number(checks.failed) > 0) s += 80;
-    if (task.headlessSession?.status === 'running' || task.hostSession?.status === 'running') s += 60;
+    if (
+      task.headlessSession?.status === 'running' ||
+      task.hostSession?.status === 'running' ||
+      task.externalSession?.status === 'running'
+    ) s += 60;
     if (task.stage === 'Verify') s += 50;
     else if (task.stage === 'Ship') s += 40;
     else if (task.stage === 'Review') s += 30;
@@ -100,7 +108,11 @@ function buildCapsuleViewModel(snapshot = {}, mode = 'compact', t = (k) => k, op
   }
 
   const stage = activeTask.stage || 'Plan';
-  const taskTag = activeTask.number ? `#${activeTask.number}` : String(activeTask.id || '').slice(0, 8);
+  const taskTag = activeTask.number
+    ? `#${activeTask.number}`
+    : (activeTask.kind === 'pull' && activeTask.pull?.number
+        ? `PR #${activeTask.pull.number}`
+        : String(activeTask.id || '').slice(0, 8));
   const alert = getTaskAlertInfo(activeTask, t);
   const tone = alert?.tone || (stage === 'Work' ? 'accent' : '');
 

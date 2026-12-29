@@ -131,6 +131,28 @@ const LIFECYCLE_UI_STYLES = `
   flex-wrap: wrap;
 }
 
+.agy-lc-repobar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ag-border-card, rgba(161, 161, 170, 0.16));
+  background: var(--ag-bg-subcard, rgba(161, 161, 170, 0.04));
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.agy-lc-repo-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-block-size: 26px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .agy-lc-subbar {
   display: flex;
   flex-wrap: wrap;

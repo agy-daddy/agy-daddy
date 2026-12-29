@@ -39,6 +39,56 @@ function getAllowedTargetStages(stage) {
   return BOARD_LANES.filter((lane) => canTransitionStage(stage, lane.stage));
 }
 
+function formatTaskCardTag(task, t) {
+  if (task?.number) return `#${task.number}`;
+  if (task?.kind === 'pull' && task?.pull?.number) return `PR #${task.pull.number}`;
+  if (task?.kind === 'worktree') return task.isMainWorktree ? t('card.kind.mainWorktree') : t('card.kind.worktree');
+  if (task?.kind === 'agent') {
+    return task.externalSession?.adapterName || task.externalSession?.adapterId || t('card.kind.agent');
+  }
+  return String(task?.id || '');
+}
+
+function formatExternalAgentBadge(ext, t) {
+  if (!ext) return null;
+  const name = ext.adapterName || ext.adapterId || t('card.kind.agent');
+  const status = String(ext.status || '').toLowerCase();
+  if (status === 'running') {
+    return { text: `${name} · ${t('agent.status.running')}`, tone: 'accent' };
+  }
+  if (status === 'needs_approval') {
+    return { text: `${name} · ${t('agent.status.needs_approval')}`, tone: 'warn' };
+  }
+  if (status === 'error' || status === 'timed_out') {
+    return { text: `${name} · ${t('agent.status.error')}`, tone: 'danger' };
+  }
+  if (status === 'completed') {
+    return { text: `${name} · ${t('agent.status.completed')}`, tone: 'success' };
+  }
+  return { text: name, tone: '' };
+}
+
+function countRunningSessions(snapshot) {
+  const sessions = Array.isArray(snapshot?.sessions) ? snapshot.sessions : [];
+  const externalSessions = Array.isArray(snapshot?.externalSessions) ? snapshot.externalSessions : [];
+  const seenExternalIds = new Set();
+  let count = 0;
+  for (const s of sessions) {
+    if (s?.status === 'running') {
+      count += 1;
+      if (s.externalSessionId) seenExternalIds.add(String(s.externalSessionId));
+    }
+  }
+  for (const ext of externalSessions) {
+    if (!ext || ext.status !== 'running') continue;
+    const id = String(ext.sessionId || '');
+    if (id && seenExternalIds.has(id)) continue;
+    if (id) seenExternalIds.add(id);
+    count += 1;
+  }
+  return count;
+}
+
 function renderKanbanBoard({
   doc,
   container,
@@ -59,8 +109,7 @@ function renderKanbanBoard({
   container.textContent = '';
 
   const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
-  const sessions = Array.isArray(snapshot?.sessions) ? snapshot.sessions : [];
-  const runningCount = sessions.filter((s) => s.status === 'running').length;
+  const runningCount = countRunningSessions(snapshot);
   const maxConcurrency = Number(snapshot?.maxConcurrency) || 2;
   const watcherEnabled = Boolean(snapshot?.watcher?.enabled);
 
@@ -254,7 +303,7 @@ function renderKanbanBoard({
       top.className = 'agy-lc-card-top';
       const idSpan = doc.createElement('span');
       idSpan.className = 'agy-lc-card-id';
-      idSpan.textContent = task.number ? `#${task.number}` : String(task.id);
+      idSpan.textContent = formatTaskCardTag(task, t);
       const handle = doc.createElement('span');
       handle.className = 'agy-lc-drag-handle';
       handle.textContent = '⋮⋮';
@@ -270,7 +319,13 @@ function renderKanbanBoard({
 
       const meta = doc.createElement('div');
       meta.className = 'agy-lc-card-meta';
-      if (task.headlessSession?.status === 'running' || task.hostSession?.status === 'running') {
+      const extBadge = formatExternalAgentBadge(task.externalSession, t);
+      if (extBadge) {
+        const p = doc.createElement('span');
+        p.className = `agy-lc-pill ${extBadge.tone ? `agy-lc-pill-${extBadge.tone}` : ''}`.trim();
+        p.textContent = extBadge.text;
+        meta.appendChild(p);
+      } else if (task.headlessSession?.status === 'running' || task.hostSession?.status === 'running') {
         const p = doc.createElement('span');
         p.className = 'agy-lc-pill agy-lc-pill-accent';
         p.textContent = t('topbar.badge.running');
@@ -288,18 +343,25 @@ function renderKanbanBoard({
         p.textContent = t('stage.verify');
         meta.appendChild(p);
       }
-      if (task.pull?.number) {
+      if (task.pull?.number && task.kind !== 'pull') {
         const p = doc.createElement('span');
         p.className = 'agy-lc-pill';
         p.textContent = `PR #${task.pull.number}`;
+        meta.appendChild(p);
+      }
+      if (task.isMainWorktree && task.kind !== 'worktree') {
+        const p = doc.createElement('span');
+        p.className = 'agy-lc-pill';
+        p.textContent = t('card.kind.mainWorktree');
         meta.appendChild(p);
       }
       if (meta.childNodes.length > 0) {
         card.appendChild(meta);
       }
 
-      const { prev, next } = getAdjacentStages(laneDef.stage);
-      const allowedTargets = getAllowedTargetStages(laneDef.stage);
+      const isAgentOnlyCard = task.kind === 'agent';
+      const { prev, next } = isAgentOnlyCard ? { prev: null, next: null } : getAdjacentStages(laneDef.stage);
+      const allowedTargets = isAgentOnlyCard ? [] : getAllowedTargetStages(laneDef.stage);
       const isMenuOpen = Boolean(openMoveMenuTaskId && String(openMoveMenuTaskId) === String(task.id));
       const actions = doc.createElement('div');
       actions.className = 'agy-lc-card-actions';

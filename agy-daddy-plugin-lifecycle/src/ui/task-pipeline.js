@@ -84,7 +84,15 @@ function renderTaskPipeline({
   for (const item of tasks) {
     const opt = doc.createElement('option');
     opt.value = String(item.id);
-    const prefix = item.number ? `#${item.number} ` : '';
+    const prefix = item.number
+      ? `#${item.number} `
+      : (item.kind === 'pull' && item.pull?.number
+          ? `PR #${item.pull.number} `
+          : (item.kind === 'worktree'
+              ? `[${t('card.kind.worktree')}] `
+              : (item.kind === 'agent'
+                  ? `[${item.externalSession?.adapterName || item.externalSession?.adapterId || t('card.kind.agent')}] `
+                  : '')));
     opt.textContent = `${prefix}${item.title || item.id} [${item.stage || 'Plan'}]`;
     if (String(item.id) === String(task.id)) opt.selected = true;
     select.appendChild(opt);
@@ -212,6 +220,17 @@ function renderTaskPipeline({
   }
   if (task.pull?.number) {
     addKv(t('pipeline.pr'), `#${task.pull.number} (${task.pull.state || 'open'})`);
+  }
+  if (task.externalSession) {
+    const ext = task.externalSession;
+    const extName = ext.adapterName || ext.adapterId || t('card.kind.agent');
+    const stKey = `agent.status.${ext.status || 'running'}`;
+    const stLabel = t(stKey) !== stKey ? t(stKey) : String(ext.status || '');
+    addKv(t('pipeline.agent'), stLabel ? `${extName} (${stLabel})` : extName);
+    const summaryText = ext.error || ext.summary || '';
+    if (summaryText) {
+      addKv(t('pipeline.agentSummary'), summaryText.slice(0, 180));
+    }
   }
   detailSec.appendChild(kv);
 

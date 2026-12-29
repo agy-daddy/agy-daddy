@@ -77,6 +77,8 @@ function deriveTaskTimelineInterval(task = {}, nowMs = Date.now()) {
   const workStartedMs =
     parseTimestamp(task.startedAt) ||
     parseTimestamp(task.headlessSession?.startedAt) ||
+    parseTimestamp(task.externalSession?.startedAt) ||
+    parseTimestamp(task.externalSession?.createdAt) ||
     parseTimestamp(task.hostSession?.startedAt) ||
     parseTimestamp(task.pull?.createdAt);
 

@@ -2703,10 +2703,7 @@ test('回归：幽灵提示快捷键焦点与装饰节点守卫 + 高危命令�
 
 test('空输入框按 ↑ 回填上一次发送的消息：设置开关、光标置末尾、多条历史、IME 与边界守卫', async () => {
   const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
-  const recallField = schema.fields.find((f) => f.key === 'arrowUpRecallLastSent');
-  assert.ok(recallField, 'settings.schema.json 应声明 arrowUpRecallLastSent 开关');
-  assert.equal(recallField.type, 'boolean');
-  assert.equal(recallField.default, true);
+  assert.equal(schema.fields.find((f) => f.key === 'arrowUpRecallLastSent'), undefined);
 
   const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
   const doc = createMockDocument();

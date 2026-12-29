@@ -248,9 +248,10 @@ test('4 来源筛选（全部/桌面端/CLI/SSH）数据一致性与 CSV 导出�
 test('前端交互：来源筛选栏、5 档调色抽屉、自定义取色器与 EyeDropper 降级', async () => {
   const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
   const keys = new Set(schema.fields.map((f) => f.key));
-  assert.ok(keys.has('includeSshUsage'));
-  assert.ok(keys.has('heatmapCustomLevels'));
-  assert.ok(keys.has('heatmapCustomRange'));
+  assert.ok(keys.has('colorScheme'));
+  assert.equal(keys.has('includeSshUsage'), false);
+  assert.equal(keys.has('heatmapCustomLevels'), false);
+  assert.equal(keys.has('heatmapCustomRange'), false);
 
   const harness = createMockHostHarness({
     onRpc: (method) => {

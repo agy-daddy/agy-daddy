@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "视觉主题与光学定制",
-    "en": "Visual Theme & Optics"
+    "zh-CN": "外观主题",
+    "zh-TW": "外觀主題",
+    "en": "Themes",
+    "ja": "テーマ",
+    "ko": "테마",
+    "es": "Temas",
+    "pt": "Temas",
+    "fr": "Thèmes",
+    "ru": "Темы",
+    "it": "Temi"
   },
   "description": {
-    "zh-CN": "独立视觉主题插件：默认保持宿主原生外观，支持深空黑曜/暖炭玄岩/冷晶白/暖白画册配色预设、组件级样式定制与省电模式",
-    "en": "Independent opt-in visual theme plugin: keeps native UI untouched by default, with optical presets, per-component customization, and power-save mode"
+    "zh-CN": "界面配色与代码主题",
+    "en": "UI & code color themes"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -92,5 +100,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "独立视觉主题插件：默认保持宿主原生外观，支持深空黑曜/暖炭玄岩/冷晶白/暖白画册配色预设、组件级样式定制与省电模式",
+    "en": "Independent opt-in visual theme plugin: keeps native UI untouched by default, with optical presets, per-component customization, and power-save mode"
   }
 }

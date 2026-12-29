@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "PC Web 工作台",
-    "en": "PC Web Harness"
+    "zh-CN": "PC Web",
+    "zh-TW": "PC Web",
+    "en": "PC Web",
+    "ja": "PC Web",
+    "ko": "PC Web",
+    "es": "PC Web",
+    "pt": "PC Web",
+    "fr": "PC Web",
+    "ru": "PC Web",
+    "it": "PC Web"
   },
   "description": {
-    "zh-CN": "18767 本地 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、产物预览与底座管理台",
-    "en": "Local PC Web workbench on port 18767 with live chat stream, workspace file tree, Git diff, artifact preview, and host manager"
+    "zh-CN": "浏览器 PC 桌面工作台",
+    "en": "Browser PC workspace"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -79,5 +87,9 @@
         }
       }
     ]
+  },
+  "detailDescription": {
+    "zh-CN": "18767 本地 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、产物预览与底座管理台",
+    "en": "Local PC Web workbench on port 18767 with live chat stream, workspace file tree, Git diff, artifact preview, and host manager"
   }
 }

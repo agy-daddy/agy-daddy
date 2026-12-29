@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "Pi Agent 外部智能体",
-    "en": "Pi Agent Adapter"
+    "zh-CN": "Pi 接入",
+    "zh-TW": "Pi 接入",
+    "en": "Pi CLI",
+    "ja": "Pi 連携",
+    "ko": "Pi 연동",
+    "es": "Pi CLI",
+    "pt": "Pi CLI",
+    "fr": "Pi CLI",
+    "ru": "Pi CLI",
+    "it": "Pi CLI"
   },
   "description": {
-    "zh-CN": "接入本地 pi coding agent CLI，支持流式输出、上下文交接、任务取消与超时清理",
-    "en": "Connect local pi coding agent CLI with streaming output, context handoff, cancellation, and timeout cleanup"
+    "zh-CN": "接入本地 Pi 智能体",
+    "en": "Local Pi coding agent"
   },
   "engines": {
     "agyDaddy": "^1.2.0"
@@ -37,5 +45,9 @@
       "schema": "./settings.schema.json"
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "接入本地 pi coding agent CLI，支持流式输出、上下文交接、任务取消与超时清理",
+    "en": "Connect local pi coding agent CLI with streaming output, context handoff, cancellation, and timeout cleanup"
   }
 }

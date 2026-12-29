@@ -6,18 +6,18 @@
     {
       "id": "agy-daddy.zh-cn",
       "shortName": "zh-cn",
-      "name": "客户端多语言",
+      "name": "语言与翻译",
       "description": {
-        "zh-CN": "支持 10 种语言无重启切换与思考过程多模式翻译，提供双语对照显示",
-        "zh-TW": "10 語言介面全量詞典與正則翻譯（簡/繁/日/韓/西/葡/法/俄/義/英）、免重啟切換、思維鏈多模轉譯（含 Antigravity 內置模型）與雙語對照",
-        "ja": "10言語対応のUI辞書・正規表現ローカライズ、再起動不要の切替、Antigravity内蔵モデル含む思考プロセス多モード翻訳・対訳表示",
-        "ko": "10개 언어 UI 사전·정규식 현지화, 재시작 없는 전환, Antigravity 내장 모델 포함 사고 과정(CoT) 다중 모드 번역 및 대조 표시",
-        "es": "Localización de interfaz en 10 idiomas, cambio sin reiniciar y traducción CoT multimodo (incluido modelo integrado de Antigravity) bilingüe",
-        "pt": "Localização de interface em 10 idiomas, troca sem reiniciar e tradução CoT multimodo (incluindo modelo integrado Antigravity) bilíngue",
-        "fr": "Localisation d'interface en 10 langues, bascule sans redémarrage et traduction CoT multimode (modèle Antigravity intégré inclus) bilingue",
-        "ru": "Локализация интерфейса на 10 языках, переключение без перезапуска и многорежимный перевод CoT (включая встроенную модель Antigravity)",
-        "it": "Localizzazione interfaccia in 10 lingue, cambio senza riavvio e traduzione CoT multimodale (incluso modello integrato Antigravity) bilingue",
-        "en": "10-language UI localization with instant switching and bilingual Chain-of-Thought translation"
+        "zh-CN": "多语言界面与思考翻译",
+        "zh-TW": "多語言介面與思考翻譯",
+        "en": "Multi-language & translation",
+        "ja": "多言語UIと思考翻訳",
+        "ko": "다국어 UI 및 사고 번역",
+        "es": "Interfaz multilingüe y traducción",
+        "pt": "Interface multilíngue e tradução",
+        "fr": "Interface multilingue et traduction",
+        "ru": "Мультиязычный UI и перевод",
+        "it": "UI multilingue e traduzione"
       },
       "layer": 1,
       "category": "localization",
@@ -41,27 +41,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-zh-cn",
       "localRepo": "agy-daddy-plugin-zh-cn",
-      "manifestSha512": "sha512-2yMQ9vexvs28UGQNrPdqpdRgEIlZ5YFSNOJuhzYbg6tm4eWC8RRxM0otmCED7cL09vN+hzneX+83t5q7YA+rKA==",
+      "manifestSha512": "sha512-eksKWPtR+w86IuyQpNz5z7fT1x6cGqsXtTkRMVlfuyUiJzKGVNxUVeH9wqKUsJ2m15HWYH4G+BcG2lYVWmI1Kw==",
       "displayName": {
-        "zh-CN": "客户端多语言",
-        "zh-TW": "用戶端多語言",
-        "ja": "クライアント多言語",
-        "ko": "클라이언트 다국어",
-        "es": "Localización multilingüe",
-        "pt": "Localização multilíngue",
-        "fr": "Localisation multilingue",
-        "ru": "Мультиязычная локализация",
-        "it": "Localizzazione multilingue",
-        "en": "Client Multi-Language Localization"
+        "zh-CN": "语言与翻译",
+        "zh-TW": "語言與翻譯",
+        "en": "Language & Translation",
+        "ja": "言語と翻訳",
+        "ko": "언어 및 번역",
+        "es": "Idioma y traducción",
+        "pt": "Idioma e tradução",
+        "fr": "Langue et traduction",
+        "ru": "Язык и перевод",
+        "it": "Lingua e traduzione"
       }
     },
     {
       "id": "agy-daddy.cli",
       "shortName": "cli",
-      "name": "CLI 终端启动器",
+      "name": "终端启动器",
       "description": {
-        "zh-CN": "顶栏 CLI 胶囊与一键终端启动器，支持 Rex、WezTerm、tmux 及系统终端",
-        "en": "Topbar CLI capsule and one-click terminal launcher for Rex, WezTerm, tmux, and system shells"
+        "zh-CN": "一键启动终端与运行代码",
+        "en": "Launch terminal & run code"
       },
       "layer": 1,
       "category": "productivity",
@@ -85,19 +85,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-cli",
       "localRepo": "agy-daddy-plugin-cli",
-      "manifestSha512": "sha512-7aoK2ihAcOJz7fSxas6WgFgEp/F2Ut2EGP1lFdmBT5Mk8KEK9qcoGCyijsDoQqIXrz9/sAnGdhRlH8duNtkigQ==",
+      "manifestSha512": "sha512-bVGiut98LNy+qdEv01MiHZU0TbN7aFIlqs9pktJfwqDW4WIoguTof6sqoo7W8/X804MXnpKfIDK51nGImYHGZw==",
       "displayName": {
-        "zh-CN": "CLI 终端启动器",
-        "en": "CLI Terminal Launcher"
+        "zh-CN": "终端启动器",
+        "zh-TW": "終端啟動器",
+        "en": "Terminal Launcher",
+        "ja": "ターミナル起動",
+        "ko": "터미널 런처",
+        "es": "Lanzador de terminal",
+        "pt": "Iniciador de terminal",
+        "fr": "Lanceur de terminal",
+        "ru": "Запуск терминала",
+        "it": "Avvio terminale"
       }
     },
     {
       "id": "agy-daddy.context",
       "shortName": "context",
-      "name": "上下文与实时速度",
+      "name": "上下文与速度",
       "description": {
-        "zh-CN": "实时监测当前对话的上下文窗口、累计 Token 与生成速度，支持在输入框下方或顶栏显示胶囊及详情浮窗",
-        "en": "Real-time monitor for current conversation context window, token usage, and generation speed with capsule and detail popover"
+        "zh-CN": "实时上下文与生成速度",
+        "en": "Live context & speed"
       },
       "layer": 2,
       "category": "observability",
@@ -121,19 +129,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-context",
       "localRepo": "agy-daddy-plugin-context",
-      "manifestSha512": "sha512-HgwPMctk973yRAHJnAXoeLg+iVMfzAq63WmJJogeGIRGgHtIYjc0DXrqrZJCw8DX8pxufqf0jA7zj77KwpaJWg==",
+      "manifestSha512": "sha512-qT8a71fhMX8RWBVr5rmQJzHE8dX8t6Ce3qohTDKULBKzw2mGIER6uHjSx2oaDIm58bT/kbm5H53+4B6mLzgaxQ==",
       "displayName": {
-        "zh-CN": "上下文与实时速度",
-        "en": "Context & Live Speed"
+        "zh-CN": "上下文与速度",
+        "zh-TW": "上下文與速度",
+        "en": "Context & Speed",
+        "ja": "コンテキストと速度",
+        "ko": "컨텍스트 및 속도",
+        "es": "Contexto y velocidad",
+        "pt": "Contexto e velocidade",
+        "fr": "Contexte et vitesse",
+        "ru": "Контекст и скорость",
+        "it": "Contesto e velocità"
       }
     },
     {
       "id": "agy-daddy.usage",
       "shortName": "usage",
-      "name": "用量胶囊与面板",
+      "name": "用量统计",
       "description": {
-        "zh-CN": "顶栏累计用量胶囊、52 周多维度热力图、API 参考费用折算与订阅套餐管理",
-        "en": "Topbar cumulative token capsule, 52-week heatmap, API equivalent cost estimator, and subscription tier config"
+        "zh-CN": "用量统计、热力图与费用",
+        "en": "Usage heatmap & costs"
       },
       "layer": 2,
       "category": "observability",
@@ -156,19 +172,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-usage",
       "localRepo": "agy-daddy-plugin-usage",
-      "manifestSha512": "sha512-otSHhKvB1DJ95MjL+APCMoichDKUPD7S6lCWModgzE+/zFKSW2gR0UGu5T5i1kaA1WKJIcf8swEUUUMwKc1O3g==",
+      "manifestSha512": "sha512-EVM803grWPTfsV5Ii71wCRrRrwnfYy6T4EagMXTIwwE4TbFMDsTvHilc6m/A/FpEyrSnjeprQqL+95n0V+OqLw==",
       "displayName": {
-        "zh-CN": "用量胶囊与面板",
-        "en": "Usage Capsule & Panel"
+        "zh-CN": "用量统计",
+        "zh-TW": "用量統計",
+        "en": "Usage Stats",
+        "ja": "使用量統計",
+        "ko": "사용량 통계",
+        "es": "Estadísticas de uso",
+        "pt": "Estatísticas de uso",
+        "fr": "Statistiques d'utilisation",
+        "ru": "Статистика расхода",
+        "it": "Statistiche d'uso"
       }
     },
     {
       "id": "agy-daddy.chat-nav",
       "shortName": "chat-nav",
-      "name": "对话栏增强",
+      "name": "对话增强",
       "description": {
-        "zh-CN": "对话大纲与轮次导航、代码块折叠、全文检索、多格式导出及批量会话管理",
-        "en": "Conversation outline & navigation, code block folding, full-text search, multi-format export, and batch session management"
+        "zh-CN": "对话大纲、折叠与导出",
+        "en": "Chat outline, fold & export"
       },
       "layer": 2,
       "category": "productivity",
@@ -195,10 +219,18 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "localRepo": "agy-daddy-plugin-chat-nav",
-      "manifestSha512": "sha512-dxoXB+xL/UPlP82MWRclofcPN52ESw8OAJsZWxwU146ak38hX9xDUhzwaWyRDVTtgyRM4NrKEEXr807JcbP6NA==",
+      "manifestSha512": "sha512-Dzifws0TNbZXW28agwBV1FYqpC2MzwF0qyqzardZM6sBfrd6lW8tY2/cWX8u3XeQhjuTyZQrpgLOUJi7jOAe8Q==",
       "displayName": {
-        "zh-CN": "对话栏增强",
-        "en": "Chat Navigation & Editor"
+        "zh-CN": "对话增强",
+        "zh-TW": "對話增強",
+        "en": "Chat Tools",
+        "ja": "チャットツール",
+        "ko": "채팅 도구",
+        "es": "Herramientas de chat",
+        "pt": "Ferramentas de chat",
+        "fr": "Outils de discussion",
+        "ru": "Инструменты чата",
+        "it": "Strumenti chat"
       }
     },
     {
@@ -206,16 +238,16 @@
       "shortName": "quota",
       "name": "额度监控",
       "description": {
-        "zh-CN": "顶栏 Gemini/Claude 配额双池胶囊与 5h/周倒计时详情浮窗",
-        "zh-TW": "頂欄 Gemini/Claude 配額雙池膠囊與 5h/週倒數詳情浮窗",
-        "en": "Topbar Gemini/Claude dual-pool quota capsule and 5h/weekly reset countdown popover",
-        "ja": "トップバーの Gemini/Claude デュアルプールクォータカプセルと 5時間/週間リセットカウントダウン詳細ポップオーバー",
-        "ko": "상단 바 Gemini/Claude 듀얼 풀 할당량 캡슐 및 5시간/주간 초기화 카운트다운 팝오버",
-        "es": "Cápsula de cuota dual Gemini/Claude en la barra superior y ventana emergente de cuenta regresiva 5h/semanal",
-        "pt": "Cápsula de cota dupla Gemini/Claude na barra superior e popover de contagem regressiva de 5h/semanal",
-        "fr": "Capsule de quota double Gemini/Claude dans la barre supérieure et fenêtre de compte à rebours 5h/hebdomadaire",
-        "ru": "Капсула двойного пула квот Gemini/Claude в верхней панели и всплывающее окно обратного отсчёта 5ч/неделя",
-        "it": "Capsula quota doppia Gemini/Claude nella barra superiore e popover conto alla rovescia 5h/settimanale"
+        "zh-CN": "实时额度监控与预警",
+        "zh-TW": "即時額度監控與預警",
+        "en": "Live quota & alerts",
+        "ja": "クォータ監視とアラート",
+        "ko": "실시간 할당량 및 알림",
+        "es": "Cuota en vivo y alertas",
+        "pt": "Cota ao vivo e alertas",
+        "fr": "Quota en direct et alertes",
+        "ru": "Квота и уведомления",
+        "it": "Quota live e avvisi"
       },
       "layer": 3,
       "category": "observability",
@@ -239,7 +271,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-quota",
       "localRepo": "agy-daddy-plugin-quota",
-      "manifestSha512": "sha512-MNuoQx2s2lzD5co2JgHtbIMzmTxTksTByDDo4mXlilZ2ndpTi7arbspYaJuP+Ctkvtn8qvPBi5n/86fYso1uIg==",
+      "manifestSha512": "sha512-2mvaRWHEhHBFggTp84vh0wZ/gXSL8sp2JTPV5emuNLxgy472OvLPzER0vjebPCaPk8PhysgzS1C4h7geoar+kw==",
       "displayName": {
         "zh-CN": "额度监控",
         "zh-TW": "額度監控",
@@ -258,8 +290,8 @@
       "shortName": "composer",
       "name": "输入框增强",
       "description": {
-        "zh-CN": "输入框快捷指令栏、提示词一键优化与撤回、Tab 下一步幽灵建议与高危命令拦截",
-        "en": "Composer quick prompts bar, prompt optimizer with undo, ghost follow-ups, and high-risk Auto-Accept guard"
+        "zh-CN": "快捷指令、优化与安全拦截",
+        "en": "Quick bar, polish & guard"
       },
       "layer": 3,
       "category": "productivity",
@@ -288,10 +320,18 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-composer",
       "localRepo": "agy-daddy-plugin-composer",
-      "manifestSha512": "sha512-zgVmMO+gZmqj4nL1vqcMq7HJHXUiWMqexQN7D/rgyb+lax0PheRxVaimLM3iqhjNArsH8u0Pfdy4PolaQQDBQA==",
+      "manifestSha512": "sha512-mZ00im2kCeuk2VRf6YJb99wdV/okNCZJYzta/deaLmNF4AXGZp5fQw/f2EJQw/t+2zUmF9dGcbDwKtGnzQOURA==",
       "displayName": {
         "zh-CN": "输入框增强",
-        "en": "Composer Quick Bar & Guard"
+        "zh-TW": "輸入框增強",
+        "en": "Input Bar",
+        "ja": "入力バー強化",
+        "ko": "입력창 확장",
+        "es": "Barra de entrada",
+        "pt": "Barra de entrada",
+        "fr": "Barre de saisie",
+        "ru": "Панель ввода",
+        "it": "Barra di input"
       }
     },
     {
@@ -299,8 +339,8 @@
       "shortName": "remote",
       "name": "远程访问",
       "description": {
-        "zh-CN": "18765 手机极速 PWA 服务、四通道/Cloudflare 隧道与顶栏扫码浮窗",
-        "en": "Mobile PWA console on port 18765 with multi-channel/Cloudflare tunnels and topbar QR pairing popover"
+        "zh-CN": "手机扫码远程访问",
+        "en": "Mobile remote access"
       },
       "layer": 4,
       "category": "remote",
@@ -330,19 +370,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-M3inpoCFfTiz6CzDkLA1D+LfSJT+H8yRrAB2qwctNenWqoEpWCMCZ6UOGHc0jet6NLTljVqMNM39kBFH0uwIzw==",
+      "manifestSha512": "sha512-ELr8VieYbSUhCrPHSW+bSne7LGgmlYijUWPLdezxAnY/HaYOMzQnh71efysqxWy+OQA/257O3qfmLDCvpNVVFQ==",
       "displayName": {
         "zh-CN": "远程访问",
-        "en": "Remote Access"
+        "zh-TW": "遠端存取",
+        "en": "Remote Access",
+        "ja": "リモートアクセス",
+        "ko": "원격 접속",
+        "es": "Acceso remoto",
+        "pt": "Acesso remoto",
+        "fr": "Accès à distance",
+        "ru": "Удалённый доступ",
+        "it": "Accesso remoto"
       }
     },
     {
       "id": "agy-daddy.web",
       "shortName": "web",
-      "name": "PC Web 工作台",
+      "name": "PC Web",
       "description": {
-        "zh-CN": "18767 本地 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、产物预览与底座管理台",
-        "en": "Local PC Web workbench on port 18767 with live chat stream, workspace file tree, Git diff, artifact preview, and host manager"
+        "zh-CN": "浏览器 PC 桌面工作台",
+        "en": "Browser PC workspace"
       },
       "layer": 4,
       "category": "remote",
@@ -370,19 +418,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-+yQQt/gWJ5A8JMiBEI/KzE9BsebvNKBuHu/AVLeW4VoIqydgqjkdsGjh/U8AsFnyQatQ7HgdgHpXl5deisn0EA==",
+      "manifestSha512": "sha512-ysTOv5XUt2+4rsl+qyTmHQdcnlIWpHewuLJqd001vy5KabNitP7yhh+5YvgsMbXeE9sw08LVTSlhgG5WznUlXA==",
       "displayName": {
-        "zh-CN": "PC Web 工作台",
-        "en": "PC Web Harness"
+        "zh-CN": "PC Web",
+        "zh-TW": "PC Web",
+        "en": "PC Web",
+        "ja": "PC Web",
+        "ko": "PC Web",
+        "es": "PC Web",
+        "pt": "PC Web",
+        "fr": "PC Web",
+        "ru": "PC Web",
+        "it": "PC Web"
       }
     },
     {
       "id": "agy-daddy.theme",
       "shortName": "theme",
-      "name": "视觉主题与光学定制",
+      "name": "外观主题",
       "description": {
-        "zh-CN": "独立视觉主题插件：默认保持宿主原生外观，支持深空黑曜/暖炭玄岩/冷晶白/暖白画册配色预设、组件级样式定制与省电模式",
-        "en": "Independent opt-in visual theme plugin: keeps native UI untouched by default, with optical presets, per-component customization, and power-save mode"
+        "zh-CN": "界面配色与代码主题",
+        "en": "UI & code color themes"
       },
       "layer": 3,
       "category": "appearance",
@@ -402,10 +458,18 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-theme",
       "localRepo": "agy-daddy-plugin-theme",
-      "manifestSha512": "sha512-LLqBduu9nikCXEiajZ5C5cBSlYpdebaeBkbPRr+DdQ5w5ZUJF3e779QqNpi9mmHODxLudrcw/Kbb+lxfr0zvTw==",
+      "manifestSha512": "sha512-5Tq5Ul9ROeA71kP78nycUhVR4OnSzE97QDQuqVkXq6rWMoEC5n2vegTsmQclUqVEOdluMjdyDkVHthOQi0UifQ==",
       "displayName": {
-        "zh-CN": "视觉主题与光学定制",
-        "en": "Visual Theme & Optics"
+        "zh-CN": "外观主题",
+        "zh-TW": "外觀主題",
+        "en": "Themes",
+        "ja": "テーマ",
+        "ko": "테마",
+        "es": "Temas",
+        "pt": "Temas",
+        "fr": "Thèmes",
+        "ru": "Темы",
+        "it": "Temi"
       }
     },
     {
@@ -453,10 +517,10 @@
     {
       "id": "agy-daddy.pet",
       "shortName": "pet",
-      "name": "桌面与网页伴侣宠",
+      "name": "桌面宠物",
       "description": {
-        "zh-CN": "桌面置顶与网页同步的伴侣宠物：内置 12 款矢量形象、支持本地形象导入、生成速率联动与多会话提醒",
-        "en": "Always-on-top desktop & PC-Web companion pet with 12 vector themes, custom pack import, live speed animation, and session alerts"
+        "zh-CN": "桌面与网页伴侣宠物",
+        "en": "Desktop & web companion pet"
       },
       "layer": 4,
       "category": "appearance",
@@ -480,19 +544,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "localRepo": "agy-daddy-plugin-pet",
-      "manifestSha512": "sha512-7vZ6fnv2IMRXQ5DVsnhrB3g7loA9DZ1GJvZ98dWd4Wy7IxMFm3vfQaXt/FmbOIM2a5qSl2Bp2Mw+awylNMFu+w==",
+      "manifestSha512": "sha512-UAikMs9141gi/xmDP1bdmGxR6DYywDOD7fonFxKXahI+AWv8swHyTcw9COgzyjVn4HleV2L1AT9TqVMP5K6XzA==",
       "displayName": {
-        "zh-CN": "桌面与网页伴侣宠",
-        "en": "Companion Pet"
+        "zh-CN": "桌面宠物",
+        "zh-TW": "桌面寵物",
+        "en": "Companion Pet",
+        "ja": "デスクトップペット",
+        "ko": "데스크톱 펫",
+        "es": "Mascota virtual",
+        "pt": "Mascote virtual",
+        "fr": "Compagnon virtuel",
+        "ru": "Питомец",
+        "it": "Mascotte virtuale"
       }
     },
     {
       "id": "agy-daddy.sidebar",
       "shortName": "sidebar",
-      "name": "侧边栏与多工作区增强",
+      "name": "侧边栏增强",
       "description": {
-        "zh-CN": "左侧边栏增强：项目分组、拖拽排序、Git 工作树聚合与工作区对话隔离",
-        "en": "Sidebar organizer with project groups, drag-and-drop sorting, Git worktree subgroups, and workspace conversation isolation"
+        "zh-CN": "项目分组与多工作区管理",
+        "en": "Project groups & worktrees"
       },
       "layer": 2,
       "category": "productivity",
@@ -519,19 +591,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-cyf+wvJ/ShsTvqjlzGODE6GH6pZmzcP7LJComuCmF+DwbFybxmbhFEue5+cAdEjGgu9lhhIXtPuaqBiWkvayNg==",
+      "manifestSha512": "sha512-AaYVba5z6RGz0NbPGvqGm6u68jbPhXYjowIIvEtNZxAD+CVF3FZ4GhMRNgW6JGD9xXMZE8NXu2XfytK1XpXOFw==",
       "displayName": {
-        "zh-CN": "侧边栏与多工作区增强",
-        "en": "Sidebar & Worktree Organizer"
+        "zh-CN": "侧边栏增强",
+        "zh-TW": "側邊欄增強",
+        "en": "Sidebar & Projects",
+        "ja": "サイドバー強化",
+        "ko": "사이드바 확장",
+        "es": "Barra lateral y proyectos",
+        "pt": "Barra lateral e projetos",
+        "fr": "Barre latérale et projets",
+        "ru": "Боковая панель и проекты",
+        "it": "Barra laterale e progetti"
       }
     },
     {
       "id": "agy-daddy.viewer",
       "shortName": "viewer",
-      "name": "全能文件检视台",
+      "name": "文件预览与对比",
       "description": {
-        "zh-CN": "大文件流式检视台与 Git 行内 Diff 审查交付：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放、字体样张预览与本地审查后快捷提交/推送/创建 PR",
-        "en": "Streaming Omni Viewer and Git inline diff review & delivery: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, font specimens, and quick Commit/Push/PR"
+        "zh-CN": "大文件预览与 Git 对比",
+        "en": "Large file viewer & diff"
       },
       "layer": 2,
       "category": "productivity",
@@ -562,19 +642,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-Dzaufp3HGy/q0sNEkKDtyQhBeN7yux92zVBRrhF5Py/Dr9JQdJ78HbciHhnUlYG+2ZAhWgIFvLQxERT3Pfzw6g==",
+      "manifestSha512": "sha512-j55w2Y6S6wQzJ+Wg3t16pWchq+zE+57e+Dm9IbCW0YRHeSHTUV+6xW5VGJCXijER9Joz6EDGdLT9bspdVhEgEw==",
       "displayName": {
-        "zh-CN": "全能文件检视台",
-        "en": "Omni File Viewer & Diff"
+        "zh-CN": "文件预览与对比",
+        "zh-TW": "檔案預覽與比對",
+        "en": "File Viewer & Diff",
+        "ja": "ファイル表示と差分",
+        "ko": "파일 뷰어 및 비교",
+        "es": "Visor de archivos y Diff",
+        "pt": "Visualizador e Diff",
+        "fr": "Visionneuse et Diff",
+        "ru": "Просмотр файлов и Diff",
+        "it": "Visualizzatore e Diff"
       }
     },
     {
       "id": "agy-daddy.customizations",
       "shortName": "customizations",
-      "name": "原生插件增强视图",
+      "name": "技能与扩展",
       "description": {
-        "zh-CN": "支持原地替换或独立打开原生插件增强视图：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
-        "en": "In-place replacement or standalone Native Plugins Enhanced View: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
+        "zh-CN": "统一管理原生技能与扩展",
+        "en": "Manage native skills & MCP"
       },
       "layer": 2,
       "category": "productivity",
@@ -601,19 +689,27 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
-      "manifestSha512": "sha512-l2l2Bo2S/uykd7pHMR+TT0CmmIFs8mGKxyvrk5/TLlQ+R9yjY909pDpg+8Yj1q0M0VJ+EGe5e+ez2SC2auYFzA==",
+      "manifestSha512": "sha512-7WEPw8G5BM4laLU40cdDQKx2pqxEeqqHO2sxHChqIBiMpgD45LYs0za+mZxkTWZm2zw+4ZLz4iEIuZ3dAVxDUA==",
       "displayName": {
-        "zh-CN": "原生插件增强视图",
-        "en": "Native Plugins Enhanced View"
+        "zh-CN": "技能与扩展",
+        "zh-TW": "技能與擴充",
+        "en": "Skills & Extensions",
+        "ja": "スキルと拡張",
+        "ko": "스킬 및 확장",
+        "es": "Habilidades y extensiones",
+        "pt": "Habilidades e extensões",
+        "fr": "Compétences et extensions",
+        "ru": "Навыки и расширения",
+        "it": "Competenze ed estensioni"
       }
     },
     {
       "id": "agy-daddy.approvals",
       "shortName": "approvals",
-      "name": "高危操作审批中心",
+      "name": "操作审批",
       "description": {
-        "zh-CN": "桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列、Diff 联动与 RecoveryPoint 快照回滚",
-        "en": "Desktop high-risk operation approval center with differentiated cards, anti-misclick confirmation, multi-worktree queue, diff integration, and RecoveryPoint rollback"
+        "zh-CN": "高危操作确认与提醒",
+        "en": "High-risk action approvals"
       },
       "layer": 1,
       "category": "security",
@@ -640,20 +736,28 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-approvals",
       "localRepo": "agy-daddy-plugin-approvals",
-      "manifestSha512": "sha512-pHu5xZAvmsmSOejQct6hvxhTFN9mavySV5UvGHERM68uvepUzKpndzCMGCLDpJaqXxSSB9rBAz3O77ABti52Zg==",
+      "manifestSha512": "sha512-TLH5pK+x+BUTzqbDh0yunKQMfoLBhZXrZFrDZzkGdNax+LbaF66LL+4BNaT0LTcAjpTtuIffKxc07zggJgl4Ew==",
       "displayName": {
-        "zh-CN": "高危操作审批中心",
-        "en": "High-Risk Approvals Center"
+        "zh-CN": "操作审批",
+        "zh-TW": "操作審批",
+        "en": "Action Approvals",
+        "ja": "操作の承認",
+        "ko": "작업 승인",
+        "es": "Aprobación de acciones",
+        "pt": "Aprovação de ações",
+        "fr": "Validation d'actions",
+        "ru": "Подтверждение действий",
+        "it": "Approvazione azioni"
       }
     },
     {
       "id": "community.telegram-notifier",
       "shortName": "telegram",
       "publisher": "community",
-      "name": "Telegram Bot 双向通道",
+      "name": "Telegram 机器人",
       "description": {
-        "zh-CN": "通过 Telegram Bot 推送任务状态通知，并支持可选（默认关闭）的双向对话、流式回显、图片/文件收发与工具审批",
-        "en": "Push task status notifications via Telegram Bot, with opt-in bidirectional chat, streaming, media transfer, and tool approval"
+        "zh-CN": "Telegram 通知与对话",
+        "en": "Telegram alerts & chat"
       },
       "layer": 4,
       "category": "notifications",
@@ -682,20 +786,28 @@
         "fs:plugin-data",
         "fs:user-files"
       ],
-      "manifestSha512": "sha512-dIF7+2YX3BfqwMuAadXa0Mw16ixnaXiWvXNk0xQBNMV5ZTcstfZx3qEO5r0qxY01UEsHkAfBFDcECZDtAaCkFg==",
+      "manifestSha512": "sha512-a4CR9DWp184w8HBnBqD29TK4ucM50iYjybVzrkzBXGWdJN9nmcFjD+LdSaqNIgblMkT6bY/32Z2y7JB+1nVCFg==",
       "displayName": {
-        "zh-CN": "Telegram Bot 双向通道",
-        "en": "Telegram Bot & Notifier"
+        "zh-CN": "Telegram 机器人",
+        "zh-TW": "Telegram 機器人",
+        "en": "Telegram Bot",
+        "ja": "Telegram ボット",
+        "ko": "Telegram 봇",
+        "es": "Bot de Telegram",
+        "pt": "Bot do Telegram",
+        "fr": "Bot Telegram",
+        "ru": "Telegram-бот",
+        "it": "Bot Telegram"
       }
     },
     {
       "id": "community.pi-agent",
       "shortName": "pi-agent",
       "publisher": "community",
-      "name": "Pi Agent 外部智能体",
+      "name": "Pi 接入",
       "description": {
-        "zh-CN": "接入本地 pi coding agent CLI，支持流式输出、上下文交接、任务取消与超时清理",
-        "en": "Connect local pi coding agent CLI with streaming output, context handoff, cancellation, and timeout cleanup"
+        "zh-CN": "接入本地 Pi 智能体",
+        "en": "Local Pi coding agent"
       },
       "layer": 4,
       "category": "agents",
@@ -718,20 +830,28 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-oklAzGOGKBNc68gmQyeByw8G8ZD/DwoQLX5DJTcdLXRPDiOCYlxMDhjJrSofI7mIYOu/LuEciM/5EMnaOsgXxA==",
+      "manifestSha512": "sha512-oAo6/TGht4yBXv5EnBk8kYy8qLe4IwDW1Z7w6IvUTk3aXem05PnROLKEDFHq4FSK3Qq/aYZ4RSrSejkSr7mCaw==",
       "displayName": {
-        "zh-CN": "Pi Agent 外部智能体",
-        "en": "Pi Agent Adapter"
+        "zh-CN": "Pi 接入",
+        "zh-TW": "Pi 接入",
+        "en": "Pi CLI",
+        "ja": "Pi 連携",
+        "ko": "Pi 연동",
+        "es": "Pi CLI",
+        "pt": "Pi CLI",
+        "fr": "Pi CLI",
+        "ru": "Pi CLI",
+        "it": "Pi CLI"
       }
     },
     {
       "id": "agy-daddy.github",
       "shortName": "github",
       "publisher": "agy-daddy",
-      "name": "GitHub 认证与服务连接层",
+      "name": "GitHub 看板连接",
       "description": {
-        "zh-CN": "按项目支持 gh CLI 与 PAT（系统钥匙串 / 环境变量）双模认证，并向其他插件提供标准化 github v1 Service 与高危合并审批门禁",
-        "en": "Per-project dual-mode GitHub auth (gh CLI or PAT via Keychain/Env) with standardized github v1 service and merge approval gating"
+        "zh-CN": "供看板与 Diff 提 PR 使用",
+        "en": "GitHub auth for Board & Diff PRs"
       },
       "layer": 1,
       "category": "productivity",
@@ -759,20 +879,28 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-github",
       "localRepo": "agy-daddy-plugin-github",
-      "manifestSha512": "sha512-yN9Y+E/uuGPHBqIw5NAQKYNTMhOm8BzMRWVPLbNfaZtcbBqBPy6z+AosvQ35DlNuWr6vQssXL/uYg9pMpb0G/w==",
+      "manifestSha512": "sha512-gojOieUHSx/3fcQ8Ir5jwAeFs0/Qewim0sOtunHmRiG5y8VMh1OHcUsYFSRuCjFaHArNdQa6utbH1CDXIrpbnQ==",
       "displayName": {
-        "zh-CN": "GitHub 认证与服务连接层",
-        "en": "GitHub Auth & Service Connector"
+        "zh-CN": "GitHub 看板连接",
+        "zh-TW": "GitHub 看板連線",
+        "en": "GitHub Board Sync",
+        "ja": "GitHub ボード連携",
+        "ko": "GitHub 보드 연동",
+        "es": "Conexión GitHub Board",
+        "pt": "Conexão GitHub Board",
+        "fr": "Connexion GitHub Board",
+        "ru": "Синхронизация GitHub",
+        "it": "Connessione GitHub Board"
       }
     },
     {
       "id": "agy-daddy.lifecycle",
       "shortName": "lifecycle",
       "publisher": "agy-daddy",
-      "name": "项目全生命周期控制台",
+      "name": "项目工作流",
       "description": {
-        "zh-CN": "串联 Issue/任务、Worktree 并行分支、Headless 后台调度、审批门禁与 PR/CI/发布的项目全生命周期控制台",
-        "en": "Project lifecycle console connecting issues/tasks, parallel worktrees, headless background scheduling, approval gates, and PR/CI/releases"
+        "zh-CN": "任务、分支与发布控制台",
+        "en": "Tasks, branches & releases"
       },
       "layer": 1,
       "category": "productivity",
@@ -803,20 +931,28 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-lifecycle",
       "localRepo": "agy-daddy-plugin-lifecycle",
-      "manifestSha512": "sha512-R4FRN4XfVechTscjd0uN/fa61OhK/USdEDbCqJURxxY7pfqktNl7ZDwMFawKuyQQ9ioVr/5PWMsjTLOVLV0lWA==",
+      "manifestSha512": "sha512-4b2Sggd2F5hMY1nJiNpHEupMOdvMC9j7bztn8mc0GbebloEotRxkvVSD16UrFQcy7d2tAG8i7GN3cTc/ycvqvQ==",
       "displayName": {
-        "zh-CN": "项目全生命周期控制台",
-        "en": "Project Lifecycle Console"
+        "zh-CN": "项目工作流",
+        "zh-TW": "專案工作流",
+        "en": "Project Workflow",
+        "ja": "プロジェクト進行",
+        "ko": "프로젝트 워크플로",
+        "es": "Flujo de proyecto",
+        "pt": "Fluxo de projeto",
+        "fr": "Flux de projet",
+        "ru": "Процесс проекта",
+        "it": "Flusso progetto"
       }
     },
     {
       "id": "community.codex-agent",
       "shortName": "codex-agent",
       "publisher": "community",
-      "name": "Codex 外部智能体",
+      "name": "Codex 接入",
       "description": {
-        "zh-CN": "接入本地或 WSL 中的 OpenAI Codex CLI，通过内置 codex-acp 桥接 Host ACP 权限守卫、Worktree 隔离与零落盘 Handoff",
-        "en": "Connect local or WSL OpenAI Codex CLI via bundled codex-acp with Host ACP permission guard, Worktree isolation, and zero-disk handoff"
+        "zh-CN": "接入本地 Codex CLI",
+        "en": "Local Codex CLI agent"
       },
       "layer": 4,
       "category": "agents",
@@ -840,20 +976,28 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-JJftIGLW+zCCsrbPGGYA9cAUFes+7q9d7xRnNvmHH5ffgJtl8clnYgyB1Bv3iV0KYKmpLKbQhfik0nGlmEjfOg==",
+      "manifestSha512": "sha512-s5b6PWwyaVSUf7I7kZ7KoKTlmaSJsHq8DiIjsJfFY6QZhCN1VtwEDw2xLBrAZMpj//mm7bcNyBZ/bTOOSH8PrQ==",
       "displayName": {
-        "zh-CN": "Codex 外部智能体",
-        "en": "Codex Agent Adapter"
+        "zh-CN": "Codex 接入",
+        "zh-TW": "Codex 接入",
+        "en": "Codex CLI",
+        "ja": "Codex 連携",
+        "ko": "Codex 연동",
+        "es": "Codex CLI",
+        "pt": "Codex CLI",
+        "fr": "Codex CLI",
+        "ru": "Codex CLI",
+        "it": "Codex CLI"
       }
     },
     {
       "id": "community.claude-code-agent",
       "shortName": "claude-code-agent",
       "publisher": "community",
-      "name": "Claude Code 外部智能体",
+      "name": "Claude Code 接入",
       "description": {
-        "zh-CN": "通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI，支持全量运行时与脱敏认证探测、Worktree 权限边界与零落盘结果交接",
-        "en": "Connect local or WSL Claude Code CLI via ACP bridge with full runtime/WSL probing, redacted auth diagnostics, Worktree permission guard, and zero-disk handoff"
+        "zh-CN": "接入本地 Claude Code",
+        "en": "Local Claude Code agent"
       },
       "layer": 4,
       "category": "agents",
@@ -877,10 +1021,18 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-qdRTXxVTEcRAZPcEYz1nfZA5iK4No0dpx1oM6TLFV24YiGmeR433LU5bys3H5iV5yPi9qaWWLOl1Ga2z0m7h9A==",
+      "manifestSha512": "sha512-ZaUdl10Iy4gTtveuvyOF2hs4k+ucTlB27jh1PeTc7uktHXC9nTi3WcM4ZnUTEnNeSQt/5NqQogh4CpPCowA91g==",
       "displayName": {
-        "zh-CN": "Claude Code 外部智能体",
-        "en": "Claude Code Agent Adapter"
+        "zh-CN": "Claude Code 接入",
+        "zh-TW": "Claude Code 接入",
+        "en": "Claude Code CLI",
+        "ja": "Claude Code 連携",
+        "ko": "Claude Code 연동",
+        "es": "Claude Code CLI",
+        "pt": "Claude Code CLI",
+        "fr": "Claude Code CLI",
+        "ru": "Claude Code CLI",
+        "it": "Claude Code CLI"
       }
     }
   ]

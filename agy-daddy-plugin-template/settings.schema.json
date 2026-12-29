@@ -1,27 +1,45 @@
 {
-  "title": { "zh-CN": "示例插件设置", "en": "Sample Plugin Settings" },
+  "title": {
+    "zh-CN": "Hello 示例",
+    "zh-TW": "Hello 範例",
+    "en": "Hello Sample",
+    "ja": "Hello サンプル",
+    "ko": "Hello 샘플",
+    "es": "Ejemplo Hello",
+    "pt": "Exemplo Hello",
+    "fr": "Exemple Hello",
+    "ru": "Пример Hello",
+    "it": "Esempio Hello"
+  },
   "fields": [
     {
       "key": "greeting",
       "type": "string",
       "default": "Hello Agy-Daddy",
       "placeholder": "Hello Agy-Daddy",
-      "label": { "zh-CN": "欢迎语", "en": "Greeting text" },
-      "description": { "zh-CN": "点击示例胶囊或执行问候命令时展示的提示文本", "en": "Message displayed when clicking the badge or running the greet command" }
+      "label": {
+        "zh-CN": "欢迎语",
+        "en": "Greeting"
+      }
     },
     {
       "key": "showBadge",
       "type": "boolean",
       "default": true,
-      "label": { "zh-CN": "显示顶栏示例胶囊", "en": "Show topbar sample badge" },
-      "description": { "zh-CN": "在顶栏右侧显示示例状态胶囊", "en": "Show the sample status capsule on the right side of the topbar" }
+      "label": {
+        "zh-CN": "顶栏胶囊",
+        "en": "Topbar badge"
+      }
     }
   ],
   "actions": [
     {
       "id": "greet-now",
       "command": "hello.greet",
-      "label": { "zh-CN": "立即发送问候", "en": "Send Greeting Now" }
+      "label": {
+        "zh-CN": "发送问候",
+        "en": "Send Greeting"
+      }
     }
   ]
 }

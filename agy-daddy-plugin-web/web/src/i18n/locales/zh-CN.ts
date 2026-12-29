@@ -470,6 +470,7 @@ export const zhCN: I18nMessages = {
   'schema.hide': '隐藏',
   'schema.show': '显示',
   'schema.actionsTitle': '插件操作',
+  'schema.advancedTitle': "高级设置",
   'schema.saving': '保存中...',
   'schema.saveSettings': '保存设置',
   'schema.savedSuccess': '设置已保存',

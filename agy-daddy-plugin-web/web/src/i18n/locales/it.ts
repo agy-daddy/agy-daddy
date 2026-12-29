@@ -448,6 +448,7 @@ export const it: I18nMessages = {
   'schema.hide': 'Nascondi',
   'schema.show': 'Mostra',
   'schema.actionsTitle': 'Azioni plugin',
+  'schema.advancedTitle': "Avanzate",
   'schema.saving': 'Salvataggio...',
   'schema.saveSettings': 'Salva impostazioni',
   'schema.savedSuccess': 'Impostazioni salvate',

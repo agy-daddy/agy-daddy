@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "Codex 外部智能体",
-    "en": "Codex Agent Adapter"
+    "zh-CN": "Codex 接入",
+    "zh-TW": "Codex 接入",
+    "en": "Codex CLI",
+    "ja": "Codex 連携",
+    "ko": "Codex 연동",
+    "es": "Codex CLI",
+    "pt": "Codex CLI",
+    "fr": "Codex CLI",
+    "ru": "Codex CLI",
+    "it": "Codex CLI"
   },
   "description": {
-    "zh-CN": "接入本地或 WSL 中的 OpenAI Codex CLI，通过内置 codex-acp 桥接 Host ACP 权限守卫、Worktree 隔离与零落盘 Handoff",
-    "en": "Connect local or WSL OpenAI Codex CLI via bundled codex-acp with Host ACP permission guard, Worktree isolation, and zero-disk handoff"
+    "zh-CN": "接入本地 Codex CLI",
+    "en": "Local Codex CLI agent"
   },
   "engines": {
     "agyDaddy": "^1.2.0"
@@ -37,5 +45,9 @@
       "schema": "./settings.schema.json"
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "接入本地或 WSL 中的 OpenAI Codex CLI，通过内置 codex-acp 桥接 Host ACP 权限守卫、Worktree 隔离与零落盘 Handoff",
+    "en": "Connect local or WSL OpenAI Codex CLI via bundled codex-acp with Host ACP permission guard, Worktree isolation, and zero-disk handoff"
   }
 }

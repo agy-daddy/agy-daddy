@@ -79,11 +79,10 @@ test('settings.schema.json & agy-plugin.json 声明代码块运行器字段与 d
     ['inline', 'external-terminal']
   );
 
-  assert.equal(byKey.get('codeBlockMaxOutputBytes')?.type, 'number');
-  assert.equal(byKey.get('codeBlockMaxOutputBytes')?.default, DEFAULT_MAX_OUTPUT_BYTES);
-
-  assert.equal(byKey.get('codeBlockTimeoutSec')?.type, 'number');
-  assert.equal(byKey.get('codeBlockTimeoutSec')?.default, DEFAULT_TIMEOUT_SEC);
+  assert.equal(byKey.get('codeBlockMaxOutputBytes'), undefined);
+  assert.equal(byKey.get('codeBlockTimeoutSec'), undefined);
+  assert.equal(DEFAULT_MAX_OUTPUT_BYTES, 262144);
+  assert.equal(DEFAULT_TIMEOUT_SEC, 120);
 });
 
 test('classifyShellCommand: 准确区分安全命令、高危破坏性命令与宿主重启命令', () => {

@@ -17,16 +17,16 @@
     "it": "Monitor quota"
   },
   "description": {
-    "zh-CN": "顶栏 Gemini/Claude 配额双池胶囊与 5h/周倒计时详情浮窗",
-    "zh-TW": "頂欄 Gemini/Claude 配額雙池膠囊與 5h/週倒數詳情浮窗",
-    "en": "Topbar Gemini/Claude dual-pool quota capsule and 5h/weekly reset countdown popover",
-    "ja": "トップバーの Gemini/Claude デュアルプールクォータカプセルと 5時間/週間リセットカウントダウン詳細ポップオーバー",
-    "ko": "상단 바 Gemini/Claude 듀얼 풀 할당량 캡슐 및 5시간/주간 초기화 카운트다운 팝오버",
-    "es": "Cápsula de cuota dual Gemini/Claude en la barra superior y ventana emergente de cuenta regresiva 5h/semanal",
-    "pt": "Cápsula de cota dupla Gemini/Claude na barra superior e popover de contagem regressiva de 5h/semanal",
-    "fr": "Capsule de quota double Gemini/Claude dans la barre supérieure et fenêtre de compte à rebours 5h/hebdomadaire",
-    "ru": "Капсула двойного пула квот Gemini/Claude в верхней панели и всплывающее окно обратного отсчёта 5ч/неделя",
-    "it": "Capsula quota doppia Gemini/Claude nella barra superiore e popover conto alla rovescia 5h/settimanale"
+    "zh-CN": "实时额度监控与预警",
+    "zh-TW": "即時額度監控與預警",
+    "en": "Live quota & alerts",
+    "ja": "クォータ監視とアラート",
+    "ko": "실시간 할당량 및 알림",
+    "es": "Cuota en vivo y alertas",
+    "pt": "Cota ao vivo e alertas",
+    "fr": "Quota en direct et alertes",
+    "ru": "Квота и уведомления",
+    "it": "Quota live e avvisi"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -102,5 +102,17 @@
       "mcp": "./native/mcp.json"
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "en": "Topbar Gemini/Claude dual-pool quota capsule and 5h/weekly reset countdown popover",
+    "zh-CN": "顶栏 Gemini/Claude 配额双池胶囊与 5h/周倒计时详情浮窗",
+    "zh-TW": "頂欄 Gemini/Claude 配額雙池膠囊與 5h/週倒數詳情浮窗",
+    "ja": "トップバーの Gemini/Claude デュアルプールクォータカプセルと 5時間/週間リセットカウントダウン詳細ポップオーバー",
+    "ko": "상단 바 Gemini/Claude 듀얼 풀 할당량 캡슐 및 5시간/주간 초기화 카운트다운 팝오버",
+    "es": "Cápsula de cuota dual Gemini/Claude en la barra superior y ventana emergente de cuenta regresiva 5h/semanal",
+    "pt": "Cápsula de cota dupla Gemini/Claude na barra superior e popover de contagem regressiva de 5h/semanal",
+    "fr": "Capsule de quota double Gemini/Claude dans la barre supérieure et fenêtre de compte à rebours 5h/hebdomadaire",
+    "ru": "Капсула двойного пула квот Gemini/Claude в верхней панели и всплывающее окно обратного отсчёта 5ч/неделя",
+    "it": "Capsula quota doppia Gemini/Claude nella barra superiore e popover conto alla rovescia 5h/settimanale"
   }
 }

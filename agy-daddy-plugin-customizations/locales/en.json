@@ -215,7 +215,7 @@
   "toast.customSourceGlobalOnly": "Custom source plugins can only be installed to Global",
   "toast.switchedToNativeMarket": "Switched to native view and opened Marketplace",
   "toast.nativeMarketFallback": "Switched to native view; click the Marketplace tab at the top",
-  "settingsEntry.title": "Native Plugins Enhanced View",
+  "settingsEntry.title": "Skills & Extensions",
   "settingsEntry.desc": "Manage this project's .agents/ and global skills, rules, hooks, MCP servers, plugins, and token budget",
   "settingsEntry.button": "Open Native Plugins Enhanced View",
   "settingsEntry.badge": "Enhanced",

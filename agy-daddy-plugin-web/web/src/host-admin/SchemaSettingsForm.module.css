@@ -46,6 +46,31 @@
   color: var(--text-secondary);
 }
 
+.advancedBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.advancedToggle {
+  appearance: none;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.advancedToggle:hover {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+
 .fieldRow {
   display: flex;
   flex-direction: column;

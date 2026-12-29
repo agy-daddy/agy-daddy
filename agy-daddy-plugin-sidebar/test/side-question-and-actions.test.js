@@ -79,10 +79,9 @@ test('settings.schema.json & locales: declare Side Question and conversation act
   const zh = JSON.parse(fs.readFileSync(path.join(__dirname, '../locales/zh-CN.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../locales/en.json'), 'utf8'));
 
-  const sqField = schema.fields.find((f) => f.key === 'enableSideQuestionUnread');
   const archField = schema.fields.find((f) => f.key === 'showConversationArchiveButton');
   const pinField = schema.fields.find((f) => f.key === 'showConversationPinButton');
-  assert.ok(sqField && sqField.type === 'boolean' && sqField.default === true);
+  assert.equal(schema.fields.find((f) => f.key === 'enableSideQuestionUnread'), undefined);
   assert.ok(archField && archField.type === 'boolean' && archField.default === true);
   assert.ok(pinField && pinField.type === 'boolean' && pinField.default === true);
 

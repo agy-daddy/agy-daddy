@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "项目全生命周期控制台",
-    "en": "Project Lifecycle Console"
+    "zh-CN": "项目工作流",
+    "zh-TW": "專案工作流",
+    "en": "Project Workflow",
+    "ja": "プロジェクト進行",
+    "ko": "프로젝트 워크플로",
+    "es": "Flujo de proyecto",
+    "pt": "Fluxo de projeto",
+    "fr": "Flux de projet",
+    "ru": "Процесс проекта",
+    "it": "Flusso progetto"
   },
   "description": {
-    "zh-CN": "串联 Issue/任务、Worktree 并行分支、Headless 后台调度、审批门禁与 PR/CI/发布的项目全生命周期控制台",
-    "en": "Project lifecycle console connecting issues/tasks, parallel worktrees, headless background scheduling, approval gates, and PR/CI/releases"
+    "zh-CN": "任务、分支与发布控制台",
+    "en": "Tasks, branches & releases"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -100,5 +108,9 @@
       "mcp": "./native/mcp.json"
     },
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "串联 Issue/任务、Worktree 并行分支、Headless 后台调度、审批门禁与 PR/CI/发布的项目全生命周期控制台",
+    "en": "Project lifecycle console connecting issues/tasks, parallel worktrees, headless background scheduling, approval gates, and PR/CI/releases"
   }
 }

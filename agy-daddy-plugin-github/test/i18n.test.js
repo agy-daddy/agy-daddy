@@ -32,7 +32,9 @@ test('github i18n: settings.schema.json has bilingual zh-CN and en labels/descri
   assert.ok(schema.title['zh-CN'] && schema.title.en);
   for (const f of schema.fields) {
     assert.ok(f.label?.['zh-CN'] && f.label?.en, `field ${f.key} label must be bilingual`);
-    assert.ok(f.description?.['zh-CN'] && f.description?.en, `field ${f.key} description must be bilingual`);
+    if (f.description !== undefined) {
+      assert.ok(f.description?.['zh-CN'] && f.description?.en, `field ${f.key} description must be bilingual`);
+    }
     if (f.group) assert.ok(f.group['zh-CN'] && f.group.en, `field ${f.key} group must be bilingual`);
     if (Array.isArray(f.options)) {
       for (const opt of f.options) {

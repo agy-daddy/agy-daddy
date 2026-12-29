@@ -6,11 +6,19 @@
   "license": "MIT",
   "displayName": {
     "zh-CN": "输入框增强",
-    "en": "Composer Quick Bar & Guard"
+    "zh-TW": "輸入框增強",
+    "en": "Input Bar",
+    "ja": "入力バー強化",
+    "ko": "입력창 확장",
+    "es": "Barra de entrada",
+    "pt": "Barra de entrada",
+    "fr": "Barre de saisie",
+    "ru": "Панель ввода",
+    "it": "Barra di input"
   },
   "description": {
-    "zh-CN": "输入框快捷指令栏、提示词一键优化与撤回、Tab 下一步幽灵建议与高危命令拦截",
-    "en": "Composer quick prompts bar, prompt optimizer with undo, ghost follow-ups, and high-risk Auto-Accept guard"
+    "zh-CN": "快捷指令、优化与安全拦截",
+    "en": "Quick bar, polish & guard"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -105,5 +113,9 @@
         "./native/fast-io-AGENTS.md"
       ]
     }
+  },
+  "detailDescription": {
+    "zh-CN": "输入框快捷指令栏、提示词一键优化与撤回、Tab 下一步幽灵建议与高危命令拦截",
+    "en": "Composer quick prompts bar, prompt optimizer with undo, ghost follow-ups, and high-risk Auto-Accept guard"
   }
 }

@@ -215,7 +215,7 @@
   "toast.customSourceGlobalOnly": "自定义来源插件仅支持安装到「全局」",
   "toast.switchedToNativeMarket": "已切回原生视图并打开「插件市场」",
   "toast.nativeMarketFallback": "已切回原生视图，请点击页面顶部「插件市场」标签",
-  "settingsEntry.title": "原生插件增强视图",
+  "settingsEntry.title": "技能与扩展",
   "settingsEntry.desc": "统一管理当前项目 .agents/ 与全局的技能、规则、钩子、MCP 服务、插件及上下文预算",
   "settingsEntry.button": "打开原生插件增强视图",
   "settingsEntry.badge": "增强版",

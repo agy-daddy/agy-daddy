@@ -30,7 +30,7 @@ test('manifest declares T1 isolated world, agents:adapter only, and valid settin
     fs.readFileSync(path.join(__dirname, '..', 'settings.schema.json'), 'utf8')
   );
   const keys = schema.fields.map((f) => f.key);
-  assert.deepEqual(keys, ['binPath', 'model', 'timeoutMs', 'extraArgs']);
+  assert.deepEqual(keys, ['binPath', 'model']);
   const binField = schema.fields.find((f) => f.key === 'binPath');
   assert.equal(binField.probe?.command, 'pi-agent.probeBinPath');
   assert.equal(binField.probe?.runOnOpen, true);

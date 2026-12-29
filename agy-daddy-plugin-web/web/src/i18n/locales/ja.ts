@@ -448,6 +448,7 @@ export const ja: I18nMessages = {
   'schema.hide': '隠す',
   'schema.show': '表示',
   'schema.actionsTitle': 'プラグイン操作',
+  'schema.advancedTitle': "詳細設定",
   'schema.saving': '保存中...',
   'schema.saveSettings': '設定を保存',
   'schema.savedSuccess': '設定を保存しました',

@@ -448,6 +448,7 @@ export const es: I18nMessages = {
   'schema.hide': 'Ocultar',
   'schema.show': 'Mostrar',
   'schema.actionsTitle': 'Acciones del complemento',
+  'schema.advancedTitle': "Avanzado",
   'schema.saving': 'Guardando...',
   'schema.saveSettings': 'Guardar ajustes',
   'schema.savedSuccess': 'Ajustes guardados',

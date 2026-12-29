@@ -1398,7 +1398,7 @@
   "host.settingsPage.advancedTitle": "進階與維護（重載 · 鏡像 · 權杖 · 路徑 · 診斷）",
   "perm.approvedWritePaths": "已授權讀寫工作區：{list}",
   "host.fsGrants.sectionTitle": "工作區讀寫授權",
-  "host.fsGrants.desc": "此插件於獨立隔離進程中執行，預設僅可讀寫自身資料目錄。可在此動態授權或撤銷工作區目錄的讀寫權限，變更後將自動熱重載插件生效。",
+  "host.fsGrants.desc": "管理此外掛可存取的本機專案資料夾。",
   "host.fsGrants.empty": "尚未授權任何工作區目錄",
   "host.fsGrants.placeholder": "輸入或選擇工作區目錄路徑...",
   "host.fsGrants.browseTip": "選擇要授權讀寫的工作區目錄",
@@ -1459,5 +1459,8 @@
   "host.fsGrants.previewSummary": "已授權 {granted} / 共 {total} 個工作區（此處僅顯示前 {shown} 個）",
   "host.fsGrants.allWorkspacesTitle": "全部工作區（{count}）",
   "host.fsGrants.backToPlugin": "返回 {name}",
-  "host.fsGrants.levelReadOnlyToast": "已切換為僅可讀權限：{path}"
+  "host.fsGrants.levelReadOnlyToast": "已切換為僅可讀權限：{path}",
+  "host.detail.advancedTitle": "進階設定",
+  "host.detail.introMore": "詳情",
+  "host.detail.introCollapse": "收合"
 }

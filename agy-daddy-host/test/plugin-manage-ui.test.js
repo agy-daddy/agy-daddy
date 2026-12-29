@@ -424,8 +424,12 @@ test('原生扩展插件详情页：可配置注入开关、Rules 备份撤回�
       assert.ok(detailBtn);
       detailBtn.click();
 
-      // 1. 详情页渲染原生扩展注入开关与 Rules 撤回按钮
+      // 1. 详情页默认折叠原生扩展注入开关，展开后可操作开关与 Rules 撤回按钮
       assert.ok(shadow.querySelector('#agy-native-injection-card'));
+      assert.equal(shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]'), null);
+      const nativeToggleBtn = shadow.querySelector('#agy-native-injection-toggle');
+      assert.ok(nativeToggleBtn);
+      nativeToggleBtn.click();
       const skillsToggle = shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]');
       assert.ok(skillsToggle);
       assert.equal(skillsToggle.checked, true);
@@ -1231,7 +1235,10 @@ test('Plugin Detail UI: 读写授权预览仅显示4个工作区、支持一键�
       assert.ok(autoToggle);
       autoToggle.checked = true;
       autoToggle.dispatchEvent({ type: 'change', target: autoToggle });
-      await waitFor(() => daemon.getPluginFsGrantPolicy('community.ws-list-demo').autoGrantNewWorkspaces === true);
+      await waitFor(() => (
+        daemon.getPluginFsGrantPolicy('community.ws-list-demo').autoGrantNewWorkspaces === true
+        && shadow.querySelector('#agy-fs-grant-all-btn')?.disabled === false
+      ));
 
       // 5. 点击「一键授权所有已知工作区」-> 全部 6 个工作区变为 read-write
       shadow.querySelector('#agy-fs-grant-all-btn').click();

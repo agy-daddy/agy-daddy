@@ -143,7 +143,7 @@ function openSse(urlStr, headers = {}) {
   });
 }
 
-test('settings.schema.json declares enablePushNotifications & enableAppBadge with defaults and i18n', () => {
+test('settings.schema.json declares enablePushNotifications with default and bilingual label (enableAppBadge stays code-default)', () => {
   const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
   const pushField = schema.fields.find((f) => f.key === 'enablePushNotifications');
   const badgeField = schema.fields.find((f) => f.key === 'enableAppBadge');
@@ -151,16 +151,9 @@ test('settings.schema.json declares enablePushNotifications & enableAppBadge wit
   assert.ok(pushField);
   assert.equal(pushField.type, 'boolean');
   assert.equal(pushField.default, true);
-  assert.deepEqual(pushField.group, { 'zh-CN': '通知与提醒', en: 'Notifications & Alerts' });
-  assert.deepEqual(pushField.label, { 'zh-CN': '远程推送通知', en: 'Push Notifications' });
-  assert.ok(pushField.description?.['zh-CN'] && pushField.description?.en);
-
-  assert.ok(badgeField);
-  assert.equal(badgeField.type, 'boolean');
-  assert.equal(badgeField.default, true);
-  assert.deepEqual(badgeField.group, { 'zh-CN': '通知与提醒', en: 'Notifications & Alerts' });
-  assert.deepEqual(badgeField.label, { 'zh-CN': 'PWA 图标角标', en: 'PWA App Icon Badge' });
-  assert.ok(badgeField.description?.['zh-CN'] && badgeField.description?.en);
+  assert.deepEqual(pushField.group, { 'zh-CN': '安全', en: 'Security' });
+  assert.deepEqual(pushField.label, { 'zh-CN': '推送通知', en: 'Push notifications' });
+  assert.equal(badgeField, undefined);
 });
 
 test('web-push manager intercepts delivery when disabled and includes badgeEnabled/badgeCount in payload', async () => {

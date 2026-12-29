@@ -480,6 +480,7 @@ export interface I18nMessages {
   'schema.hide': string;
   'schema.show': string;
   'schema.actionsTitle': string;
+  'schema.advancedTitle': string;
   'schema.saving': string;
   'schema.saveSettings': string;
   'schema.savedSuccess': string;

@@ -38,23 +38,20 @@ function buildTelegramChannelSchema(locale = 'zh-CN') {
         secret: true,
         writeOnly: true,
         required: true,
-        placeholder: t('schema.botToken.placeholder', locale),
-        description: t('schema.botToken.description', locale)
+        placeholder: t('schema.botToken.placeholder', locale)
       },
       {
         key: 'chatId',
         type: 'string',
         label: 'Chat ID',
         required: true,
-        placeholder: t('schema.chatId.placeholder', locale),
-        description: t('schema.chatId.description', locale)
+        placeholder: t('schema.chatId.placeholder', locale)
       },
       {
         key: 'disableNotification',
         type: 'boolean',
         label: t('schema.disableNotification.label', locale),
-        default: false,
-        description: t('schema.disableNotification.description', locale)
+        default: false
       },
       {
         key: 'botEnabled',
@@ -68,58 +65,28 @@ function buildTelegramChannelSchema(locale = 'zh-CN') {
         type: 'string',
         label: t('schema.allowedChatId.label', locale),
         placeholder: t('schema.allowedChatId.placeholder', locale),
-        description: t('schema.allowedChatId.description', locale)
+        visibleWhen: { key: 'botEnabled', equals: true }
       },
       {
         key: 'allowedUserId',
         type: 'string',
         label: t('schema.allowedUserId.label', locale),
         placeholder: t('schema.allowedUserId.placeholder', locale),
-        description: t('schema.allowedUserId.description', locale)
-      },
-      {
-        key: 'allowPairing',
-        type: 'boolean',
-        label: t('schema.allowPairing.label', locale),
-        default: true,
-        description: t('schema.allowPairing.description', locale)
-      },
-      {
-        key: 'streamingEnabled',
-        type: 'boolean',
-        label: t('schema.streamingEnabled.label', locale),
-        default: true,
-        description: t('schema.streamingEnabled.description', locale)
+        visibleWhen: { key: 'botEnabled', equals: true }
       },
       {
         key: 'outboundFileAttachEnabled',
         type: 'boolean',
         label: t('schema.outboundFileAttachEnabled.label', locale),
         default: true,
-        description: t('schema.outboundFileAttachEnabled.description', locale)
+        visibleWhen: { key: 'botEnabled', equals: true }
       },
       {
         key: 'allowedOutboxDirs',
         type: 'string',
         label: t('schema.allowedOutboxDirs.label', locale),
         placeholder: t('schema.allowedOutboxDirs.placeholder', locale),
-        description: t('schema.allowedOutboxDirs.description', locale)
-      },
-      {
-        key: 'maxInboundFileMb',
-        type: 'number',
-        label: t('schema.maxInboundFileMb.label', locale),
-        default: 10,
-        min: 1,
-        max: 20,
-        description: t('schema.maxInboundFileMb.description', locale)
-      },
-      {
-        key: 'remoteBaseUrl',
-        type: 'string',
-        label: t('schema.remoteBaseUrl.label', locale),
-        placeholder: t('schema.remoteBaseUrl.placeholder', locale),
-        description: t('schema.remoteBaseUrl.description', locale)
+        visibleWhen: { key: 'botEnabled', equals: true }
       }
     ]
   };

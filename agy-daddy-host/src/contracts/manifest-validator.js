@@ -571,6 +571,15 @@ function validateSettingsSchema(schema) {
     if (field.writeOnly !== undefined && typeof field.writeOnly !== 'boolean') {
       errors.push(`writeOnly for ${field.key} must be boolean`);
     }
+    if (field.advanced !== undefined && typeof field.advanced !== 'boolean') {
+      errors.push(`advanced for ${field.key} must be boolean`);
+    }
+    if (field.platforms !== undefined) {
+      const VALID_PLATFORMS = ['darwin', 'win32', 'linux'];
+      if (!Array.isArray(field.platforms) || field.platforms.length === 0 || !field.platforms.every((pl) => VALID_PLATFORMS.includes(pl))) {
+        errors.push(`platforms for ${field.key} must be a non-empty array of darwin/win32/linux`);
+      }
+    }
     if (field.visibleWhen !== undefined) {
       const vw = field.visibleWhen;
       const isSingleCondition = (cond) => {
@@ -637,8 +646,10 @@ function validateSettingsValues(schema, rawValues = {}) {
   const input = isPlainObject(rawValues) ? rawValues : {};
   const values = {};
   const errors = [];
+  const schemaKeys = new Set();
 
   for (const field of schema.fields) {
+    schemaKeys.add(field.key);
     const val = input[field.key] !== undefined ? input[field.key] : field.default;
     if (val === undefined) continue;
 
@@ -688,6 +699,11 @@ function validateSettingsValues(schema, rawValues = {}) {
         values[field.key] = val;
       }
     }
+  }
+
+  for (const [k, v] of Object.entries(input)) {
+    if (schemaKeys.has(k) || v === undefined) continue;
+    values[k] = v;
   }
 
   return { ok: errors.length === 0, errors, values };

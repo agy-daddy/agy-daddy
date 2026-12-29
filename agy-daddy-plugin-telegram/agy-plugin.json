@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "Telegram Bot 双向通道",
-    "en": "Telegram Bot & Notifier"
+    "zh-CN": "Telegram 机器人",
+    "zh-TW": "Telegram 機器人",
+    "en": "Telegram Bot",
+    "ja": "Telegram ボット",
+    "ko": "Telegram 봇",
+    "es": "Bot de Telegram",
+    "pt": "Bot do Telegram",
+    "fr": "Bot Telegram",
+    "ru": "Telegram-бот",
+    "it": "Bot Telegram"
   },
   "description": {
-    "zh-CN": "通过 Telegram Bot 推送任务状态通知，并支持可选（默认关闭）的双向对话、流式回显、图片/文件收发与工具审批",
-    "en": "Push task status notifications via Telegram Bot, with opt-in bidirectional chat, streaming, media transfer, and tool approval"
+    "zh-CN": "Telegram 通知与对话",
+    "en": "Telegram alerts & chat"
   },
   "engines": {
     "agyDaddy": "^1.2.0"
@@ -40,5 +48,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "通过 Telegram Bot 推送任务状态通知，并支持可选（默认关闭）的双向对话、流式回显、图片/文件收发与工具审批",
+    "en": "Push task status notifications via Telegram Bot, with opt-in bidirectional chat, streaming, media transfer, and tool approval"
   }
 }

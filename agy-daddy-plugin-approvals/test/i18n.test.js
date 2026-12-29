@@ -68,7 +68,9 @@ test('approvals settings.schema.json has complete zh-CN and en translations', ()
   for (const f of schema.fields || []) {
     if (f.group) assert.ok(f.group['zh-CN'] && f.group.en, `field ${f.key} group missing bilingual text`);
     assert.ok(f.label?.['zh-CN'] && f.label?.en, `field ${f.key} label missing bilingual text`);
-    assert.ok(f.description?.['zh-CN'] && f.description?.en, `field ${f.key} description missing bilingual text`);
+    if (f.description !== undefined) {
+      assert.ok(f.description?.['zh-CN'] && f.description?.en, `field ${f.key} description missing bilingual text`);
+    }
     for (const opt of f.options || []) {
       assert.ok(opt.label?.['zh-CN'] && opt.label?.en, `field ${f.key} option ${opt.value} missing bilingual label`);
     }

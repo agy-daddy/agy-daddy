@@ -1398,7 +1398,7 @@
   "host.settingsPage.advancedTitle": "Advanced & Maintenance (Reload · Mirror · Token · Path · Diagnostics)",
   "perm.approvedWritePaths": "Authorized workspace write paths: {list}",
   "host.fsGrants.sectionTitle": "Workspace Read/Write Access",
-  "host.fsGrants.desc": "This plugin runs in an isolated worker and can only write to its own data directory by default. Dynamically grant or revoke workspace folder read/write access here; changes hot-reload the plugin.",
+  "host.fsGrants.desc": "Manage local project folders this plugin can access.",
   "host.fsGrants.empty": "No workspace directories authorized yet",
   "host.fsGrants.placeholder": "Enter or select a workspace folder path...",
   "host.fsGrants.browseTip": "Select a workspace folder to authorize",
@@ -1459,5 +1459,8 @@
   "host.fsGrants.previewSummary": "{granted} authorized / {total} workspaces (showing first {shown})",
   "host.fsGrants.allWorkspacesTitle": "All Workspaces ({count})",
   "host.fsGrants.backToPlugin": "Back to {name}",
-  "host.fsGrants.levelReadOnlyToast": "Switched to read-only access: {path}"
+  "host.fsGrants.levelReadOnlyToast": "Switched to read-only access: {path}",
+  "host.detail.advancedTitle": "Advanced",
+  "host.detail.introMore": "Details",
+  "host.detail.introCollapse": "Hide"
 }

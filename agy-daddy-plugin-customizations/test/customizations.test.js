@@ -1669,7 +1669,7 @@ test('E2E 原生设置「管理项目文件夹与设置」页注入跳转入口�
     );
     assert.ok(injectedHost, 'Project settings page must contain injected customizations entry');
     assert.equal(column.children.indexOf(injectedHost), column.children.indexOf(header) + 1);
-    assert.equal(injectedHost.shadowRoot.querySelector('.ag-sp-title')?.textContent, '原生插件增强视图');
+    assert.equal(injectedHost.shadowRoot.querySelector('.ag-sp-title')?.textContent, '技能与扩展');
 
     const jumpBtn = injectedHost.shadowRoot.querySelector('[data-agy-settings-btn="open-enhanced"]');
     assert.ok(jumpBtn, 'Injected entry must expose primary jump button');
@@ -1933,25 +1933,23 @@ test('改名与元数据契约：原生插件增强视图命名、locales 一致
 
   assert.equal(manifest.id, 'agy-daddy.customizations');
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.displayName['zh-CN'], '原生插件增强视图');
-  assert.equal(manifest.displayName.en, 'Native Plugins Enhanced View');
-  assert.equal(manifest.contributes['settingsPage.injections'][0].title['zh-CN'], '原生插件增强视图');
-  assert.equal(manifest.contributes['settingsPage.injections'][0].title.en, 'Native Plugins Enhanced View');
+  assert.equal(manifest.displayName['zh-CN'], '技能与扩展');
+  assert.equal(manifest.displayName.en, 'Skills & Extensions');
+  assert.equal(manifest.contributes['settingsPage.injections'][0].title['zh-CN'], '技能与扩展');
+  assert.equal(manifest.contributes['settingsPage.injections'][0].title.en, 'Skills & Extensions');
   assert.equal(manifest.contributes.commands[0].id, 'customizations.openCenter');
-  assert.equal(manifest.contributes.commands[0].title['zh-CN'], '打开原生插件增强视图');
-  assert.equal(manifest.contributes.commands[0].title.en, 'Open Native Plugins Enhanced View');
+  assert.equal(manifest.contributes.commands[0].title['zh-CN'], '打开技能与扩展');
+  assert.equal(manifest.contributes.commands[0].title.en, 'Open Skills & Extensions');
 
-  assert.equal(schema.title['zh-CN'], '原生插件增强视图');
-  assert.equal(schema.title.en, 'Native Plugins Enhanced View');
+  assert.equal(schema.title['zh-CN'], '技能与扩展');
+  assert.equal(schema.title.en, 'Skills & Extensions');
   assert.deepEqual(schema.fields.map((f) => f.key), [
     'displayMode',
     'viewMode',
-    'showTopbarUnit',
-    'tokenBudget',
-    'autoProbeMcpTools'
+    'showTopbarUnit'
   ]);
-  assert.equal(schema.actions[0].label['zh-CN'], '打开原生插件增强视图');
-  assert.equal(schema.actions[0].label.en, 'Open Native Plugins Enhanced View');
+  assert.equal(schema.actions[0].label['zh-CN'], '打开增强视图');
+  assert.equal(schema.actions[0].label.en, 'Open Enhanced View');
 
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'zh-CN and en locale keys must match exactly');
   for (const [k, v] of Object.entries(zh)) {
@@ -1960,8 +1958,8 @@ test('改名与元数据契约：原生插件增强视图命名、locales 一致
   for (const [k, v] of Object.entries(en)) {
     assert.ok(typeof v === 'string' && v.trim().length > 0, `en key ${k} must be non-empty`);
   }
-  assert.equal(zh['settingsEntry.title'], '原生插件增强视图');
-  assert.equal(en['settingsEntry.title'], 'Native Plugins Enhanced View');
+  assert.equal(zh['settingsEntry.title'], '技能与扩展');
+  assert.equal(en['settingsEntry.title'], 'Skills & Extensions');
 });
 
 test('原生「插件 / Plugins」入口与路由双兼容：/plugins、plugins-button 与旧版 /customizations 均可识别', () => {

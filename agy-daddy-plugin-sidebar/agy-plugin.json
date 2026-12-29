@@ -5,12 +5,20 @@
   "version": "1.2.1",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "侧边栏与多工作区增强",
-    "en": "Sidebar & Worktree Organizer"
+    "zh-CN": "侧边栏增强",
+    "zh-TW": "側邊欄增強",
+    "en": "Sidebar & Projects",
+    "ja": "サイドバー強化",
+    "ko": "사이드바 확장",
+    "es": "Barra lateral y proyectos",
+    "pt": "Barra lateral e projetos",
+    "fr": "Barre latérale et projets",
+    "ru": "Боковая панель и проекты",
+    "it": "Barra laterale e progetti"
   },
   "description": {
-    "zh-CN": "左侧边栏增强：项目分组、拖拽排序、Git 工作树聚合与工作区对话隔离",
-    "en": "Sidebar organizer with project groups, drag-and-drop sorting, Git worktree subgroups, and workspace conversation isolation"
+    "zh-CN": "项目分组与多工作区管理",
+    "en": "Project groups & worktrees"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -126,5 +134,9 @@
       }
     ],
     "locales": "./locales"
+  },
+  "detailDescription": {
+    "zh-CN": "左侧边栏增强：项目分组、拖拽排序、Git 工作树聚合与工作区对话隔离",
+    "en": "Sidebar organizer with project groups, drag-and-drop sorting, Git worktree subgroups, and workspace conversation isolation"
   }
 }

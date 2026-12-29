@@ -304,8 +304,8 @@ test('微内核生命周期集成：默认零注入、<10ms 实时热更新、�
 
     const resetRes = await harness.executeCommand('theme.reset-native', []);
     assert.equal(resetRes.ok, true);
-    assert.equal(resetRes.config.enabled, false);
     assert.equal(resetRes.config.preset, 'native');
+    assert.equal(resetRes.config.powerSaveMode, false);
     await new Promise((r) => setTimeout(r, 20));
 
     // After reset-native: 100% clean rollback to native (no injected styles, no topbar unit)
@@ -362,33 +362,25 @@ test('设置中心配置面板：按 enabled 渐进展示分组与组件级外�
     const shadow = harness.mockDoc.getElementById('agy-daddy-host')?.shadowRoot;
     assert.ok(shadow, 'Expected host shadowRoot when settings panel opens');
 
-    // Default disabled: fine-grained fields hidden via visibleWhen
-    assert.ok(shadow.querySelector('[data-field-key="enabled"]'));
-    assert.equal(shadow.querySelector('[data-field-key="preset"]'), null);
-    assert.equal(shadow.querySelector('[data-field-key="userBubbleBg"]'), null);
+    // Primary theme fields render directly without redundant enabled switch; advanced fields collapse by default
+    assert.equal(shadow.querySelector('[data-field-key="enabled"]'), null);
+    for (const key of ['preset', 'codeTheme', 'powerSaveMode']) {
+      assert.ok(shadow.querySelector(`[data-field-key="${key}"]`), `Expected primary field ${key} in settings panel`);
+    }
+    assert.equal(shadow.querySelector('[data-field-key="dampedSpringMotion"]'), null);
     assert.ok(shadow.querySelector('[data-schema-action="reset-native"]'));
 
-    // Enable theme: all component groups & fields become visible
-    await harness.updatePluginSettings('agy-daddy.theme', { enabled: true });
-    await new Promise((r) => setTimeout(r, 20));
-    await harness.rendererHost.openSettings({ tab: 'plugins', pluginId: 'agy-daddy.theme' });
+    // Expand advanced disclosure to reveal extra theme controls
+    const advToggle = shadow.querySelector('#agy-plugin-advanced-toggle');
+    assert.ok(advToggle, 'Expected advanced disclosure toggle');
+    advToggle.click();
 
     for (const key of [
-      'preset',
-      'userBubbleBg',
-      'assistantBubbleBg',
-      'codeTheme',
-      'terminalWellBg',
-      'artifactRadius',
-      'topbarBg',
-      'composerBg',
-      'buttonAccent',
-      'powerSaveMode',
-      'dampedSpringMotion',
-      'microAnimatedIcons',
-      'semanticAfterglow'
+      'showTopbarUnit',
+      'syncHostCapsules',
+      'dampedSpringMotion'
     ]) {
-      assert.ok(shadow.querySelector(`[data-field-key="${key}"]`), `Expected field ${key} in settings panel`);
+      assert.ok(shadow.querySelector(`[data-field-key="${key}"]`), `Expected advanced field ${key} in settings panel`);
     }
 
     await harness.unloadPlugin('agy-daddy.theme');

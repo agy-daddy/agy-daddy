@@ -1398,7 +1398,7 @@
   "host.settingsPage.advancedTitle": "Avanzate e manutenzione (Ricarica · Mirror · Token · Percorso · Diagnostica)",
   "perm.approvedWritePaths": "Percorsi workspace autorizzati in scrittura: {list}",
   "host.fsGrants.sectionTitle": "Accesso lettura/scrittura workspace",
-  "host.fsGrants.desc": "Questo plugin viene eseguito in un worker isolato e per impostazione predefinita può scrivere solo nella propria cartella dati. Concedi o revoca qui l’accesso in lettura/scrittura alle cartelle del workspace; il plugin verrà ricaricato automaticamente.",
+  "host.fsGrants.desc": "Gestisci le cartelle di progetto locali a cui questo plugin può accedere.",
   "host.fsGrants.empty": "Nessuna cartella workspace ancora autorizzata",
   "host.fsGrants.placeholder": "Inserisci o seleziona una cartella workspace...",
   "host.fsGrants.browseTip": "Seleziona una cartella workspace da autorizzare",
@@ -1459,5 +1459,8 @@
   "host.fsGrants.previewSummary": "{granted} autorizzati / {total} spazi ({shown} mostrati)",
   "host.fsGrants.allWorkspacesTitle": "Tutti gli spazi di lavoro ({count})",
   "host.fsGrants.backToPlugin": "Torna a {name}",
-  "host.fsGrants.levelReadOnlyToast": "Passato a sola lettura: {path}"
+  "host.fsGrants.levelReadOnlyToast": "Passato a sola lettura: {path}",
+  "host.detail.advancedTitle": "Avanzate",
+  "host.detail.introMore": "Dettagli",
+  "host.detail.introCollapse": "Nascondi"
 }

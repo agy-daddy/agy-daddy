@@ -350,23 +350,23 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     });
     assert.equal(quotaBtn.getAttribute('data-custom-color'), null);
 
-    // 低于 30000ms 下限或超过 3600000ms 上限的 pollIntervalMs、超界 pollJitterPercent 应被 Schema 校验拒绝
-    const rejectedPollRes = await harness.updatePluginSettings('agy-daddy.quota', {
-      pollIntervalMs: 15000
+    // 超界告警阈值应被 Schema 校验拒绝（pollIntervalMs/pollJitterPercent 仅保留代码默认值）
+    const rejectedWarnLow = await harness.updatePluginSettings('agy-daddy.quota', {
+      quotaAlertWarnThreshold: 0
     });
-    assert.equal(rejectedPollRes.ok, false);
-    const rejectedHighPollRes = await harness.updatePluginSettings('agy-daddy.quota', {
-      pollIntervalMs: 4000000
+    assert.equal(rejectedWarnLow.ok, false);
+    const rejectedWarnHigh = await harness.updatePluginSettings('agy-daddy.quota', {
+      quotaAlertWarnThreshold: 120
     });
-    assert.equal(rejectedHighPollRes.ok, false);
-    const rejectedJitterHighRes = await harness.updatePluginSettings('agy-daddy.quota', {
-      pollJitterPercent: 60
+    assert.equal(rejectedWarnHigh.ok, false);
+    const rejectedCritHigh = await harness.updatePluginSettings('agy-daddy.quota', {
+      quotaAlertCriticalThreshold: 105
     });
-    assert.equal(rejectedJitterHighRes.ok, false);
-    const rejectedJitterNegRes = await harness.updatePluginSettings('agy-daddy.quota', {
-      pollJitterPercent: -5
+    assert.equal(rejectedCritHigh.ok, false);
+    const rejectedCritNeg = await harness.updatePluginSettings('agy-daddy.quota', {
+      quotaAlertCriticalThreshold: -5
     });
-    assert.equal(rejectedJitterNegRes.ok, false);
+    assert.equal(rejectedCritNeg.ok, false);
 
     // 验证托管配置实时生效：开放高频/低频间隔（30s–60m）+ 随机偏移量 + off / 5h / weekly / both 四态倒计时切换
     const validPollRes = await harness.updatePluginSettings('agy-daddy.quota', {

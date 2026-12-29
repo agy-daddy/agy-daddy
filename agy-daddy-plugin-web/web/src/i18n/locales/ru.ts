@@ -448,6 +448,7 @@ export const ru: I18nMessages = {
   'schema.hide': 'Скрыть',
   'schema.show': 'Показать',
   'schema.actionsTitle': 'Действия плагина',
+  'schema.advancedTitle': "Дополнительно",
   'schema.saving': 'Сохранение...',
   'schema.saveSettings': 'Сохранить настройки',
   'schema.savedSuccess': 'Настройки сохранены',

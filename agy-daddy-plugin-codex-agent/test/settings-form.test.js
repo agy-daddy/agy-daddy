@@ -162,10 +162,15 @@ test('Host generic settings form renders community.codex-agent schema, triggers 
     await new Promise((r) => setTimeout(r, 40));
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
 
-    // 1. All 8 declared fields render and NO global YOLO field exists
-    for (const key of ['binPath', 'runtimeTarget', 'wslDistro', 'model', 'reasoningEffort', 'profile', 'timeoutMs', 'extraArgs']) {
-      assert.ok(shadow.querySelector(`[data-setting-key="${key}"]`), `missing setting control for ${key}`);
+    // 1. Primary fields render immediately; advanced fields collapse under #agy-plugin-advanced-toggle; NO global YOLO field exists
+    for (const key of ['binPath', 'model', 'reasoningEffort']) {
+      assert.ok(shadow.querySelector(`[data-setting-key="${key}"]`), `missing primary setting control for ${key}`);
     }
+    assert.equal(shadow.querySelector('[data-setting-key="profile"]'), null);
+    const advToggle = shadow.querySelector('#agy-plugin-advanced-toggle');
+    assert.ok(advToggle, 'expected advanced disclosure toggle');
+    advToggle.click();
+    assert.ok(shadow.querySelector('[data-setting-key="profile"]'), 'missing advanced setting control for profile');
     assert.equal(shadow.querySelector('[data-setting-key="yolo"]'), null);
     assert.equal(shadow.querySelector('[data-setting-key="bypassPermissions"]'), null);
 
@@ -356,7 +361,7 @@ test('Playwright geometry: compiled dist/host-renderer.js renders community.code
         if (!sr) return { ok: false };
         const panel = sr.querySelector('.settings-modal, .settings-panel, [role="dialog"]');
         const rect = panel ? panel.getBoundingClientRect() : null;
-        const keys = ['binPath', 'runtimeTarget', 'wslDistro', 'model', 'reasoningEffort', 'profile', 'timeoutMs', 'extraArgs'];
+        const keys = ['binPath', 'model', 'reasoningEffort'];
         return {
           ok: true,
           rect: rect ? { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height } : null,

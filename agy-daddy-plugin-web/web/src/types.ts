@@ -1538,6 +1538,8 @@ export interface SettingsSchemaField {
   placeholder?: LocalizedText;
   writeOnly?: boolean;
   secret?: boolean;
+  advanced?: boolean;
+  platforms?: Array<'darwin' | 'win32' | 'linux'>;
   options?: Array<SettingsEnumOption | string>;
   visibleWhen?: {
     key: string;

@@ -917,13 +917,11 @@ test('inactive profile CLI fetch is gated by quotaUsageEnabled and explicit CLI 
   await deactivate();
 });
 
-test('cliProfileRoots schema declares browse command and merges picked directories cleanly', async () => {
+test('cliProfileRoots helper merges picked directories cleanly (field stays code-default only)', async () => {
   const schema = JSON.parse(
     fs.readFileSync(path.join(__dirname, '..', 'settings.schema.json'), 'utf8')
   );
-  const field = schema.fields.find((f) => f.key === 'cliProfileRoots');
-  assert.ok(field);
-  assert.equal(field.browse?.command, 'quota.browse-cli-profile-root');
+  assert.equal(schema.fields.find((f) => f.key === 'cliProfileRoots'), undefined);
 
   const { browseCliProfileRoot, mergeCommaSeparatedRoot } = require('../src/node');
   assert.equal(mergeCommaSeparatedRoot('', '/tmp/profiles-a/'), '/tmp/profiles-a');

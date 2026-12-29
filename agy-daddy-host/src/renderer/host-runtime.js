@@ -8435,10 +8435,21 @@
     }
 
     function activateAllInactiveFromUi() {
+      state.manageConfirmUninstallId = null;
+      state.managePendingNativeUninstall = null;
+      const activatableIds = getCombinedPlugins()
+        .filter((p) => {
+          const issue = getPluginDiagnosticIssue(p);
+          return Boolean(issue && !issue.isMissingPath);
+        })
+        .map((p) => p.id);
       void runManageAction('__activate_all__', t('host.manage.activatingAll'), async () => {
         const res = await hostBridgePost('/host/plugins/activate', {
           all: true,
-          resetCircuit: true
+          resetCircuit: true,
+          includeRendererErrors: true,
+          skipMissingPath: true,
+          ...(activatableIds.length > 0 ? { pluginIds: activatableIds } : {})
         });
         if (state.disposed) return;
         if (Array.isArray(res?.activated)) {
@@ -8447,11 +8458,38 @@
             state.rendererErrors.delete(id);
           }
         }
-        applyManagePayload(res);
         const okCount = Array.isArray(res?.activated) ? res.activated.length : 0;
         const failCount = Array.isArray(res?.failed) ? res.failed.length : 0;
+        const pendingPermItem = Array.isArray(res?.pendingPermissions) && res.pendingPermissions.length > 0
+          ? res.pendingPermissions[0]
+          : (Array.isArray(res?.failed) ? res.failed.find((f) => f?.needsPermissionConfirm) : null);
+        if (pendingPermItem?.id) {
+          const confirmPerms = Array.from(new Set([
+            ...(pendingPermItem.trustPolicy?.denied || []),
+            ...(pendingPermItem.trustPolicy?.needsConfirmation || [])
+          ]));
+          state.managePendingPerm = {
+            mode: 'activate',
+            pluginId: pendingPermItem.id,
+            spec: pendingPermItem.id,
+            trustLevel: pendingPermItem.trustPolicy?.trustLevel || 'T2',
+            denied: confirmPerms,
+            confirmPerms,
+            granted: pendingPermItem.trustPolicy?.granted || [],
+            warnings: pendingPermItem.trustPolicy?.warnings || []
+          };
+          if (state.settingsMode === 'closed') {
+            void openSettings({ tab: 'plugins' });
+          }
+        } else if (failCount === 0 && okCount > 0) {
+          state.managePendingPerm = null;
+        }
+        applyManagePayload(res);
         if (failCount === 0 && okCount > 0) {
           state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.activatedCount', { count: okCount }) };
+        } else if (okCount === 0 && failCount === 1 && pendingPermItem?.id) {
+          const pluginLabel = getPluginDisplayName(pendingPermItem.id);
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.permConfirmToast', { id: pluginLabel }) };
         } else if (failCount > 0) {
           state.manageToast = {
             tone: 'warn',

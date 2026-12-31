@@ -188,19 +188,32 @@ function buildOptimisticSession(
   fallbackWorkspaceUri?: string | null,
   fallbackProjectId?: string | null,
   fallbackWorktreePath?: string | null,
+  fallbackGroupId?: string | null,
 ): SessionSummary {
   const nowIso = new Date().toISOString();
   const resolvedProjectId = created.projectId !== undefined ? created.projectId : (fallbackProjectId ?? null);
+  const resolvedGroupId = created.groupId !== undefined ? created.groupId : (fallbackGroupId ?? null);
   const matchedProj = resolvedProjectId
     ? projects.find((p) => p.id === resolvedProjectId)
     : undefined;
+  const resolvedWorkspaceUris =
+    Array.isArray(created.workspaceUris) && created.workspaceUris.length > 0
+      ? created.workspaceUris
+      : [];
   const resolvedWorkspaceUri =
     created.workspaceUri ||
+    resolvedWorkspaceUris[0] ||
     fallbackWorkspaceUri ||
     (matchedProj?.rootPath ? `file://${matchedProj.rootPath}` : null);
   const resolvedWorktreePath =
     created.worktreePath !== undefined ? created.worktreePath : (fallbackWorktreePath ?? null);
   const title = typeof created.title === 'string' && created.title.trim() ? created.title.trim() : '';
+  const workspaces =
+    resolvedWorkspaceUris.length > 0
+      ? resolvedWorkspaceUris.map((u) => ({ workspaceUri: u }))
+      : resolvedWorkspaceUri
+        ? [{ workspaceUri: resolvedWorkspaceUri }]
+        : [];
 
   return {
     cascadeId: created.cascadeId,
@@ -217,9 +230,10 @@ function buildOptimisticSession(
     gitRootUri: null,
     repoName: matchedProj?.name ?? null,
     branchName: null,
-    workspaces: resolvedWorkspaceUri ? [{ workspaceUri: resolvedWorkspaceUri }] : [],
+    workspaces,
     projectId: resolvedProjectId,
     projectName: matchedProj?.name ?? null,
+    groupId: resolvedGroupId ?? matchedProj?.groupId ?? null,
     worktreeId: created.worktreeId ?? null,
     worktreePath: resolvedWorktreePath,
     worktreeBranch: null,
@@ -2576,6 +2590,7 @@ export function App() {
           payload.workspaceUri,
           opts?.projectId,
           opts?.worktreePath,
+          opts?.groupId,
         );
         recentCreatedSessionsRef.current.set(created.cascadeId, {
           session: optimistic,

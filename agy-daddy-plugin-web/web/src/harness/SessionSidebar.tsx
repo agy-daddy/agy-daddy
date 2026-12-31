@@ -2270,6 +2270,14 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     return map;
   }, [projects]);
 
+  const groupById = useMemo(() => {
+    const map = new Map<string, ProjectGroup>();
+    for (const grp of projectGroups) {
+      map.set(grp.id, grp);
+    }
+    return map;
+  }, [projectGroups]);
+
   const activeSessions = useMemo(
     () => sessions.filter((s) => s.archived !== true),
     [sessions],
@@ -2564,12 +2572,14 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   const {
     pinnedSessions,
     regularByProject,
+    regularByGroup,
     regularByContainer,
     worktreeSessionsByProject,
     standaloneRegularSessions,
   } = useMemo(() => {
     const rawPinned: SessionSummary[] = [];
     const byProjectRaw = new Map<string, SessionSummary[]>();
+    const byGroupRaw = new Map<string, SessionSummary[]>();
     const standaloneRaw: SessionSummary[] = [];
 
     for (const s of filteredActiveSessions) {
@@ -2581,6 +2591,10 @@ export const SessionSidebar = React.memo(function SessionSidebar({
         const list = byProjectRaw.get(s.projectId) ?? [];
         list.push(s);
         byProjectRaw.set(s.projectId, list);
+      } else if (s.groupId && groupById.has(s.groupId)) {
+        const list = byGroupRaw.get(s.groupId) ?? [];
+        list.push(s);
+        byGroupRaw.set(s.groupId, list);
       } else {
         standaloneRaw.push(s);
       }
@@ -2662,6 +2676,23 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       }
     }
 
+    const byGroup = new Map<string, SessionSummary[]>();
+    for (const [gid, list] of byGroupRaw.entries()) {
+      const containerKey = `group:${gid}`;
+      const ordered = sortSessionsIfAuto(
+        partitionAndOrderItems({
+          items: list,
+          isPinned: () => false,
+          getId: (s) => s.cascadeId,
+          order: sessionOrder?.[containerKey] as ZoneOrder | undefined,
+          defaultPinnedCompare: compareSessionsPinnedDefault,
+          defaultNormalCompare: compareSessionsTimeDesc,
+        }).normal,
+      );
+      byGroup.set(gid, ordered);
+      byContainer.set(containerKey, ordered);
+    }
+
     const standalone = sortSessionsIfAuto(
       partitionAndOrderItems({
         items: standaloneRaw,
@@ -2676,6 +2707,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     return {
       pinnedSessions: pinned,
       regularByProject: byProject,
+      regularByGroup: byGroup,
       regularByContainer: byContainer,
       worktreeSessionsByProject: wtMapByProject,
       standaloneRegularSessions: standalone,
@@ -2683,6 +2715,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   }, [
     autoSortByLatestReply,
     filteredActiveSessions,
+    groupById,
     projectById,
     sessionOrder,
     compareSessionsPinnedDefault,
@@ -3012,10 +3045,12 @@ export const SessionSidebar = React.memo(function SessionSidebar({
           if (wt) keys.push(`worktree:${wt.worktreeId}`);
         }
         setTransientExpanded(keys, true);
+      } else if (target?.groupId && groupById.has(target.groupId)) {
+        setTransientExpanded([`group:${target.groupId}`], true);
       }
       onSelectSession(cascadeId);
     },
-    [activeSessions, onSelectSession, projectById, projectGroups, setTransientExpanded],
+    [activeSessions, groupById, onSelectSession, projectById, projectGroups, setTransientExpanded],
   );
 
   const renderSessionRow = (
@@ -3028,7 +3063,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   ) => {
     const resolvedProjectLabel = session.projectId
       ? projectById.get(session.projectId)?.name || session.projectName || t('sidebar.noProject')
-      : t('sidebar.noProject');
+      : (session.groupId ? groupById.get(session.groupId)?.name : null) || t('sidebar.noProject');
 
     const isDragSource =
       drag.draggingItem?.targetType === 'session' &&
@@ -3391,7 +3426,10 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     const visiblePinned = part.pinned.filter(shouldRenderProject);
     const visibleNormal = part.normal.filter(shouldRenderProject);
     const allGroupProjects = [...part.pinned, ...part.normal];
+    const groupDirectSessions = regularByGroup.get(group.id) ?? [];
     const visibleCount = visiblePinned.length + visibleNormal.length;
+    const hasVisibleGroupContent =
+      visibleCount > 0 || (!isSpecificProjectFilter && groupDirectSessions.length > 0);
 
     const handleRequestDeleteGroup = () => {
       if (!canMutateOrg || !onDeleteGroup) return;
@@ -3405,7 +3443,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     if (isSpecificProjectFilter && visibleCount === 0) {
       return null;
     }
-    if (isSearching && visibleCount === 0) {
+    if (isSearching && !hasVisibleGroupContent) {
       return null;
     }
 
@@ -3423,6 +3461,10 @@ export const SessionSidebar = React.memo(function SessionSidebar({
 
     let groupRunning = 0;
     let groupUnread = 0;
+    for (const s of groupDirectSessions) {
+      if (isSessionRunning(s)) groupRunning += 1;
+      else if (s.unread === true) groupUnread += 1;
+    }
     for (const p of allGroupProjects) {
       const act = projectActivityById.get(p.id);
       if (act) {
@@ -3794,6 +3836,17 @@ export const SessionSidebar = React.memo(function SessionSidebar({
 
         {!effectiveCollapsed && (
           <div className={styles.groupItems} data-dnd-project-container={group.id}>
+            {groupDirectSessions.length > 0 && (
+              <div
+                className={styles.sessionList}
+                data-testid={`group-sessions-${group.id}`}
+                data-dnd-session-container={`group:${group.id}`}
+              >
+                {groupDirectSessions.map((s, idx) =>
+                  renderSessionRow(s, `group:${group.id}`, 'normal', idx, groupDirectSessions.length),
+                )}
+              </div>
+            )}
             {visiblePinned.map((p, idx) =>
               renderProjectNode(p, group.id, 'pinned', idx, visiblePinned.length),
             )}

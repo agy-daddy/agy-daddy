@@ -1660,4 +1660,62 @@ describe('SessionSidebar v2 org: pinning, archive, permissions, keyboard/menu re
     );
     expect(orderAfterDone).toEqual(['p-old', 'p-done']);
   });
+
+  it('creates multi-workspace group session via group header + button, respects L0 read-only guard, and renders direct group sessions inside group rather than standalone', () => {
+    const onCreateSession = vi.fn();
+    const sessions: SessionSummary[] = [
+      makeSession({
+        cascadeId: 's-grp-direct',
+        title: 'Group Multi-Repo Chat',
+        projectId: null,
+        groupId: 'grp-work',
+      }),
+      makeSession({
+        cascadeId: 's-standalone',
+        title: 'Pure Standalone Chat',
+        projectId: null,
+        groupId: null,
+      }),
+    ];
+
+    const { rerender } = render(
+      <SessionSidebar
+        sessions={sessions}
+        projects={sampleProjects}
+        projectGroups={sampleGroups}
+        onSelectSession={vi.fn()}
+        onCreateSession={onCreateSession}
+      />,
+    );
+
+    const groupAddBtn = screen.getByTestId('group-new-session-grp-work');
+    expect(groupAddBtn).not.toBeDisabled();
+    fireEvent.click(groupAddBtn);
+    expect(onCreateSession).toHaveBeenCalledWith({
+      groupId: 'grp-work',
+      targetScope: 'group',
+    });
+
+    const groupDirectContainer = screen.getByTestId('group-sessions-grp-work');
+    expect(groupDirectContainer).toHaveTextContent('Group Multi-Repo Chat');
+    expect(groupDirectContainer).not.toHaveTextContent('Pure Standalone Chat');
+
+    // L0 read-only disables group + button
+    onCreateSession.mockClear();
+    rerender(
+      <SessionSidebar
+        sessions={sessions}
+        projects={sampleProjects}
+        projectGroups={sampleGroups}
+        channel="cloudflare"
+        permissionLevel="L0"
+        onSelectSession={vi.fn()}
+        onCreateSession={onCreateSession}
+      />,
+    );
+    const disabledBtn = screen.getByTestId('group-new-session-grp-work');
+    expect(disabledBtn).toBeDisabled();
+    fireEvent.click(disabledBtn);
+    expect(onCreateSession).not.toHaveBeenCalled();
+  });
 });

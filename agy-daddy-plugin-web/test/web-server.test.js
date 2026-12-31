@@ -4780,3 +4780,131 @@ test('AGYD-253: /api/v1/sessions 502 error payload always coerces non-string err
     await srv.stop();
   }
 });
+
+test('web #346: POST /api/v1/sessions supports group multi-workspace, repo targetScope, persistence, and error codes', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-web-group-346-'));
+  const repoA = path.join(tmpBase, 'repo-a');
+  const repoB = path.join(tmpBase, 'repo-b');
+  const defaultDir = path.join(tmpBase, 'default-ws');
+  fs.mkdirSync(repoA, { recursive: true });
+  fs.mkdirSync(repoB, { recursive: true });
+  fs.mkdirSync(defaultDir, { recursive: true });
+  const realpathNative = fs.realpathSync.native || fs.realpathSync;
+  const realA = realpathNative(repoA);
+  const realB = realpathNative(repoB);
+  const uriA = url.pathToFileURL(realA).href;
+  const uriB = url.pathToFileURL(realB).href;
+
+  const { createSessionOrgBridge } = require('../src/session-org-bridge');
+  const sessionOrgBridge = createSessionOrgBridge({ orgPath: path.join(tmpBase, 'session-org.json') });
+  const metaStore = createWorkspaceMetaStore({ defaultBaseDir: defaultDir, sessionOrgBridge });
+  const createdCalls = [];
+  const pairingToken = 'group-346-token';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}`, 'Content-Type': 'application/json' };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    workspaceMetaStore: metaStore,
+    getAllowedRoots: () => [realA, realB],
+    harnessAdapter: {
+      async listSessions() {
+        return { ok: true, sessions: [] };
+      },
+      async createSession(payload) {
+        createdCalls.push(payload);
+        return { ok: true, cascadeId: `cid-grp-${createdCalls.length}`, ...payload };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const grpRes = await httpRequest(`${baseUrl}/api/v1/project-groups`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { name: 'Multi Group' }
+    });
+    assert.equal(grpRes.status, 200);
+    const groupId = grpRes.json.group.id;
+
+    const emptyGrpRes = await httpRequest(`${baseUrl}/api/v1/project-groups`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { name: 'Empty Group' }
+    });
+    assert.equal(emptyGrpRes.status, 200);
+    const emptyGroupId = emptyGrpRes.json.group.id;
+
+    const projARes = await httpRequest(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { name: 'Repo A', rootPath: realA, groupId }
+    });
+    assert.equal(projARes.status, 200);
+    const projBRes = await httpRequest(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { name: 'Repo B', rootPath: realB, groupId }
+    });
+    assert.equal(projBRes.status, 200);
+
+    // 1. Group multi-workspace session
+    const createGroup = await httpRequest(`${baseUrl}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { title: 'Cross Repo', groupId, targetScope: 'group' }
+    });
+    assert.equal(createGroup.status, 200);
+    assert.equal(createGroup.json.ok, true);
+    assert.equal(createGroup.json.groupId, groupId);
+    assert.equal(createGroup.json.groupName, 'Multi Group');
+    assert.equal(createGroup.json.targetScope, 'group');
+    assert.deepEqual(createGroup.json.workspaceUris, [uriA, uriB]);
+    assert.deepEqual(createdCalls[0].workspaceUris, [uriA, uriB]);
+
+    const orgState = sessionOrgBridge.loadPersistedOrg();
+    const binding = orgState.sessionWorktreeBindings?.[createGroup.json.cascadeId];
+    assert.ok(binding, 'Group session binding must persist in sessionOrgBridge');
+    assert.equal(binding.groupId, groupId);
+    assert.equal(binding.targetScope, 'group');
+    assert.deepEqual(binding.workspaceUris, [uriA, uriB]);
+    assert.equal(orgState.sessionGroupMap?.[createGroup.json.cascadeId], groupId);
+    const persistedGrp = orgState.groups.find((g) => g.id === groupId);
+    assert.ok(persistedGrp?.sessionIds?.includes(createGroup.json.cascadeId));
+
+    // 2. Repo-level session
+    const createRepo = await httpRequest(`${baseUrl}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { title: 'Single Repo', projectId: projARes.json.project.id, targetScope: 'repo' }
+    });
+    assert.equal(createRepo.status, 200);
+    assert.equal(createRepo.json.targetScope, 'repo');
+    assert.equal(createRepo.json.projectId, projARes.json.project.id);
+    assert.deepEqual(createRepo.json.workspaceUris, [uriA]);
+
+    // 3. Missing group -> 404 GROUP_NOT_FOUND
+    const missingGrp = await httpRequest(`${baseUrl}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { groupId: 'grp_missing_346', targetScope: 'group' }
+    });
+    assert.equal(missingGrp.status, 404);
+    assert.equal(missingGrp.json.error, 'GROUP_NOT_FOUND');
+
+    // 4. Empty group -> 400 GROUP_HAS_NO_VALID_WORKSPACES
+    const emptyGrp = await httpRequest(`${baseUrl}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { groupId: emptyGroupId, targetScope: 'group' }
+    });
+    assert.equal(emptyGrp.status, 400);
+    assert.equal(emptyGrp.json.error, 'GROUP_HAS_NO_VALID_WORKSPACES');
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});

@@ -41,7 +41,6 @@ function resolveSettings(host) {
   return {
     displayMode: src.displayMode === 'standalone-page' ? 'standalone-page' : 'replace-native',
     viewMode: src.viewMode === 'native' ? 'native' : 'enhanced',
-    showTopbarUnit: src.showTopbarUnit !== false,
     tokenBudget: Number.isFinite(tokenBudget) && tokenBudget >= 1000 ? Math.round(tokenBudget) : DEFAULT_TOKEN_BUDGET,
     autoProbeMcpTools: Boolean(src.autoProbeMcpTools)
   };

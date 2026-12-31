@@ -7,13 +7,6 @@
 1. **GitHub Remote Repositories**: When a valid GitHub `origin` remote is detected, the plugin **exclusively** uses GitHub Issues via `host.services.call('github', ...)` (`agy-daddy.github` v1). It never reads or writes `.agents/TASKS.md` and never bypasses `agy-daddy.github`.
 2. **Pure Local Repositories**: When no GitHub remote exists, the plugin enables `.agents/TASKS.md` using standard GFM task lists (`## Backlog`, `## In Progress`, `## In Review`, `## Done`) and trailing HTML metadata comments (`<!-- agy:id=...;branch=...;wt=...;pr=...;deps=...;startedAt=... -->`). Updates use minimal line-level diffs with `mtime` + SHA-256 conflict detection.
 
-## Topbar On-Demand Capsule
-
-Controlled by `topbarCapsuleMode` in plugin settings:
-- **`off`**: Completely hidden, taking zero topbar width.
-- **`compact`** (default): Minimal badge showing active progress; collapses when idle.
-- **`standard`**: Full 4-stage indicator (`Plan · Work · Review · Ship`) with live badges (`Running`, `Approval`, `CI Failed`).
-
 ## Form A Right Sidebar Drawer (3 Views)
 
 The drawer opens at `420px` (narrow) or `820px` (expanded, clamped to viewport) and provides three tabs:

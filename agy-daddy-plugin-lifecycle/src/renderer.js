@@ -2,7 +2,6 @@
 
 const { LIFECYCLE_UI_STYLES } = require('./styles');
 const { createTranslator, extractLocaleFromState, normalizeLocale } = require('./i18n');
-const { createTopbarCapsuleController } = require('./ui/topbar-capsule');
 const { renderKanbanBoard } = require('./ui/kanban-board');
 const { renderTaskPipeline, resolvePipelineTask } = require('./ui/task-pipeline');
 const { renderGanttView } = require('./ui/gantt-view');
@@ -92,7 +91,6 @@ async function mount(ctx) {
   const disposers = [];
 
   let settings = {
-    topbarCapsuleMode: 'compact',
     drawerDefaultExpanded: false,
     maxConcurrency: 2,
     watchEnabled: false,
@@ -137,19 +135,6 @@ async function mount(ctx) {
     noticeIsError = Boolean(isError);
   };
 
-  const capsule = createTopbarCapsuleController({
-    ctx,
-    t,
-    onToggleDrawer: () => {
-      if (rsHandle && typeof rsHandle.toggle === 'function') {
-        void rsHandle.toggle();
-      } else if (ctx?.rightSidebar && typeof ctx.rightSidebar.toggleEntry === 'function') {
-        void ctx.rightSidebar.toggleEntry('console');
-      }
-    }
-  });
-  capsule.setMode(settings.topbarCapsuleMode);
-
   async function refreshSnapshot(opts = {}) {
     if (disposed || !ctx?.bridge?.post) return;
     const requestedRepoPath = typeof opts.repoPath === 'string'
@@ -171,7 +156,6 @@ async function mount(ctx) {
       const res = await ctx.bridge.post('/snapshot', payload);
       if (res && res.ok) {
         snapshot = res;
-        capsule.updateSnapshot(snapshot);
         const currentTask = resolvePipelineTask(snapshot.tasks, selectedTaskId);
         if (currentTask) {
           selectedTaskId = currentTask.id;
@@ -666,7 +650,6 @@ async function mount(ctx) {
       if (disposed) return;
       const prevExpanded = settings.drawerDefaultExpanded;
       settings = { ...settings, ...(nextSettings || {}) };
-      capsule.setMode(settings.topbarCapsuleMode);
       if (nextSettings && 'drawerDefaultExpanded' in nextSettings && nextSettings.drawerDefaultExpanded !== prevExpanded) {
         isExpanded = Boolean(nextSettings.drawerDefaultExpanded);
         activeTab = isExpanded ? 'board' : 'pipeline';
@@ -709,7 +692,6 @@ async function mount(ctx) {
       const next = normalizeLocale(extracted);
       if (next === cachedHostLocale) return;
       cachedHostLocale = next;
-      capsule.refresh();
       renderPanel();
     };
     if (typeof ctx?.state?.get === 'function') {
@@ -730,7 +712,6 @@ async function mount(ctx) {
       activeLane,
       selectedTaskId,
       selectedRepoPath,
-      capsule: capsule.getState(),
       snapshot
     }),
     dispose() {
@@ -740,7 +721,6 @@ async function mount(ctx) {
         clearTimeout(refreshDebounceTimer);
         refreshDebounceTimer = null;
       }
-      capsule.dispose();
       for (const fn of disposers) {
         try { if (typeof fn === 'function') fn(); } catch {}
       }

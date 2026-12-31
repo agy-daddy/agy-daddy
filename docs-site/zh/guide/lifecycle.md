@@ -7,13 +7,6 @@
 1. **含 GitHub Remote 的仓库**：一旦检测到有效的 GitHub `origin` 远程地址，插件**仅使用 GitHub Issues**，并统一通过 `host.services.call('github', ...)` 消费 `agy-daddy.github`（`github` v1 服务，兼容 `gh` 与项目级 `PAT`）。绝不创建或读写 `.agents/TASKS.md`，也不绕过 `agy-daddy.github`。
 2. **纯本地仓库**：无 GitHub Remote 时自动启用 `.agents/TASKS.md`，采用标准 GFM 任务列表（`## Backlog` / `## In Progress` / `## In Review` / `## Done`）与行尾隐藏注释元数据（`<!-- agy:id=...;branch=...;wt=...;pr=...;deps=...;startedAt=... -->`）。写回时仅做行级最小差分，并通过 `mtime` + SHA-256 校验防止覆盖外部编辑。
 
-## 顶栏按需状态胶囊
-
-通过插件设置 `topbarCapsuleMode` 按需控制，避免挤占顶栏空间：
-- **`off`**：完全隐藏，不占用任何顶栏宽度。
-- **`compact`**（默认）：紧凑进度徽标，无活跃任务时自动收起为极简图标。
-- **`standard`**：标准四段胶囊（`Plan · Work · Review · Ship`），叠加运行中 / 待审批 / CI 失败状态角标。
-
 ## 形态 A 右侧可展宽抽屉（三视图）
 
 抽屉支持窄态（`420px`）与展宽态（`820px`，按视口自适应），顶部提供三个视图 Tab：

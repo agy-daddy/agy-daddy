@@ -79,7 +79,7 @@ test('customizations renderer dynamically switches zh-CN <-> en on state:host.lo
   const ctx = {
     document: doc,
     settings: {
-      get: () => ({ displayMode: 'standalone-page', viewMode: 'enhanced', showTopbarUnit: true, tokenBudget: 20000 }),
+      get: () => ({ displayMode: 'standalone-page', viewMode: 'enhanced', tokenBudget: 20000 }),
       onChange: () => () => {}
     },
     events: { on: () => () => {}, emit: () => {} },

@@ -689,7 +689,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
-      "manifestSha512": "sha512-7WEPw8G5BM4laLU40cdDQKx2pqxEeqqHO2sxHChqIBiMpgD45LYs0za+mZxkTWZm2zw+4ZLz4iEIuZ3dAVxDUA==",
+      "manifestSha512": "sha512-UNHsvkZnk12a8rVWCPAieucTUIAaXbUlaSiMoW5AXgPUbkUalHsj3ESVkb9VCj4FburHVZS8L7wqawaaQOZ7gw==",
       "displayName": {
         "zh-CN": "技能与扩展",
         "zh-TW": "技能與擴充",
@@ -931,7 +931,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-lifecycle",
       "localRepo": "agy-daddy-plugin-lifecycle",
-      "manifestSha512": "sha512-4b2Sggd2F5hMY1nJiNpHEupMOdvMC9j7bztn8mc0GbebloEotRxkvVSD16UrFQcy7d2tAG8i7GN3cTc/ycvqvQ==",
+      "manifestSha512": "sha512-Ss2fWQ58xEUrBADzgFY6tt94YSYdTZXkda7KWM4W5r2qWwFgKiYmUxIfztWZTwEkGrIPlG/0VTxZwoRC5W1eKw==",
       "displayName": {
         "zh-CN": "项目工作流",
         "zh-TW": "專案工作流",

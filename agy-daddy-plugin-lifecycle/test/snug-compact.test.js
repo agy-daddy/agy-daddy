@@ -6,8 +6,6 @@ const { execFileSync } = require('node:child_process');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createTranslator } = require('../src/i18n');
-const { buildCapsuleViewModel } = require('../src/ui/topbar-capsule');
 const { getAllowedTargetStages } = require('../src/ui/kanban-board');
 const { bundlePluginRendererSource } = require('../../agy-daddy-host/src/core/injector');
 
@@ -44,22 +42,11 @@ function loadPlaywright() {
   return null;
 }
 
-test('getAllowedTargetStages and compact topbar capsule downgrade work as expected', () => {
+test('getAllowedTargetStages works as expected', () => {
   assert.deepEqual(getAllowedTargetStages('Plan').map((l) => l.stage), ['Work']);
   assert.deepEqual(getAllowedTargetStages('Work').map((l) => l.stage), ['Plan', 'Review']);
   assert.deepEqual(getAllowedTargetStages('Review').map((l) => l.stage), ['Ship']);
   assert.deepEqual(getAllowedTargetStages('Ship').map((l) => l.stage), []);
-
-  const t = createTranslator('zh-CN');
-  const tasks = [
-    { id: 't1', number: 148, title: 'Snug mobile', stage: 'Work', pendingApprovals: [{ id: 'ap-1' }] }
-  ];
-  const vm = buildCapsuleViewModel({ tasks }, 'standard', t, { compactViewport: true });
-  assert.equal(vm.visible, true);
-  assert.equal(vm.mode, 'compact');
-  assert.equal(vm.compactViewport, true);
-  assert.doesNotMatch(vm.label, /●/);
-  assert.match(vm.label, /#148 · 待审批/);
 });
 
 test('Snug mobile viewports (390x844, 540x950, 957x525, 1280x800): pure-click Plan->Work->Review->Ship, single-lane tabs, and 3-view geometry', async (t) => {
@@ -157,7 +144,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
           const drawerShell = document.getElementById('drawer-shell');
           const ctx = {
             settings: {
-              get: () => ({ topbarCapsuleMode: 'compact', drawerDefaultExpanded: true, maxConcurrency: 2, watchEnabled: true }),
+              get: () => ({ drawerDefaultExpanded: true, maxConcurrency: 2, watchEnabled: true }),
               update: async () => {},
               onChange: () => () => {}
             },

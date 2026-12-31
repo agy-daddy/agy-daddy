@@ -206,7 +206,7 @@ test('Gantt UI Playwright interaction, jump to pipeline, 1024x680 viewport, and 
           const panel = document.getElementById('panel');
           const topbar = document.getElementById('topbar');
           const ctx = {
-            settings: { get: () => ({ topbarCapsuleMode: 'standard', drawerDefaultExpanded: true }), update: async () => ({ ok: true }) },
+            settings: { get: () => ({ drawerDefaultExpanded: true }), update: async () => ({ ok: true }) },
             rightSidebar: {
               registerEntry: (cfg) => {
                 setTimeout(() => cfg.render(panel, {

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { POPOVER_CSS, SHADOW_CSS } = require('../src/styles');
+const { SHADOW_CSS } = require('../src/styles');
 
 function loadPlaywright() {
   const mods = ['playwright', 'playwright-core'];
@@ -38,7 +38,7 @@ function loadPlaywright() {
   return null;
 }
 
-test('customizations popover, single-column grid, and list<->detail flow satisfy Snug invariants', async (t) => {
+test('customizations single-column grid and list<->detail flow satisfy Snug invariants', async (t) => {
   const pw = loadPlaywright();
   if (!pw) {
     t.skip('Playwright not installed in this environment');
@@ -79,7 +79,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 </style></head>
 <body></body></html>`);
 
-        const metrics = await page.evaluate(({ popCss, pageCss, vpInfo }) => {
+        const metrics = await page.evaluate(({ pageCss, vpInfo }) => {
           const makeShadow = (id, css) => {
             const host = document.createElement('div');
             host.id = id;
@@ -94,23 +94,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             return { host, root };
           };
 
-          // 1. Popover
-          const p = makeShadow('c-pop', popCss);
-          p.root.innerHTML += `
-            <div class="agy-cc-pop">
-              <div class="agy-cc-pop-mini-grid">
-                <div class="agy-cc-pop-mini-cell"><span class="agy-cc-pop-mini-label">Global</span><span class="agy-cc-pop-mini-value">12</span></div>
-                <div class="agy-cc-pop-mini-cell"><span class="agy-cc-pop-mini-label">Workspace</span><span class="agy-cc-pop-mini-value">4</span></div>
-                <div class="agy-cc-pop-mini-cell"><span class="agy-cc-pop-mini-label">MCP</span><span class="agy-cc-pop-mini-value">3</span></div>
-              </div>
-              <button class="agy-cc-pop-open-btn" type="button">Open</button>
-            </div>`;
-          const popEl = p.root.querySelector('.agy-cc-pop');
-          const popRect = popEl.getBoundingClientRect();
-          const popOverflow = popEl.scrollWidth > vpInfo.width + 1;
-          p.host.remove();
-
-          // 2. Main page + detail modal flow
+          // Main page + detail modal flow
           const m = makeShadow('c-page', pageCss);
           m.host.style.height = `${vpInfo.height}px`;
           m.root.innerHTML += `
@@ -194,8 +178,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 
           m.host.remove();
           return {
-            popOverflow,
-            popWidth: popRect.width,
             pageOverflow,
             singleColumnCards,
             detailWidth: detailRect.width,
@@ -204,14 +186,12 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             backBtnHeight: backBtnRect.height,
             closedAfterBack
           };
-        }, { popCss: POPOVER_CSS, pageCss: SHADOW_CSS, vpInfo: vp });
+        }, { pageCss: SHADOW_CSS, vpInfo: vp });
 
-        assert.equal(metrics.popOverflow, false, `${vp.width}x${vp.height} popover should not overflow`);
         assert.equal(metrics.pageOverflow, false, `${vp.width}x${vp.height} page should not overflow`);
         assert.equal(metrics.closedAfterBack, true, 'clicking Back to List should return to list');
 
         if (vp.compact) {
-          assert.ok(metrics.popWidth <= vp.width, `popover width ${metrics.popWidth} <= ${vp.width}`);
           assert.equal(metrics.singleColumnCards, true, `${vp.width}x${vp.height} cards should stack in single column`);
           assert.ok(metrics.detailWidth >= vp.width - 4, `detail view should be full-width (${metrics.detailWidth} vs ${vp.width})`);
           assert.notEqual(metrics.backBtnDisplay, 'none', 'Back to List button must be visible on compact viewports');

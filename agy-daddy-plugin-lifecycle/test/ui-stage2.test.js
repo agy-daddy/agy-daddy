@@ -7,11 +7,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { LIFECYCLE_UI_STYLES } = require('../src/styles');
-const {
-  normalizeCapsuleMode,
-  selectActiveTask,
-  buildCapsuleViewModel
-} = require('../src/ui/topbar-capsule');
 const { canTransitionStage, getAdjacentStages } = require('../src/ui/kanban-board');
 const { resolvePipelineTask, formatCiSummary } = require('../src/ui/task-pipeline');
 const { createTranslator } = require('../src/i18n');
@@ -61,29 +56,13 @@ test('lifecycle UI styles enforce focus-visible, reduced-motion, overscroll cont
   assert.match(LIFECYCLE_UI_STYLES, /#2563eb/);
 });
 
-test('topbar capsule view model handles off, compact, standard, and idle states', () => {
-  const t = createTranslator('zh-CN');
-  assert.equal(normalizeCapsuleMode('off'), 'off');
-  assert.equal(normalizeCapsuleMode('standard'), 'standard');
-  assert.equal(normalizeCapsuleMode('unknown'), 'compact');
-
-  assert.equal(buildCapsuleViewModel({ tasks: [] }, 'off', t).visible, false);
-  const idleCompact = buildCapsuleViewModel({ tasks: [] }, 'compact', t);
-  assert.equal(idleCompact.visible, true);
-  assert.equal(idleCompact.idle, true);
-  assert.equal(idleCompact.label, '');
-
-  const tasks = [
-    { id: '1', number: 101, title: 'Plan task', stage: 'Plan' },
-    { id: '2', number: 127, title: 'UI task', stage: 'Work', pendingApprovals: [{ id: 'ap-1' }] }
-  ];
-  assert.equal(selectActiveTask(tasks).id, '2');
-  const activeStd = buildCapsuleViewModel({ tasks }, 'standard', t);
-  assert.equal(activeStd.idle, false);
-  assert.equal(activeStd.tone, 'warn');
-  assert.match(activeStd.label, /● ● ○ ○/);
-  assert.match(activeStd.label, /#127 Work/);
-  assert.match(activeStd.label, /待审批/);
+test('lifecycle manifest and schema declare right-sidebar entry without topbar capsule', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../agy-plugin.json'), 'utf8'));
+  const schema = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../settings.schema.json'), 'utf8'));
+  assert.deepEqual(manifest.requires?.anchors, []);
+  assert.equal(manifest.contributes?.['topbar.units'], undefined);
+  assert.ok(Array.isArray(manifest.contributes?.['rightSidebar.entries']));
+  assert.equal(schema.fields.some((f) => f.key === 'topbarCapsuleMode'), false);
 });
 
 test('kanban stage transitions and pipeline helpers enforce allowed paths', () => {
@@ -105,7 +84,7 @@ test('kanban stage transitions and pipeline helpers enforce allowed paths', () =
   assert.equal(formatCiSummary({ checks: [{ conclusion: 'success' }] }, t).tone, 'success');
 });
 
-test('lifecycle UI Playwright geometry, capsule 3-mode switch, kanban transitions, rollback, and cross-plugin integration across 1280x800 and 1024x680', async (t) => {
+test('lifecycle UI Playwright geometry, no topbar capsule registration, kanban transitions, rollback, and cross-plugin integration across 1280x800 and 1024x680', async (t) => {
   const pw = loadPlaywright();
   if (!pw) {
     if (process.env.AGY_REQUIRE_PLAYWRIGHT === '1') {
@@ -170,7 +149,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             fn(mod, mod.exports);
 
             let currentSettings = {
-              topbarCapsuleMode: 'compact',
               drawerDefaultExpanded: false,
               maxConcurrency: 2,
               watchEnabled: false
@@ -209,6 +187,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             const topbarSlot = document.getElementById('lifecycle-topbar-slot');
             const drawerShell = document.getElementById('drawer-shell');
             let topbarEl = null;
+            let topbarRegisterCount = 0;
 
             const ctx = {
               settings: {
@@ -223,8 +202,9 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
                 }
               },
               topbar: {
-                setAvailable: () => {},
+                setAvailable: () => { topbarRegisterCount += 1; },
                 registerUnit: (def) => {
+                  topbarRegisterCount += 1;
                   topbarEl = document.createElement('button');
                   topbarEl.type = 'button';
                   topbarEl.id = 'lc-topbar-btn';
@@ -237,6 +217,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
                   };
                 },
                 updateUnit: (_id, patch) => {
+                  topbarRegisterCount += 1;
                   if (topbarEl) topbarEl.textContent = patch.label || '◈';
                 }
               },
@@ -322,13 +303,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             const inst = await mod.exports.mount(ctx);
             await new Promise((r) => setTimeout(r, 30));
 
-            // 1. Check topbar capsule modes
-            const topbarRectCompact = topbarSlot.getBoundingClientRect();
-            await ctx.settings.update({ topbarCapsuleMode: 'standard' });
-            const standardText = document.getElementById('lc-topbar-btn')?.textContent || '';
-            await ctx.settings.update({ topbarCapsuleMode: 'off' });
-            const offCount = topbarSlot.children.length;
-            await ctx.settings.update({ topbarCapsuleMode: 'compact' });
+            // 1. Verify no topbar capsule unit is registered
+            const topbarChildrenCount = topbarSlot.children.length;
 
             // 2. Narrow pipeline cross-plugin actions
             document.querySelector('[data-action="open-gui-session"]')?.click();
@@ -372,9 +348,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 
             inst.dispose();
             return {
-              topbarHeight: topbarRectCompact.height,
-              standardText,
-              offCount,
+              topbarRegisterCount,
+              topbarChildrenCount,
               expandedRight: expandedRect.right,
               expandedLeft: expandedRect.left,
               laneCount,
@@ -389,9 +364,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             };
           }, bundledCode);
 
-          assert.ok(testResult.topbarHeight <= 36, `Topbar height too tall at ${vp.width}x${vp.height}: ${testResult.topbarHeight}`);
-          assert.match(testResult.standardText, /●/);
-          assert.equal(testResult.offCount, 0);
+          assert.equal(testResult.topbarRegisterCount, 0, 'Lifecycle plugin must not call ctx.topbar APIs');
+          assert.equal(testResult.topbarChildrenCount, 0, 'Lifecycle topbar slot must remain empty');
           assert.ok(testResult.expandedLeft >= 0 && testResult.expandedRight <= vp.width, 'Drawer must fit inside viewport');
           assert.equal(testResult.laneCount, 4);
           for (const [label, rects, maxRight] of [

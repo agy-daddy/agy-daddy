@@ -31,9 +31,7 @@
     "onStartup"
   ],
   "requires": {
-    "anchors": [
-      "topbar.rightCluster"
-    ]
+    "anchors": []
   },
   "provides": {
     "services": {
@@ -76,18 +74,6 @@
     "AGY_DADDY_MCP_CACHE_DIR"
   ],
   "contributes": {
-    "topbar.units": [
-      {
-        "id": "customizations-center",
-        "order": 65
-      }
-    ],
-    "topbar.popovers": [
-      {
-        "id": "customizations-popover",
-        "anchorId": "customizations-center"
-      }
-    ],
     "settingsPage.injections": [
       {
         "id": "project-customizations-entry",

@@ -77,7 +77,7 @@ test('lifecycle settings.schema.json has complete zh-CN and en translations', ()
   }
 });
 
-test('lifecycle UI dynamically switches between zh-CN and en across capsule, board, pipeline, and gantt via state:host.locale@1', async (t) => {
+test('lifecycle UI dynamically switches between zh-CN and en across board, pipeline, and gantt via state:host.locale@1 without registering a topbar capsule', async (t) => {
   const pw = loadPlaywright();
   if (!pw) {
     if (process.env.AGY_REQUIRE_PLAYWRIGHT === '1') {
@@ -170,7 +170,7 @@ test('lifecycle UI dynamically switches between zh-CN and en across capsule, boa
         },
         events: { on: () => () => {} },
         settings: {
-          get: () => ({ topbarCapsuleMode: 'standard', drawerDefaultExpanded: true }),
+          get: () => ({ drawerDefaultExpanded: true }),
           onChange: () => () => {}
         }
       };
@@ -181,14 +181,12 @@ test('lifecycle UI dynamically switches between zh-CN and en across capsule, boa
       await new Promise((r) => setTimeout(r, 30));
 
       const zhBoardText = hostEl.textContent || '';
-      const zhCapsuleLabel = topbarPayloads[topbarPayloads.length - 1]?.label || '';
 
       currentLocaleState = { locale: 'en', bcp47: 'en' };
       for (const cb of localeListeners) cb(currentLocaleState);
       await new Promise((r) => setTimeout(r, 10));
 
       const enBoardText = hostEl.textContent || '';
-      const enCapsuleLabel = topbarPayloads[topbarPayloads.length - 1]?.label || '';
 
       hostEl.querySelector('[data-tab="pipeline"]').click();
       const enPipelineText = hostEl.textContent || '';
@@ -201,15 +199,14 @@ test('lifecycle UI dynamically switches between zh-CN and en across capsule, boa
       const zhGanttText = hostEl.textContent || '';
 
       inst.dispose();
-      return { zhBoardText, zhCapsuleLabel, enBoardText, enCapsuleLabel, enPipelineText, enGanttText, zhGanttText };
+      return { zhBoardText, enBoardText, enPipelineText, enGanttText, zhGanttText, topbarCount: topbarPayloads.length };
     });
 
-    assert.match(res.zhCapsuleLabel, /运行中/);
+    assert.equal(res.topbarCount, 0, 'Lifecycle plugin must not register a topbar capsule unit');
     assert.match(res.zhBoardText, /泳道看板/);
     assert.match(res.zhBoardText, /自动编码: 开启/);
     assert.doesNotMatch(res.zhBoardText, /\b(drawer|board|pipeline|gantt)\.[a-z]+/);
 
-    assert.match(res.enCapsuleLabel, /Running/);
     assert.match(res.enBoardText, /Auto-Code: ON/);
     assert.doesNotMatch(res.enBoardText, /[\u4e00-\u9fff]/);
     assert.match(res.enPipelineText, /Status/);

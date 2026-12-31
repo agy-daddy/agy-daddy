@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { SHADOW_CSS, POPOVER_CSS, NATIVE_TOGGLE_SHADOW_CSS } = require('../src/styles');
+const { SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS } = require('../src/styles');
 const { bundlePluginRendererSource } = require('../../agy-daddy-host/src/core/injector');
 
 const RENDERER_PATH = path.resolve(__dirname, '../src/renderer.js');
@@ -48,7 +48,6 @@ test('customizations UI styles & renderer enforce reduced-motion, overscroll con
   assert.match(SHADOW_CSS, /\.cc-modal-dialog[\s\S]*?overscroll-behavior:\s*contain/);
   assert.match(SHADOW_CSS, /\.cc-modal-body[\s\S]*?min-height:\s*0/);
   assert.match(SHADOW_CSS, /\.cc-modal-footer[\s\S]*?flex-shrink:\s*0/);
-  assert.ok(POPOVER_CSS.includes('.agy-cc-pop'));
 
   const src = fs.readFileSync(RENDERER_PATH, 'utf8');
   assert.match(src, /aria-labelledby/);

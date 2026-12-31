@@ -13,38 +13,6 @@
   },
   "fields": [
     {
-      "key": "topbarCapsuleMode",
-      "type": "enum",
-      "default": "compact",
-      "options": [
-        {
-          "value": "off",
-          "label": {
-            "zh-CN": "关闭",
-            "en": "Off"
-          }
-        },
-        {
-          "value": "compact",
-          "label": {
-            "zh-CN": "紧凑",
-            "en": "Compact"
-          }
-        },
-        {
-          "value": "standard",
-          "label": {
-            "zh-CN": "完整",
-            "en": "Full"
-          }
-        }
-      ],
-      "label": {
-        "zh-CN": "顶栏状态胶囊",
-        "en": "Topbar capsule"
-      }
-    },
-    {
       "key": "drawerDefaultExpanded",
       "type": "boolean",
       "default": false,

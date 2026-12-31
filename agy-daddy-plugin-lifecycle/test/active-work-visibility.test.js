@@ -373,7 +373,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1111
           getSessionId: () => 'sess-agy'
         },
         settings: {
-          get: () => ({ topbarCapsuleMode: 'standard', drawerDefaultExpanded: true, maxConcurrency: 2, watchEnabled: false }),
+          get: () => ({ drawerDefaultExpanded: true, maxConcurrency: 2, watchEnabled: false }),
           update: async () => {},
           onChange: () => () => {}
         },

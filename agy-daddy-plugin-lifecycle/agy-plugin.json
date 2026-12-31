@@ -31,9 +31,7 @@
     "onStartup"
   ],
   "requires": {
-    "anchors": [
-      "topbar.rightCluster"
-    ]
+    "anchors": []
   },
   "consumes": {
     "github": {
@@ -75,12 +73,6 @@
     "bridge:route"
   ],
   "contributes": {
-    "topbar.units": [
-      {
-        "id": "lifecycle",
-        "order": 28
-      }
-    ],
     "rightSidebar.entries": [
       {
         "id": "console",

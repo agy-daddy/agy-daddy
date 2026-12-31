@@ -1,6 +1,6 @@
 'use strict';
 
-const { HOST_TOGGLE_CSS, POPOVER_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS } = require('./styles');
+const { HOST_TOGGLE_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS } = require('./styles');
 const zhCN = require('../locales/zh-CN.json');
 const enUS = require('../locales/en.json');
 
@@ -163,74 +163,6 @@ function normalizeMcpCallStats(raw) {
     uniqueTools: Math.max(topTools.length, Math.round(Number(src.uniqueTools) || 0)),
     updatedAt: Math.max(0, Math.round(Number(src.updatedAt) || 0)),
     topTools
-  };
-}
-
-function computePopoverStats(items = [], budgets = {}) {
-  const scopeCounts = getScopeCounts(items);
-  const kindOrder = ['skills', 'mcp', 'plugins', 'rules', 'agents', 'hooks'];
-  const kindMap = {};
-  for (const k of kindOrder) {
-    kindMap[k] = { kind: k, total: 0, active: 0, tokens: 0 };
-  }
-
-  let activeCount = 0;
-  let mcpServersTotal = 0;
-  let mcpServersActive = 0;
-  let mcpToolsTotal = 0;
-  let mcpToolsEager = 0;
-  let mcpToolsLazy = 0;
-  let mcpToolsExcluded = 0;
-
-  for (const item of items) {
-    if (!item) continue;
-    const isActive = Boolean(item.enabled && !item.workspaceDisabled);
-    if (isActive) activeCount += 1;
-
-    const bucket = kindMap[item.kind];
-    if (bucket) {
-      bucket.total += 1;
-      if (isActive) {
-        bucket.active += 1;
-        bucket.tokens += item.tokens || 0;
-      }
-    }
-
-    if (item.kind === 'mcp' && item.mcp) {
-      mcpServersTotal += 1;
-      if (isActive) {
-        mcpServersActive += 1;
-        const m = item.mcp;
-        const serverTools = m.totalTools > 0 ? m.totalTools : (m.cachedToolCount || 0);
-        const serverEager = m.eagerTools || 0;
-        const serverLazy = m.totalTools > 0 ? (m.lazyTools || 0) : (m.cachedToolCount || 0);
-        mcpToolsTotal += serverTools;
-        mcpToolsEager += serverEager;
-        mcpToolsLazy += serverLazy;
-        mcpToolsExcluded += Array.isArray(m.excludedTools) ? m.excludedTools.length : 0;
-      }
-    }
-  }
-
-  const mainExcluded = Number(budgets?.customizations?.excludedCount) || 0;
-  const rulesExcluded = Number(budgets?.rules?.excludedCount) || 0;
-
-  return {
-    total: items.length,
-    active: activeCount,
-    disabled: Math.max(0, items.length - activeCount),
-    global: scopeCounts.global,
-    workspace: scopeCounts.workspace,
-    excludedTotal: mainExcluded + rulesExcluded,
-    kinds: kindOrder.map((k) => kindMap[k]),
-    mcp: {
-      serversTotal: mcpServersTotal,
-      serversActive: mcpServersActive,
-      toolsTotal: mcpToolsTotal,
-      toolsEager: mcpToolsEager,
-      toolsLazy: mcpToolsLazy,
-      toolsExcluded: mcpToolsExcluded
-    }
   };
 }
 
@@ -1023,7 +955,6 @@ async function mount(ctx) {
     return {
       displayMode: src.displayMode === 'standalone-page' ? 'standalone-page' : 'replace-native',
       viewMode: src.viewMode === 'native' ? 'native' : 'enhanced',
-      showTopbarUnit: src.showTopbarUnit !== false,
       tokenBudget: Number.isFinite(tb) && tb >= 1000 ? Math.round(tb) : DEFAULT_TOKEN_BUDGET,
       autoProbeMcpTools: Boolean(src.autoProbeMcpTools)
     };
@@ -1126,12 +1057,8 @@ async function mount(ctx) {
   let nativeToggleShadow = null;
   let standaloneOverlayEl = null;
   let standaloneShadow = null;
-  let popoverNode = null;
-  let popoverHandle = null;
   let settingsPageHandle = null;
   let pendingWorkspaceOnLoad = '';
-  let unitDispose = null;
-  let lastTopbarUnitSig = null;
   let domObserver = null;
   let syncTimer = null;
   let nativeToggleResizeObs = null;
@@ -1153,10 +1080,7 @@ async function mount(ctx) {
   const stopHostCss = typeof ctx?.styles?.inject === 'function'
     ? ctx.styles.inject(HOST_TOGGLE_CSS, { scope: 'document', id: 'customizations-host-toggle' })
     : () => {};
-  const stopPopoverCss = typeof ctx?.styles?.inject === 'function'
-    ? ctx.styles.inject(POPOVER_CSS, { scope: 'shadow', id: 'customizations-popover-styles' })
-    : () => {};
-  activeDisposers.push(stopHostCss, stopPopoverCss);
+  activeDisposers.push(stopHostCss);
 
   function applyThemeToRoots() {
     if (enhancedRootEl) enhancedRootEl.setAttribute('data-agy-theme', activeTheme);
@@ -1175,7 +1099,6 @@ async function mount(ctx) {
     }
     state.scanError = null;
     state.loaded = true;
-    updateTopbarUnit();
   }
 
   async function fetchScan(opts = {}) {
@@ -1241,82 +1164,6 @@ async function mount(ctx) {
       if (disposed) return;
       state.busyId = null;
       renderAll();
-    }
-  }
-
-  function updateTopbarUnit() {
-    if (!unitDispose || typeof ctx?.topbar?.updateUnit !== 'function') return;
-    const mainBudget = state.budgets.customizations;
-    const pct = clampPct((mainBudget.used / Math.max(1, mainBudget.limit)) * 100);
-    const tone = resolveBudgetTone(mainBudget);
-    const badge = mainBudget.excludedCount > 0
-      ? `!${mainBudget.excludedCount}`
-      : (state.loaded ? `${Math.round(pct)}%` : '');
-    const label = t('unit.label');
-    const resolvedTone = tone === 'danger' ? 'danger' : (tone === 'warn' ? 'warn' : 'default');
-    const title = `${t('title')} (${formatNumber(mainBudget.used)} / ${formatNumber(mainBudget.limit)} Token)`;
-    const sig = `${label}|${badge}|${resolvedTone}|${title}`;
-    if (sig === lastTopbarUnitSig) return;
-    lastTopbarUnitSig = sig;
-    try {
-      void ctx.topbar.updateUnit('customizations-center', {
-        label,
-        iconSvg: ICONS.layers,
-        badge,
-        tone: resolvedTone,
-        title
-      });
-    } catch {}
-  }
-
-  function syncTopbarRegistration() {
-    if (settings.showTopbarUnit) {
-      if (!unitDispose && typeof ctx?.topbar?.registerUnit === 'function') {
-        if (typeof ctx?.topbar?.registerPopover === 'function' && !popoverHandle) {
-          popoverHandle = ctx.topbar.registerPopover({
-            id: 'customizations-popover',
-            anchorId: 'customizations-center',
-            title: t('popover.title'),
-            render(node) {
-              popoverNode = node;
-              renderPopover();
-            },
-            onToggle(open) {
-              if (open && (!state.loaded || !state.workspacePath) && !state.loading) {
-                void fetchScan({ redetectWorkspace: true });
-              } else if (open) {
-                renderPopover();
-              }
-            }
-          });
-        }
-        unitDispose = ctx.topbar.registerUnit({
-          id: 'customizations-center',
-          order: 65,
-          label: t('unit.label'),
-          iconSvg: ICONS.layers,
-          title: t('title'),
-          onClick() {
-            if (popoverHandle && typeof popoverHandle.toggle === 'function') {
-              popoverHandle.toggle();
-            } else {
-              void openCenter();
-            }
-          }
-        });
-        updateTopbarUnit();
-      }
-    } else {
-      if (unitDispose) {
-        try { unitDispose(); } catch {}
-        unitDispose = null;
-        lastTopbarUnitSig = null;
-      }
-      if (popoverHandle) {
-        try { popoverHandle.dispose(); } catch {}
-        popoverHandle = null;
-        popoverNode = null;
-      }
     }
   }
 
@@ -1934,9 +1781,6 @@ async function mount(ctx) {
 
   async function openCenter(opts = {}) {
     if (disposed) return { ok: false, error: 'DISPOSED' };
-    if (popoverHandle && typeof popoverHandle.toggle === 'function') {
-      try { popoverHandle.toggle(false); } catch {}
-    }
 
     const explicitWorkspace = typeof opts?.workspacePath === 'string' && opts.workspacePath.trim()
       ? opts.workspacePath.trim()
@@ -5063,325 +4907,6 @@ async function mount(ctx) {
     renderMcpDetailsModal(rootShadow);
   }
 
-  function renderPopover() {
-    if (!popoverNode) return;
-    clearNode(popoverNode);
-
-    const hasBridge = typeof ctx?.bridge?.post === 'function';
-    const wrap = doc.createElement('div');
-    wrap.className = 'agy-cc-pop';
-
-    const mainBudget = state.budgets.customizations;
-    const rulesBudget = state.budgets.rules;
-    const pct = clampPct((mainBudget.used / Math.max(1, mainBudget.limit)) * 100);
-    const tone = resolveBudgetTone(mainBudget);
-    const rulesPct = clampPct((rulesBudget.used / Math.max(1, rulesBudget.limit)) * 100);
-    const rulesTone = resolveBudgetTone(rulesBudget);
-    const stats = computePopoverStats(state.items, state.budgets);
-
-    // Header bar: active workspace + enabled summary
-    const headerBar = doc.createElement('div');
-    headerBar.className = 'agy-cc-pop-header-bar';
-    const wsSpan = doc.createElement('span');
-    wsSpan.className = 'agy-cc-pop-ws';
-    wsSpan.setAttribute('data-pop-workspace', state.workspaceName || '');
-    wsSpan.textContent = state.workspaceName
-      ? t('workspace.chip', { name: state.workspaceName })
-      : t('workspace.bannerNone');
-    headerBar.appendChild(wsSpan);
-
-    if (state.loaded && stats.total > 0) {
-      const activePill = doc.createElement('span');
-      activePill.className = 'agy-cc-pop-active-pill';
-      activePill.setAttribute('data-pop-active-summary', `${stats.active}/${stats.total}`);
-      activePill.textContent = t('popover.activeRatio', { active: stats.active, total: stats.total });
-      headerBar.appendChild(activePill);
-    }
-    wrap.appendChild(headerBar);
-
-    // Error alert (if scan failed)
-    if (state.scanError) {
-      const errBox = doc.createElement('div');
-      errBox.className = 'agy-cc-pop-error-bar';
-      errBox.setAttribute('data-pop-state', 'error');
-      const errMsg = doc.createElement('span');
-      errMsg.className = 'agy-cc-pop-error-text';
-      errMsg.textContent = t('popover.error', { error: state.scanError });
-      errBox.appendChild(errMsg);
-      if (hasBridge) {
-        const retryBtn = doc.createElement('button');
-        retryBtn.type = 'button';
-        retryBtn.className = 'agy-cc-pop-retry-btn';
-        retryBtn.setAttribute('data-pop-retry', '1');
-        retryBtn.disabled = Boolean(state.loading);
-        retryBtn.textContent = t('popover.retry');
-        retryBtn.addEventListener('click', () => { void fetchScan({ forceRefresh: true }); });
-        errBox.appendChild(retryBtn);
-      }
-      wrap.appendChild(errBox);
-    }
-
-    if (state.loading && !state.loaded) {
-      const loadBox = doc.createElement('div');
-      loadBox.className = 'agy-cc-pop-state';
-      loadBox.setAttribute('data-pop-state', 'loading');
-      loadBox.textContent = t('popover.loading');
-      wrap.appendChild(loadBox);
-    } else if (!state.loaded && state.scanError) {
-      // Error box already shown above; keep compact with open button below
-    } else {
-      // Budget summary card: main context pool + rules independent pool + scope/excluded mini grid
-      const summary = doc.createElement('div');
-      summary.className = 'agy-cc-pop-summary';
-
-      const meta = doc.createElement('div');
-      meta.className = 'agy-cc-pop-meta';
-      const mLbl = doc.createElement('span');
-      mLbl.textContent = t('popover.budget');
-      const mVal = doc.createElement('span');
-      mVal.className = 'agy-cc-pop-val';
-      mVal.textContent = `${formatNumber(mainBudget.used)} / ${formatNumber(mainBudget.limit)} (${pct}%)`;
-      meta.appendChild(mLbl);
-      meta.appendChild(mVal);
-
-      const track = doc.createElement('div');
-      track.className = 'agy-cc-pop-track';
-      const fill = doc.createElement('div');
-      fill.className = 'agy-cc-pop-fill';
-      fill.setAttribute('data-tone', tone);
-      fill.style.setProperty('width', `${Math.min(100, pct)}%`);
-      track.appendChild(fill);
-
-      summary.appendChild(meta);
-      summary.appendChild(track);
-
-      // Rules independent budget sub-row
-      const rulesRow = doc.createElement('div');
-      rulesRow.className = 'agy-cc-pop-rules-budget';
-      rulesRow.setAttribute('data-pop-stats', 'rules-budget');
-      const rMeta = doc.createElement('div');
-      rMeta.className = 'agy-cc-pop-sub-meta';
-      const rLbl = doc.createElement('span');
-      rLbl.textContent = t('popover.rulesBudget');
-      const rVal = doc.createElement('span');
-      rVal.className = 'agy-cc-pop-sub-val';
-      rVal.textContent = `${formatNumber(rulesBudget.used)} / ${formatNumber(rulesBudget.limit)} (${rulesPct}%)`;
-      rMeta.appendChild(rLbl);
-      rMeta.appendChild(rVal);
-      const rTrack = doc.createElement('div');
-      rTrack.className = 'agy-cc-pop-sub-track';
-      const rFill = doc.createElement('div');
-      rFill.className = 'agy-cc-pop-fill';
-      rFill.setAttribute('data-tone', rulesTone);
-      rFill.style.setProperty('width', `${Math.min(100, rulesPct)}%`);
-      rTrack.appendChild(rFill);
-      rulesRow.appendChild(rMeta);
-      rulesRow.appendChild(rTrack);
-      summary.appendChild(rulesRow);
-
-      const miniGrid = doc.createElement('div');
-      miniGrid.className = 'agy-cc-pop-mini-grid';
-      for (const cInfo of [
-        { key: 'global', l: t('popover.global'), v: `${stats.global}`, tone: '' },
-        { key: 'workspace', l: t('popover.workspace'), v: `${stats.workspace}`, tone: '' },
-        { key: 'excluded', l: t('popover.excluded'), v: `${stats.excludedTotal}`, tone: stats.excludedTotal > 0 ? 'danger' : '' }
-      ]) {
-        const cell = doc.createElement('div');
-        cell.className = 'agy-cc-pop-mini-cell';
-        cell.setAttribute('data-pop-kpi', cInfo.key);
-        if (cInfo.tone) cell.setAttribute('data-tone', cInfo.tone);
-        const l = doc.createElement('span');
-        l.className = 'agy-cc-pop-mini-label';
-        l.textContent = cInfo.l;
-        const v = doc.createElement('span');
-        v.className = 'agy-cc-pop-mini-value';
-        v.textContent = cInfo.v;
-        cell.appendChild(l);
-        cell.appendChild(v);
-        miniGrid.appendChild(cell);
-      }
-
-      summary.appendChild(miniGrid);
-      wrap.appendChild(summary);
-
-      if (stats.total === 0) {
-        const emptyBox = doc.createElement('div');
-        emptyBox.className = 'agy-cc-pop-state';
-        emptyBox.setAttribute('data-pop-state', 'empty');
-        emptyBox.textContent = t('popover.empty');
-        wrap.appendChild(emptyBox);
-      } else {
-        // Section 1: Asset Breakdown (6 kinds: active/total)
-        const kindSec = doc.createElement('div');
-        kindSec.className = 'agy-cc-pop-section';
-        kindSec.setAttribute('data-pop-stats', 'kinds');
-        const kindTitle = doc.createElement('div');
-        kindTitle.className = 'agy-cc-pop-sec-title';
-        kindTitle.textContent = t('popover.assetBreakdown');
-        kindSec.appendChild(kindTitle);
-
-        const kindGrid = doc.createElement('div');
-        kindGrid.className = 'agy-cc-pop-kind-grid';
-        for (const kStat of stats.kinds) {
-          const cell = doc.createElement('div');
-          cell.className = 'agy-cc-pop-kind-cell';
-          cell.setAttribute('data-pop-kind', kStat.kind);
-          if (kStat.total === 0) cell.setAttribute('data-empty', 'true');
-          const kLbl = doc.createElement('span');
-          kLbl.className = 'agy-cc-pop-kind-label';
-          kLbl.textContent = t(`kind.${kStat.kind}`);
-          const kVal = doc.createElement('span');
-          kVal.className = 'agy-cc-pop-kind-value';
-          kVal.textContent = `${kStat.active}/${kStat.total}`;
-          cell.appendChild(kLbl);
-          cell.appendChild(kVal);
-          kindGrid.appendChild(cell);
-        }
-        kindSec.appendChild(kindGrid);
-        wrap.appendChild(kindSec);
-
-        // Section 2: MCP Server & Tools Overview (shown when MCP items exist)
-        if (stats.mcp.serversTotal > 0) {
-          const mcpSec = doc.createElement('div');
-          mcpSec.className = 'agy-cc-pop-section';
-          mcpSec.setAttribute('data-pop-stats', 'mcp');
-          const mcpTitle = doc.createElement('div');
-          mcpTitle.className = 'agy-cc-pop-sec-title';
-          mcpTitle.textContent = t('popover.mcpOverview');
-          mcpSec.appendChild(mcpTitle);
-
-          const mcpGrid = doc.createElement('div');
-          mcpGrid.className = 'agy-cc-pop-mcp-grid';
-          for (const mCell of [
-            {
-              key: 'servers',
-              l: t('popover.mcpServers'),
-              v: `${stats.mcp.serversActive}/${stats.mcp.serversTotal}`,
-              sub: ''
-            },
-            {
-              key: 'tools',
-              l: t('popover.mcpTools'),
-              v: `${formatNumber(stats.mcp.toolsTotal)}`,
-              sub: stats.mcp.toolsExcluded > 0 ? t('popover.mcpToolsExcluded', { count: stats.mcp.toolsExcluded }) : ''
-            },
-            {
-              key: 'split',
-              l: t('popover.mcpToolSplit'),
-              v: `${stats.mcp.toolsEager} / ${stats.mcp.toolsLazy}`,
-              sub: ''
-            }
-          ]) {
-            const cell = doc.createElement('div');
-            cell.className = 'agy-cc-pop-mini-cell';
-            cell.setAttribute('data-pop-mcp-kpi', mCell.key);
-            if (mCell.sub) cell.setAttribute('data-tone', 'danger');
-            const l = doc.createElement('span');
-            l.className = 'agy-cc-pop-mini-label';
-            l.textContent = mCell.l;
-            const v = doc.createElement('span');
-            v.className = 'agy-cc-pop-mini-value';
-            v.textContent = mCell.v;
-            cell.appendChild(l);
-            cell.appendChild(v);
-            if (mCell.sub) {
-              const s = doc.createElement('span');
-              s.className = 'agy-cc-pop-mini-sub';
-              s.textContent = mCell.sub;
-              cell.appendChild(s);
-            }
-            mcpGrid.appendChild(cell);
-          }
-          mcpSec.appendChild(mcpGrid);
-          wrap.appendChild(mcpSec);
-        }
-
-        // Section 3: Incremental MCP Tool Call Counts (from host telemetry channel)
-        const callStats = state.mcpCallStats || { totalCalls: 0, uniqueTools: 0, topTools: [] };
-        const callSec = doc.createElement('div');
-        callSec.className = 'agy-cc-pop-section';
-        callSec.setAttribute('data-pop-stats', 'mcp-calls');
-        const callHead = doc.createElement('div');
-        callHead.className = 'agy-cc-pop-sec-head';
-        const callTitle = doc.createElement('div');
-        callTitle.className = 'agy-cc-pop-sec-title';
-        callTitle.textContent = t('popover.mcpCallsTitle');
-        callHead.appendChild(callTitle);
-        if (callStats.totalCalls > 0) {
-          const totalBadge = doc.createElement('span');
-          totalBadge.className = 'agy-cc-pop-sec-meta';
-          totalBadge.setAttribute('data-pop-mcp-calls-total', String(callStats.totalCalls));
-          totalBadge.textContent = t('popover.mcpCallsTotal', { count: formatNumber(callStats.totalCalls) });
-          callHead.appendChild(totalBadge);
-        }
-        callSec.appendChild(callHead);
-
-        if (callStats.topTools.length > 0) {
-          const maxCount = Math.max(1, callStats.topTools[0].count || 1);
-          const callList = doc.createElement('div');
-          callList.className = 'agy-cc-pop-top-list';
-          for (const entry of callStats.topTools.slice(0, 5)) {
-            const itemRow = doc.createElement('div');
-            itemRow.className = 'agy-cc-pop-top-item';
-            itemRow.setAttribute('data-pop-mcp-call-item', entry.key);
-
-            const line = doc.createElement('div');
-            line.className = 'agy-cc-pop-top-line';
-            const left = doc.createElement('div');
-            left.className = 'agy-cc-pop-top-left';
-            const nameEl = doc.createElement('span');
-            nameEl.className = 'agy-cc-pop-top-name';
-            nameEl.setAttribute('title', entry.rawToolName || entry.toolName);
-            nameEl.textContent = entry.toolName;
-            left.appendChild(nameEl);
-            if (entry.serverName) {
-              const tagEl = doc.createElement('span');
-              tagEl.className = 'agy-cc-pop-top-tag';
-              tagEl.textContent = entry.serverName;
-              left.appendChild(tagEl);
-            }
-
-            const countEl = doc.createElement('span');
-            countEl.className = 'agy-cc-pop-top-tok';
-            countEl.textContent = t('popover.mcpCallsCount', { count: formatNumber(entry.count) });
-            line.appendChild(left);
-            line.appendChild(countEl);
-
-            const barTrack = doc.createElement('div');
-            barTrack.className = 'agy-cc-pop-sub-track';
-            const barFill = doc.createElement('div');
-            barFill.className = 'agy-cc-pop-fill';
-            const widthPct = Math.min(100, Math.max(6, Math.round((entry.count / maxCount) * 100)));
-            barFill.style.setProperty('width', `${widthPct}%`);
-            barTrack.appendChild(barFill);
-
-            itemRow.appendChild(line);
-            itemRow.appendChild(barTrack);
-            callList.appendChild(itemRow);
-          }
-          callSec.appendChild(callList);
-        } else {
-          const emptyCalls = doc.createElement('div');
-          emptyCalls.className = 'agy-cc-pop-inline-empty';
-          emptyCalls.setAttribute('data-pop-mcp-calls-empty', '1');
-          emptyCalls.textContent = t('popover.mcpCallsEmpty');
-          callSec.appendChild(emptyCalls);
-        }
-        wrap.appendChild(callSec);
-      }
-    }
-
-    const openBtn = doc.createElement('button');
-    openBtn.type = 'button';
-    openBtn.id = 'agy-custom-pop-open-center';
-    openBtn.className = 'ag-btn ag-btn-primary agy-cc-pop-open-btn';
-    openBtn.textContent = t('action.openCenter');
-    openBtn.addEventListener('click', () => { void openCenter(); });
-    wrap.appendChild(openBtn);
-
-    popoverNode.appendChild(wrap);
-  }
-
   function renderAll() {
     if (disposed) return;
     applyThemeToRoots();
@@ -5396,8 +4921,6 @@ async function mount(ctx) {
       standaloneShadow.querySelector?.('[role="dialog"]')?.setAttribute?.('aria-label', t('title'));
       renderCenterInto(standaloneShadow, '[data-role="standalone-mount"]', 'standalone-page');
     }
-    renderPopover();
-    updateTopbarUnit();
   }
 
   // Event & Route Listeners
@@ -5605,7 +5128,6 @@ async function mount(ctx) {
     const unsubSummary = ctx.state.subscribe('state:customizations.summary@1', (/** @type {any} */ val) => {
       if (isPlainObject(val?.mcpCallStats)) {
         state.mcpCallStats = normalizeMcpCallStats(val.mcpCallStats);
-        renderPopover();
       }
     });
     activeDisposers.push(unsubLocale, unsubTheme, unsubSummary);
@@ -5617,13 +5139,11 @@ async function mount(ctx) {
       const changed = (
         next.displayMode !== settings.displayMode
         || next.viewMode !== settings.viewMode
-        || next.showTopbarUnit !== settings.showTopbarUnit
         || next.tokenBudget !== settings.tokenBudget
         || next.autoProbeMcpTools !== settings.autoProbeMcpTools
       );
       if (!changed) return;
       settings = next;
-      syncTopbarRegistration();
       syncNativeReplacement({ skipRender: true });
       renderAll();
     });
@@ -5635,7 +5155,7 @@ async function mount(ctx) {
       void openCenter(isPlainObject(payload) ? payload : {});
     });
     const unsubUpdated = ctx.events.on('customizations:updated@1', () => {
-      if (state.nativeAttached || state.standaloneOpen || popoverNode) {
+      if (state.nativeAttached || state.standaloneOpen) {
         void fetchScan();
       }
     });
@@ -5720,7 +5240,6 @@ async function mount(ctx) {
     } catch {}
   }
 
-  syncTopbarRegistration();
   syncSettingsPageRegistration();
   syncNativeReplacement();
   if (typeof ctx?.bridge?.post === 'function' && !state.loading && !state.loaded) {
@@ -5737,15 +5256,6 @@ async function mount(ctx) {
     enhancedShadow = null;
     nativeToggleRootEl = null;
     nativeToggleShadow = null;
-    if (unitDispose) {
-      try { unitDispose(); } catch {}
-      unitDispose = null;
-    }
-    if (popoverHandle) {
-      try { popoverHandle.dispose(); } catch {}
-      popoverHandle = null;
-      popoverNode = null;
-    }
     if (settingsPageHandle) {
       try { void settingsPageHandle.dispose(); } catch {}
       settingsPageHandle = null;

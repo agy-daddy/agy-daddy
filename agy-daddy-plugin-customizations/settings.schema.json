@@ -67,15 +67,6 @@
         "key": "displayMode",
         "equals": "replace-native"
       }
-    },
-    {
-      "key": "showTopbarUnit",
-      "type": "boolean",
-      "default": true,
-      "label": {
-        "zh-CN": "顶栏快捷入口",
-        "en": "Topbar shortcut"
-      }
     }
   ],
   "actions": [

@@ -410,13 +410,10 @@ test('plugin E2E: 原地替换原生 /customizations、切回原生/切回增强
     togglePillRoot.shadowRoot.querySelector('#agy-custom-enter-enhanced-btn').click();
     await waitFor(() => mainPage.getAttribute('data-agy-custom-mode') === 'enhanced');
 
-    // 4c. Topbar capsule & popover registered and interactive
+    // 4c. Must NOT register any topbar capsule unit or popover
     const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
-    const unitBtn = await waitFor(() => hostShadow?.querySelector('[data-unit-id="customizations-center"]'));
-    assert.ok(unitBtn, 'Topbar unit must be registered');
-    unitBtn.click();
-    const popOpenBtn = await waitFor(() => hostShadow?.querySelector('#agy-custom-pop-open-center'));
-    assert.ok(popOpenBtn, 'Popover must render open center button');
+    assert.equal(hostShadow?.querySelector('[data-unit-id="customizations-center"]') || null, null, 'Topbar unit must not be registered');
+    assert.equal(hostShadow?.querySelector('#agy-custom-pop-open-center') || null, null, 'Topbar popover must not be registered');
 
     // 5. Switch displayMode to standalone-page -> detaches native replacement and opens standalone full-page overlay
     const svcRes = await harness.rendererHost.mountPlugin('test.caller', {
@@ -1313,7 +1310,7 @@ test('E2E 工作区探测加固：冷启动空工作区提示与进入页面自�
   }
 });
 
-test('E2E 顶栏胶囊浮窗：移除 MCP 策略快捷切换，展示预算/资产分布/MCP 统计/Top3 与空态/错误态', async () => {
+test('E2E 无顶栏胶囊入口：不注册顶栏按钮与浮窗，且保留 MCP 调用统计遥测状态同步', async () => {
   const fx = createTempFixture();
   const prevGeminiDir = process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
   process.env.AGY_DADDY_GEMINI_CONFIG_DIR = fx.geminiConfigDir;
@@ -1351,56 +1348,8 @@ test('E2E 顶栏胶囊浮窗：移除 MCP 策略快捷切换，展示预算/资�
     await waitFor(() => enhancedRoot.shadowRoot.querySelector('[data-custom-card-id="global:skill:alpha-skill"]'));
 
     const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
-    const unitBtn = await waitFor(() => hostShadow?.querySelector('[data-unit-id="customizations-center"]'));
-    assert.ok(unitBtn, 'Topbar capsule button must exist');
-
-    // Open popover
-    unitBtn.click();
-    const popRoot = await waitFor(() => hostShadow?.querySelector('.agy-cc-pop'));
-    assert.ok(popRoot, 'Popover content must render on capsule click');
-
-    // 1. Old MCP quick switch must be completely gone
-    assert.equal(popRoot.querySelector('[data-pop-mcp-toggle]'), null, 'Old MCP quick toggle buttons must be removed');
-    assert.equal(popRoot.textContent.includes('MCP 加载策略快捷切换'), false, 'Old MCP quick switch title must be removed');
-
-    // 2. Header workspace & active ratio
-    const wsEl = popRoot.querySelector('[data-pop-workspace]');
-    assert.ok(wsEl && wsEl.textContent.includes('workspace-alpha'), 'Popover must show active workspace name');
-    const activeEl = popRoot.querySelector('[data-pop-active-summary]');
-    assert.ok(activeEl && /\d+\/\d+/.test(activeEl.getAttribute('data-pop-active-summary') || ''), 'Popover must show active/total ratio');
-
-    // 3. Rules independent budget & scope KPIs
-    assert.ok(popRoot.querySelector('[data-pop-stats="rules-budget"]'), 'Popover must display rules independent budget');
-    assert.ok(popRoot.querySelector('[data-pop-kpi="global"]'), 'Popover must display global count');
-    assert.ok(popRoot.querySelector('[data-pop-kpi="workspace"]'), 'Popover must display workspace count');
-    assert.ok(popRoot.querySelector('[data-pop-kpi="excluded"]'), 'Popover must display excluded count');
-
-    // 4. Asset breakdown covers all 6 asset kinds
-    const kindSec = popRoot.querySelector('[data-pop-stats="kinds"]');
-    assert.ok(kindSec, 'Popover must render asset breakdown section');
-    for (const kind of ['skills', 'mcp', 'plugins', 'rules', 'agents', 'hooks']) {
-      const cell = kindSec.querySelector(`[data-pop-kind="${kind}"]`);
-      assert.ok(cell, `Asset breakdown must include ${kind}`);
-      assert.match(cell.textContent, /\d+\/\d+/);
-    }
-
-    // 5. MCP servers & tools statistics
-    const mcpSec = popRoot.querySelector('[data-pop-stats="mcp"]');
-    assert.ok(mcpSec, 'Popover must render MCP overview section');
-    const serversKpi = mcpSec.querySelector('[data-pop-mcp-kpi="servers"]');
-    const toolsKpi = mcpSec.querySelector('[data-pop-mcp-kpi="tools"]');
-    const splitKpi = mcpSec.querySelector('[data-pop-mcp-kpi="split"]');
-    assert.ok(serversKpi && toolsKpi && splitKpi);
-    assert.match(serversKpi.textContent, /1\/1/);
-    assert.match(toolsKpi.textContent, /3/);
-    assert.match(splitKpi.textContent, /3 \/ 0/);
-
-    // 6. MCP Tool Calls section replaces Top 3 Context Consumers:
-    //    initially empty -> receives incremental telemetry:mcp-tool-calls@1 events -> deduplicates & ranks accurately
-    assert.equal(popRoot.querySelector('[data-pop-stats="top-consumers"]'), null, 'Old Top 3 context consumers section must be removed');
-    const callsSec = popRoot.querySelector('[data-pop-stats="mcp-calls"]');
-    assert.ok(callsSec, 'Popover must render MCP tool call stats section');
-    assert.ok(callsSec.querySelector('[data-pop-mcp-calls-empty]'), 'Empty hint must show before any MCP calls arrive');
+    assert.equal(hostShadow?.querySelector('[data-unit-id="customizations-center"]') || null, null, 'Topbar capsule button must not be registered');
+    assert.equal(hostShadow?.querySelector('.agy-cc-pop') || null, null, 'Topbar popover must not be rendered');
 
     // Emit incremental MCP tool calls onto host telemetry channel (including duplicate callId to test dedup)
     harness.bus.emitEvent('agy-daddy.context', 'telemetry:mcp-tool-calls@1', {
@@ -1413,7 +1362,6 @@ test('E2E 顶栏胶囊浮窗：移除 MCP 策略快捷切换，展示预算/资�
       ]
     });
 
-    // Sync pushed sticky state to rendererHost (mirrors host daemon bus -> renderer bridge)
     const pushedSummary = await waitFor(() => {
       const s = harness.bus.getState('state:customizations.summary@1')?.value;
       return s?.mcpCallStats?.totalCalls === 3 ? s : null;
@@ -1424,25 +1372,6 @@ test('E2E 顶栏胶囊浮窗：移除 MCP 策略快捷切换，展示预算/资�
     assert.equal(pushedSummary.mcpCallStats.topTools[0].count, 2);
     assert.equal(pushedSummary.mcpCallStats.topTools[1].toolName, 'memory_search');
     assert.equal(pushedSummary.mcpCallStats.topTools[1].count, 1);
-
-    harness.rendererHost.setStickyState('state:customizations.summary@1', pushedSummary);
-
-    await waitFor(() => {
-      const totalBadge = hostShadow?.querySelector('[data-pop-mcp-calls-total]');
-      return totalBadge && totalBadge.getAttribute('data-pop-mcp-calls-total') === '3';
-    });
-    const callRows = hostShadow.querySelectorAll('[data-pop-mcp-call-item]');
-    assert.equal(callRows.length, 2, 'Popover must list 2 distinct called MCP tools');
-    assert.match(callRows[0].textContent, /batch_search/);
-    assert.match(callRows[0].textContent, /2 次/);
-    assert.match(callRows[1].textContent, /memory_search/);
-    assert.match(callRows[1].textContent, /1 次/);
-
-    // 7. Close popover by toggling capsule button again, then reopen
-    unitBtn.click();
-    unitBtn.click();
-    const reopenedOpenBtn = await waitFor(() => hostShadow?.querySelector('#agy-custom-pop-open-center'));
-    assert.ok(reopenedOpenBtn, 'Popover must remain toggleable and render open center CTA');
 
     await harness.unloadPlugin('agy-daddy.customizations');
     harness.assertCleanDispose('agy-daddy.customizations');
@@ -1490,13 +1419,11 @@ test('core: McpToolCallLedger 持久化落盘与重启后去重累加', () => {
   assert.equal(summary.topTools[1].count, 1);
 });
 
-test('renderer 顶栏浮窗边界态：无资产空态与扫描异常重试态', async () => {
+test('renderer: 挂载时不调用 topbar.registerUnit / registerPopover', async () => {
   const rendererMod = require('../src/renderer');
   const doc = createMockDocument();
-  let popoverRenderFn = null;
-  let scanMode = 'error';
-  let scanCalls = 0;
-  const popContainer = createMockElement('div', doc);
+  let unitRegCalls = 0;
+  let popoverRegCalls = 0;
 
   const mockCtx = {
     document: doc,
@@ -1508,56 +1435,33 @@ test('renderer 顶栏浮窗边界态：无资产空态与扫描异常重试态',
         return null;
       }
     },
-    settings: { get: () => ({ displayMode: 'replace-native', viewMode: 'enhanced', showTopbarUnit: true, tokenBudget: 20000 }) },
+    settings: { get: () => ({ displayMode: 'replace-native', viewMode: 'enhanced', tokenBudget: 20000 }) },
     styles: { inject: () => () => {} },
     topbar: {
-      registerUnit: () => () => {},
+      registerUnit: () => { unitRegCalls += 1; return () => {}; },
       updateUnit: () => {},
-      registerPopover: (cfg) => {
-        popoverRenderFn = cfg.render;
-        return { toggle() {}, dispose() {} };
-      }
+      registerPopover: () => { popoverRegCalls += 1; return { toggle() {}, dispose() {} }; }
     },
     bridge: {
-      async post(route) {
-        if (route === '/scan') {
-          scanCalls += 1;
-          if (scanMode === 'error') throw new Error('daemon offline');
-          return {
-            ok: true,
-            workspacePath: '',
-            workspaceName: '',
-            items: [],
-            budgets: {
-              customizations: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 },
-              rules: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 }
-            }
-          };
-        }
-        return { ok: true };
+      async post() {
+        return {
+          ok: true,
+          workspacePath: '',
+          workspaceName: '',
+          items: [],
+          budgets: {
+            customizations: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 },
+            rules: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 }
+          }
+        };
       }
     }
   };
 
   await rendererMod.mount(mockCtx);
   try {
-    assert.equal(typeof popoverRenderFn, 'function');
-    popoverRenderFn(popContainer);
-
-    // Wait for initial failing scan -> error state + retry button
-    const retryBtn = await waitFor(() => popContainer.querySelector('[data-pop-retry]'));
-    assert.ok(popContainer.querySelector('[data-pop-state="error"]'), 'Error state must be rendered on scan failure');
-    assert.match(popContainer.textContent, /daemon offline/);
-
-    // Switch scan to return empty items and click Retry -> empty state rendered, error cleared
-    scanMode = 'empty';
-    const beforeRetry = scanCalls;
-    retryBtn.click();
-    await waitFor(() => scanCalls > beforeRetry && popContainer.querySelector('[data-pop-state="empty"]'));
-    assert.equal(popContainer.querySelector('[data-pop-state="error"]'), null, 'Error banner must clear after retry succeeds');
-    assert.match(popContainer.textContent, /暂无自定义项资产/);
-    assert.equal(popContainer.querySelector('[data-pop-stats="mcp"]'), null, 'MCP section must stay hidden when 0 items');
-    assert.equal(popContainer.querySelector('[data-pop-mcp-toggle]'), null);
+    assert.equal(unitRegCalls, 0, 'Must not register topbar unit');
+    assert.equal(popoverRegCalls, 0, 'Must not register topbar popover');
   } finally {
     rendererMod.dispose();
   }
@@ -1945,9 +1849,10 @@ test('改名与元数据契约：原生插件增强视图命名、locales 一致
   assert.equal(schema.title.en, 'Skills & Extensions');
   assert.deepEqual(schema.fields.map((f) => f.key), [
     'displayMode',
-    'viewMode',
-    'showTopbarUnit'
+    'viewMode'
   ]);
+  assert.equal(manifest.contributes['topbar.units'], undefined);
+  assert.equal(manifest.contributes['topbar.popovers'], undefined);
   assert.equal(schema.actions[0].label['zh-CN'], '打开增强视图');
   assert.equal(schema.actions[0].label.en, 'Open Enhanced View');
 

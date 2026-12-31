@@ -1,6 +1,6 @@
 'use strict';
 
-const { HOST_TOGGLE_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS, MODAL_SHADOW_CSS } = require('./styles');
+const { HOST_TOGGLE_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS, MODAL_SHADOW_CSS, DRAFT_TARGET_SHADOW_CSS } = require('./styles');
 const { createConversationActionVisibilityController } = require('./conversation-actions');
 const { createSideQuestionTracker } = require('./side-question-unread');
 const zhCN = require('../locales/zh-CN.json');
@@ -706,10 +706,15 @@ async function mount(ctx) {
 
   // Draft session state machine: never calls StartCascade until first message is submitted
   let draftSeq = 0;
-  let draftSession = null; // null | { draftId, status: 'draft'|'committing', projectId, nativeProjectId, projectName, worktreeId, worktreePath, workspaceUri, branch, createdAt }
+  let draftSession = null; // null | { draftId, status: 'draft'|'committing', projectId, nativeProjectId, parentNativeProjectId, draftPageNativeProjectId, nativeEnvironmentId, nativeEnvironmentName, isLinkedWorktree, nativeProjectSynced, nativeWorktreeSynced, nativeBranchSynced, projectName, worktreeId, worktreePath, workspaceUri, branch, createdAt }
   let draftAttachments = []; // [{ key, mimeType, inlineData, dataUrl, name }]
   let draftPendingReads = [];
   let draftComposerCleanup = null;
+  let draftTargetHostEl = null;
+  let draftTargetShadowRoot = null;
+  let draftSyncSeq = 0;
+  let programmaticDraftSyncDepth = 0;
+  const draftSyncTimers = new Set();
   const handledDraftEvents = new WeakSet();
   let lastSubmittedComposerText = '';
   let lastSubmittedAtMs = 0;
@@ -3313,7 +3318,7 @@ async function mount(ctx) {
     };
     const anchored = ctx?.anchors?.query?.('composer.sendButton');
     if (anchored) push(anchored);
-    const selectors = '.surface-composer [data-testid="input-send-button"], .surface-composer [data-testid="send-button"], [data-testid="input-send-button"], [data-testid="send-button"]';
+    const selectors = '.surface-composer [data-testid="input-send-button"], .surface-composer [data-testid="send-button"], .surface-composer .agy-send-button, [data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button';
     if (typeof doc?.querySelectorAll === 'function') {
       try {
         for (const el of Array.from(doc.querySelectorAll(selectors) || [])) push(el);
@@ -3687,15 +3692,147 @@ async function mount(ctx) {
     }
   }
 
+  function clearDraftSyncTimers() {
+    draftSyncSeq += 1;
+    for (const tid of draftSyncTimers) {
+      clearTimeout(tid);
+    }
+    draftSyncTimers.clear();
+  }
+
+  function removeDraftTargetBar() {
+    if (draftTargetHostEl) {
+      try { draftTargetHostEl.remove?.(); } catch {}
+      draftTargetHostEl = null;
+      draftTargetShadowRoot = null;
+    }
+  }
+
+  function renderDraftTargetBar() {
+    if (disposed || !draftSession) {
+      removeDraftTargetBar();
+      return;
+    }
+    const composerRoot = getComposerRootEl();
+    if (!composerRoot || !composerRoot.parentElement) {
+      removeDraftTargetBar();
+      return;
+    }
+
+    if (!draftTargetHostEl) {
+      draftTargetHostEl = doc.createElement('div');
+      draftTargetHostEl.id = 'agy-sidebar-draft-target-root';
+      draftTargetHostEl.setAttribute('data-agy-plugin', 'agy-daddy.sidebar');
+      if (typeof draftTargetHostEl.attachShadow === 'function') {
+        draftTargetShadowRoot = draftTargetHostEl.attachShadow({ mode: 'open' });
+      } else {
+        draftTargetShadowRoot = draftTargetHostEl;
+      }
+      if (draftTargetShadowRoot) {
+        const styleEl = doc.createElement('style');
+        styleEl.textContent = DRAFT_TARGET_SHADOW_CSS;
+        draftTargetShadowRoot.appendChild(styleEl);
+      }
+    }
+
+    const themeAttr = doc?.documentElement?.getAttribute?.('data-agy-theme');
+    if (themeAttr) {
+      draftTargetHostEl.setAttribute('data-agy-theme', themeAttr);
+    } else {
+      draftTargetHostEl.removeAttribute?.('data-agy-theme');
+    }
+
+    if (draftTargetHostEl.parentElement !== composerRoot.parentElement || draftTargetHostEl.nextSibling !== composerRoot) {
+      try {
+        if (typeof composerRoot.parentElement.insertBefore === 'function') {
+          composerRoot.parentElement.insertBefore(draftTargetHostEl, composerRoot);
+        } else {
+          composerRoot.parentElement.appendChild(draftTargetHostEl);
+        }
+      } catch {
+        return;
+      }
+    }
+
+    const root = draftTargetShadowRoot;
+    if (!root) return;
+    const prevBar = root.querySelector?.('.agy-sb-draft-bar');
+    if (prevBar) {
+      try { prevBar.remove?.(); } catch {}
+    }
+
+    const bar = buildEl('div', 'agy-sb-draft-bar');
+    bar.setAttribute('data-draft-id', draftSession.draftId);
+    bar.setAttribute('data-draft-status', draftSession.status);
+    const isBoundOverride = Boolean(draftSession.isLinkedWorktree && !draftSession.nativeWorktreeSynced);
+    bar.setAttribute('data-bound-override', isBoundOverride ? 'true' : 'false');
+    bar.setAttribute('title', t('draft.targetBoundHint'));
+
+    const chips = buildEl('div', 'agy-sb-draft-chips');
+    const prefix = buildEl(
+      'span',
+      'agy-sb-draft-prefix',
+      draftSession.status === 'committing' ? t('draft.targetCreating') : t('draft.targetLabel')
+    );
+    chips.appendChild(prefix);
+
+    const makeChip = (kind, iconSvg, text, titleText) => {
+      const chip = buildEl('span', 'agy-sb-draft-chip');
+      chip.setAttribute('data-chip', kind);
+      if (titleText) chip.setAttribute('title', titleText);
+      const ic = buildIconEl('span', 'agy-sb-draft-chip-icon', iconSvg);
+      chip.appendChild(ic);
+      chip.appendChild(buildEl('span', 'agy-sb-draft-chip-text', text));
+      return chip;
+    };
+
+    const projLabel = String(draftSession.projectName || basenameOfLocalPath(draftSession.worktreePath) || '').trim();
+    if (projLabel) {
+      chips.appendChild(makeChip('project', ICON_FOLDER_SVG, projLabel, projLabel));
+    }
+
+    if (draftSession.worktreePath || draftSession.worktreeId || draftSession.nativeEnvironmentName) {
+      const wtLabel = draftSession.isLinkedWorktree
+        ? (draftSession.nativeEnvironmentName || basenameOfLocalPath(draftSession.worktreePath) || draftSession.worktreePath)
+        : t('draft.targetMainWorktree');
+      if (wtLabel) {
+        chips.appendChild(makeChip('worktree', ICON_WORKTREE_SVG, wtLabel, draftSession.worktreePath || wtLabel));
+      }
+    }
+
+    if (draftSession.branch) {
+      chips.appendChild(makeChip('branch', ICON_BRANCH_SVG, draftSession.branch, t('wt.branchTitle', { branch: draftSession.branch })));
+    }
+
+    bar.appendChild(chips);
+
+    if (draftSession.status !== 'committing') {
+      const dismissBtn = buildIconEl('button', 'agy-sb-draft-dismiss', ICON_CLOSE_SVG);
+      dismissBtn.type = 'button';
+      dismissBtn.setAttribute('data-action', 'dismiss-draft-target');
+      dismissBtn.setAttribute('title', t('action.dismissDraft'));
+      dismissBtn.setAttribute('aria-label', t('action.dismissDraft'));
+      dismissBtn.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        cancelDraftSession();
+      });
+      bar.appendChild(dismissBtn);
+    }
+
+    root.appendChild(bar);
+  }
+
   function cancelDraftSession({ silent = false } = {}) {
     if (!draftSession) return { ok: true, hadDraft: false };
     const prevDraft = draftSession;
     clearComposerGuardTimers();
+    clearDraftSyncTimers();
     draftSession = null;
     clearDraftTransientExpansions(prevDraft);
     draftAttachments = [];
     draftPendingReads = [];
     unbindDraftComposerListeners();
+    removeDraftTargetBar();
     if (!silent) {
       render();
     }
@@ -3717,7 +3854,9 @@ async function mount(ctx) {
 
     const currentDraft = draftSession;
     const committingDraftId = currentDraft.draftId;
+    clearDraftSyncTimers();
     currentDraft.status = 'committing';
+    renderDraftTargetBar();
     render();
 
     const selectedModelLabel = readComposerSelectedModelLabel();
@@ -3727,8 +3866,11 @@ async function mount(ctx) {
       ...(currentDraft.groupId ? { groupId: currentDraft.groupId } : {}),
       ...(currentDraft.targetScope ? { targetScope: currentDraft.targetScope } : {}),
       ...(currentDraft.nativeProjectId ? { nativeProjectId: currentDraft.nativeProjectId } : {}),
+      ...(currentDraft.parentNativeProjectId ? { parentNativeProjectId: currentDraft.parentNativeProjectId } : {}),
+      ...(currentDraft.nativeEnvironmentId ? { nativeEnvironmentId: currentDraft.nativeEnvironmentId } : {}),
       ...(currentDraft.worktreePath ? { worktreePath: currentDraft.worktreePath } : {}),
       ...(currentDraft.workspaceUri ? { workspaceUri: currentDraft.workspaceUri } : {}),
+      ...(currentDraft.branch ? { branch: currentDraft.branch } : {}),
       ...(selectedModelLabel ? { modelLabel: selectedModelLabel } : {}),
       ...(images.length > 0 ? { images } : {}),
       initialMessage: message,
@@ -3738,6 +3880,7 @@ async function mount(ctx) {
     if (!res || res.ok === false || !res.cascadeId) {
       if (draftSession && draftSession.draftId === committingDraftId) {
         draftSession.status = 'draft';
+        renderDraftTargetBar();
       }
       toastBanner = {
         tone: 'error',
@@ -3752,6 +3895,7 @@ async function mount(ctx) {
     }
     clearDraftTransientExpansions(currentDraft);
     unbindDraftComposerListeners();
+    removeDraftTargetBar();
 
     recordSubmittedComposerText(message);
 
@@ -4063,15 +4207,26 @@ async function mount(ctx) {
         clearDraftTransientExpansions(draftSession);
         const nextPath = matchedProj.rootPath || matchedProj.path || '';
         const nextUri = matchedProj.uri || (nextPath ? `file://${encodeURI(nextPath).replace(/%2F/g, '/')}` : '');
+        const mainWt = Array.isArray(matchedProj.worktrees)
+          ? matchedProj.worktrees.find((w) => w.isMain && !w.bare && w.status !== 'missing') || null
+          : null;
         draftSession.projectId = matchedProj.id;
         draftSession.nativeProjectId = matchedProj.nativeProjectId || null;
+        draftSession.parentNativeProjectId = matchedProj.nativeProjectId || null;
+        draftSession.draftPageNativeProjectId = matchedProj.nativeProjectId || null;
+        draftSession.nativeEnvironmentId = null;
+        draftSession.nativeEnvironmentName = null;
+        draftSession.isLinkedWorktree = false;
+        draftSession.nativeProjectSynced = true;
+        draftSession.nativeWorktreeSynced = true;
         draftSession.projectName = matchedProj.name || '';
-        draftSession.worktreeId = null;
-        draftSession.worktreePath = nextPath;
-        draftSession.workspaceUri = nextUri;
-        draftSession.branch = '';
+        draftSession.worktreeId = mainWt?.worktreeId || null;
+        draftSession.worktreePath = mainWt?.path || nextPath;
+        draftSession.workspaceUri = mainWt?.uri || nextUri;
+        draftSession.branch = mainWt?.branch || matchedProj.branchName || '';
         transientExpandedIds.add(`project:${matchedProj.id}`);
         if (matchedProj.groupId) transientExpandedIds.add(`group:${matchedProj.groupId}`);
+        renderDraftTargetBar();
         render();
         return true;
       }
@@ -4080,11 +4235,19 @@ async function mount(ctx) {
         clearDraftTransientExpansions(draftSession);
         draftSession.projectId = null;
         draftSession.nativeProjectId = attrProjectId || null;
+        draftSession.parentNativeProjectId = attrProjectId || null;
+        draftSession.draftPageNativeProjectId = attrProjectId || null;
+        draftSession.nativeEnvironmentId = null;
+        draftSession.nativeEnvironmentName = null;
+        draftSession.isLinkedWorktree = false;
+        draftSession.nativeProjectSynced = true;
+        draftSession.nativeWorktreeSynced = true;
         draftSession.projectName = rawText || '';
         draftSession.worktreeId = null;
         draftSession.worktreePath = normAttrPath || '';
         draftSession.workspaceUri = attrUri || (normAttrPath ? `file://${encodeURI(normAttrPath).replace(/%2F/g, '/')}` : '');
         draftSession.branch = '';
+        renderDraftTargetBar();
         render();
         return true;
       }
@@ -4161,6 +4324,7 @@ async function mount(ctx) {
 
     const handleDocClickCapture = (ev) => {
       if (disposed || !draftSession || !ev) return;
+      if (programmaticDraftSyncDepth > 0) return;
       const targetEl = ev.target;
       if (targetEl && !isInsideOwnSidebarUi(targetEl)) {
         const triggerEl = typeof targetEl.closest === 'function'
@@ -4169,12 +4333,31 @@ async function mount(ctx) {
         if (triggerEl) {
           nativeProjectSelectorOpenAt = Date.now();
         } else {
+          const branchOptEl = typeof targetEl.closest === 'function'
+            ? targetEl.closest('[data-testid="branch-option"]')
+            : (targetEl.getAttribute?.('data-testid') === 'branch-option' ? targetEl : null);
+          if (branchOptEl && !branchOptEl.disabled && branchOptEl.getAttribute?.('aria-disabled') !== 'true') {
+            const nextBranch = String(branchOptEl.querySelector?.('[title]')?.getAttribute?.('title') || branchOptEl.textContent || '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (nextBranch && draftSession.status === 'draft') {
+              draftSession.branch = nextBranch;
+              renderDraftTargetBar();
+              render();
+            }
+            return;
+          }
           const itemEl = typeof targetEl.closest === 'function'
             ? (targetEl.closest('[data-testid="project-selector-item"]')
+              || targetEl.closest('[data-testid="project-selector-no-project"]')
               || ((Date.now() - nativeProjectSelectorOpenAt) < 15000 ? targetEl.closest('[role="menuitem"], [role="option"], [role="menuitemradio"]') : null))
-            : (targetEl.getAttribute?.('data-testid') === 'project-selector-item' ? targetEl : null);
+            : (targetEl.getAttribute?.('data-testid') === 'project-selector-item' || targetEl.getAttribute?.('data-testid') === 'project-selector-no-project' ? targetEl : null);
           if (itemEl) {
-            syncDraftFromNativeProjectSelectorEl(itemEl);
+            if (itemEl.getAttribute?.('data-testid') === 'project-selector-no-project') {
+              cancelDraftSession();
+            } else {
+              syncDraftFromNativeProjectSelectorEl(itemEl);
+            }
             nativeProjectSelectorOpenAt = 0;
             return;
           }
@@ -4246,6 +4429,10 @@ async function mount(ctx) {
       });
     }
     if (ctx?.anchors?.observe) {
+      localDisposers.push(ctx.anchors.observe('composer.root', () => {
+        syncDirectBindings();
+        if (draftSession) renderDraftTargetBar();
+      }));
       localDisposers.push(ctx.anchors.observe('composer.editor', () => syncDirectBindings()));
       localDisposers.push(ctx.anchors.observe('composer.sendButton', () => syncDirectBindings()));
     }
@@ -4278,6 +4465,7 @@ async function mount(ctx) {
         cur.id === 'agy-sidebar-enhanced-root'
         || cur.id === 'agy-sidebar-native-toggle-root'
         || cur.id === 'agy-sidebar-modal-root'
+        || cur.id === 'agy-sidebar-draft-target-root'
       ) {
         return true;
       }
@@ -4350,8 +4538,38 @@ async function mount(ctx) {
     return /^\/c\/[^/]+/i.test(pathname);
   }
 
-  function navigateNewConversationViaSpa() {
-    const targetPath = '/';
+  function findNativeProjectNewConversationTrigger(nativeProjectId) {
+    const pid = String(nativeProjectId || '').trim();
+    if (!pid) return null;
+    const scopes = [];
+    if (sidebarRootEl) scopes.push(sidebarRootEl);
+    if (doc && !scopes.includes(doc)) scopes.push(doc);
+    for (const scope of scopes) {
+      if (typeof scope?.querySelectorAll !== 'function') continue;
+      let links = [];
+      try {
+        links = Array.from(scope.querySelectorAll('[data-testid="project-header-actions"] a[href], a[href*="project="]') || []);
+      } catch {
+        links = [];
+      }
+      for (const link of links) {
+        if (!link || isInsideOwnSidebarUi(link)) continue;
+        const href = String(link.getAttribute?.('href') || '').trim();
+        if (!href) continue;
+        try {
+          const parsed = new URL(href, 'http://localhost');
+          if (parsed.pathname === '/' && parsed.searchParams.get('project') === pid) {
+            return link;
+          }
+        } catch {}
+      }
+    }
+    return null;
+  }
+
+  function navigateNewConversationViaSpa(nativeProjectId = null) {
+    const pid = String(nativeProjectId || '').trim();
+    const targetPath = pid ? `/?project=${encodeURIComponent(pid)}` : '/';
     if (typeof ctx?.hostDom?.navigatePath === 'function') {
       try {
         void Promise.resolve(ctx.hostDom.navigatePath(targetPath)).catch(() => {});
@@ -4375,8 +4593,34 @@ async function mount(ctx) {
     return false;
   }
 
-  function navigateToNewConversationView() {
+  function navigateToNewConversationView(draft = null) {
     const wasOnConversation = isOnConversationRoute();
+    const targetNativeProjectId = String(draft?.draftPageNativeProjectId || '').trim();
+
+    if (targetNativeProjectId) {
+      const nativeProjNewBtn = findNativeProjectNewConversationTrigger(targetNativeProjectId);
+      let navigated = false;
+      if (nativeProjNewBtn) {
+        try {
+          navigated = clickNativeRow(nativeProjNewBtn);
+        } catch {}
+      }
+      if (!navigated) {
+        navigated = navigateNewConversationViaSpa(targetNativeProjectId);
+      }
+      if ((!navigated || isOnConversationRoute()) && wasOnConversation) {
+        const nativeNewBtn = findNativeNewConversationTrigger();
+        if (nativeNewBtn) {
+          try { clickNativeRow(nativeNewBtn); } catch {}
+        }
+        if (isOnConversationRoute()) {
+          navigateNewConversationViaSpa(targetNativeProjectId);
+        }
+      }
+      lastDomSessionId = null;
+      return;
+    }
+
     const nativeNewBtn = findNativeNewConversationTrigger();
     let clickedNative = false;
     if (nativeNewBtn) {
@@ -4391,17 +4635,366 @@ async function mount(ctx) {
     lastDomSessionId = null;
   }
 
+  function runProgrammaticDraftAction(fn) {
+    programmaticDraftSyncDepth += 1;
+    try {
+      return fn();
+    } finally {
+      programmaticDraftSyncDepth = Math.max(0, programmaticDraftSyncDepth - 1);
+    }
+  }
+
+  function waitDraftSyncTick(ms, syncToken, draftId) {
+    return new Promise((resolve) => {
+      const tid = setTimeout(() => {
+        draftSyncTimers.delete(tid);
+        const stillValid = !disposed
+          && syncToken === draftSyncSeq
+          && Boolean(draftSession && draftSession.draftId === draftId && draftSession.status === 'draft');
+        resolve(stillValid);
+      }, ms);
+      draftSyncTimers.add(tid);
+    });
+  }
+
+  function dispatchEscapeToCloseNativeMenu() {
+    if (!doc || typeof doc.dispatchEvent !== 'function') return;
+    try {
+      const KeyEv = win?.KeyboardEvent || globalThis.KeyboardEvent;
+      if (typeof KeyEv === 'function') {
+        doc.dispatchEvent(new KeyEv('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      }
+    } catch {}
+  }
+
+  function normalizeDraftUiLabel(raw) {
+    return String(raw || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function readBranchPillState(branchTrig) {
+    if (!branchTrig) return { branch: '', envSuffix: '', isReadonly: false };
+    const isReadonly = branchTrig.getAttribute?.('data-branch-readonly') === 'true';
+    const labelEl = branchTrig.querySelector?.('[data-testid="branch-pill-label"]');
+    const branch = String(labelEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    const fullText = String(branchTrig.textContent || '').replace(/\s+/g, ' ').trim();
+    let envSuffix = '';
+    if (branch && fullText.length > branch.length) {
+      const rest = fullText.slice(branch.length).trim();
+      const dotIdx = rest.indexOf('·');
+      if (dotIdx >= 0) {
+        envSuffix = rest.slice(dotIdx + 1).trim();
+      }
+    } else if (!branch && fullText.includes('·')) {
+      const parts = fullText.split('·');
+      envSuffix = parts.slice(1).join('·').trim();
+    }
+    return {
+      branch: branch || fullText.split('·')[0].trim(),
+      envSuffix,
+      isReadonly
+    };
+  }
+
+  async function syncNativeDraftControls(draft) {
+    if (!draft || disposed) return;
+    const targetDraftId = draft.draftId;
+    const syncToken = ++draftSyncSeq;
+    const isStillActive = () => !disposed
+      && syncToken === draftSyncSeq
+      && Boolean(draftSession && draftSession.draftId === targetDraftId && draftSession.status === 'draft');
+
+    if (typeof doc?.querySelector !== 'function') return;
+
+    const queryVisible = (sel) => {
+      try {
+        const el = doc.querySelector(sel);
+        return el && !isInsideOwnSidebarUi(el) ? el : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const queryAllExternal = (sel) => {
+      if (typeof doc.querySelectorAll !== 'function') return [];
+      try {
+        return Array.from(doc.querySelectorAll(sel) || []).filter((el) => el && !isInsideOwnSidebarUi(el));
+      } catch {
+        return [];
+      }
+    };
+
+    const candidateProjectNames = Array.from(new Set(
+      [
+        draft.projectName,
+        draft.nativeProjectName,
+        basenameOfLocalPath(draft.worktreePath)
+      ]
+        .map((v) => normalizeDraftUiLabel(v))
+        .filter(Boolean)
+    ));
+
+    // Wait briefly for draft page native selectors to mount after route transition
+    let projTrig = queryVisible('[data-testid="project-selector-trigger"]');
+    let branchTrig = queryVisible('[data-testid="branch-pill-trigger"]');
+    let envTrig = queryVisible('[data-testid="environment-selector-trigger"]');
+    if (!projTrig && !branchTrig && !envTrig) {
+      for (let i = 0; i < 6; i += 1) {
+        if (!(await waitDraftSyncTick(50, syncToken, targetDraftId))) return;
+        projTrig = queryVisible('[data-testid="project-selector-trigger"]');
+        branchTrig = queryVisible('[data-testid="branch-pill-trigger"]');
+        envTrig = queryVisible('[data-testid="environment-selector-trigger"]');
+        if (projTrig || branchTrig || envTrig) break;
+      }
+    }
+    if (!isStillActive()) return;
+
+    // 1. Sync Project Selector if URL ?project=... did not apply or nativeProjectId was absent
+    if (projTrig && candidateProjectNames.length > 0) {
+      const checkProjectMatched = (trig) => {
+        if (!trig) return false;
+        const selType = String(trig.getAttribute?.('data-project-selection') || '').trim();
+        if (selType === 'standalone' || selType === 'none' || selType === 'magicWorkspace') return false;
+        const trigText = normalizeDraftUiLabel(trig.textContent);
+        if (trigText && candidateProjectNames.includes(trigText)) return true;
+        if (draft.draftPageNativeProjectId && selType === 'project') {
+          try {
+            const curSearch = String(win?.location?.search || '');
+            if (curSearch && new URLSearchParams(curSearch).get('project') === draft.draftPageNativeProjectId) {
+              return true;
+            }
+          } catch {}
+        }
+        return false;
+      };
+
+      // Give URL navigation a moment to settle before opening the project dropdown
+      if (draft.draftPageNativeProjectId && !checkProjectMatched(projTrig)) {
+        for (let i = 0; i < 4; i += 1) {
+          if (!(await waitDraftSyncTick(55, syncToken, targetDraftId))) return;
+          projTrig = queryVisible('[data-testid="project-selector-trigger"]');
+          if (checkProjectMatched(projTrig)) break;
+        }
+      }
+      if (!isStillActive()) return;
+
+      if (projTrig && !checkProjectMatched(projTrig)) {
+        runProgrammaticDraftAction(() => {
+          try { projTrig.click?.(); } catch {}
+        });
+        let items = queryAllExternal('[data-testid="project-selector-item"]');
+        for (let i = 0; i < 4 && items.length === 0; i += 1) {
+          if (!(await waitDraftSyncTick(45, syncToken, targetDraftId))) return;
+          items = queryAllExternal('[data-testid="project-selector-item"]');
+        }
+        if (!isStillActive()) return;
+
+        const matchedItem = items.find((el) => {
+          const nameAttr = normalizeDraftUiLabel(el.getAttribute?.('data-project-name'));
+          if (nameAttr && candidateProjectNames.includes(nameAttr)) return true;
+          const txt = normalizeDraftUiLabel(el.textContent);
+          return Boolean(txt && candidateProjectNames.includes(txt));
+        }) || null;
+
+        if (matchedItem) {
+          runProgrammaticDraftAction(() => {
+            try { matchedItem.click?.(); } catch {}
+          });
+          draft.nativeProjectSynced = true;
+          if (!(await waitDraftSyncTick(70, syncToken, targetDraftId))) return;
+        } else if (items.length > 0 || queryVisible('[data-testid="project-selector-list"]')) {
+          runProgrammaticDraftAction(() => dispatchEscapeToCloseNativeMenu());
+        }
+      } else if (checkProjectMatched(projTrig)) {
+        draft.nativeProjectSynced = true;
+      }
+    }
+
+    if (!isStillActive()) return;
+
+    // 2. Wait briefly for branch-pill-trigger or environment-selector-trigger to appear
+    branchTrig = queryVisible('[data-testid="branch-pill-trigger"]');
+    envTrig = queryVisible('[data-testid="environment-selector-trigger"]');
+    if (!branchTrig && !envTrig && projTrig) {
+      for (let i = 0; i < 8; i += 1) {
+        if (!(await waitDraftSyncTick(60, syncToken, targetDraftId))) return;
+        branchTrig = queryVisible('[data-testid="branch-pill-trigger"]');
+        envTrig = queryVisible('[data-testid="environment-selector-trigger"]');
+        if (branchTrig || envTrig) break;
+      }
+    }
+    if (!isStillActive()) return;
+
+    // 3. Sync Worktree / Environment selector
+    const wantNativeEnvName = normalizeDraftUiLabel(draft.nativeEnvironmentName);
+    const wantLocalSot = !draft.isLinkedWorktree || Boolean(draft.nativeProjectId);
+
+    if (wantNativeEnvName) {
+      if (branchTrig) {
+        const curState = readBranchPillState(branchTrig);
+        if (curState.isReadonly && normalizeDraftUiLabel(curState.envSuffix) === wantNativeEnvName) {
+          draft.nativeWorktreeSynced = true;
+        } else {
+          runProgrammaticDraftAction(() => {
+            try { branchTrig.click?.(); } catch {}
+          });
+          let menuItems = [];
+          for (let i = 0; i < 5; i += 1) {
+            menuItems = queryAllExternal('[role="menuitem"]').filter(
+              (el) => el.getAttribute?.('data-testid') !== 'branch-option'
+            );
+            if (menuItems.length > 0) break;
+            if (!(await waitDraftSyncTick(45, syncToken, targetDraftId))) return;
+          }
+          if (!isStillActive()) return;
+          const hitEnv = menuItems.find((el) => normalizeDraftUiLabel(el.textContent) === wantNativeEnvName)
+            || menuItems.find((el) => normalizeDraftUiLabel(el.textContent).includes(wantNativeEnvName))
+            || null;
+          if (hitEnv) {
+            runProgrammaticDraftAction(() => {
+              try { hitEnv.click?.(); } catch {}
+            });
+            draft.nativeWorktreeSynced = true;
+            if (!(await waitDraftSyncTick(60, syncToken, targetDraftId))) return;
+          } else {
+            runProgrammaticDraftAction(() => dispatchEscapeToCloseNativeMenu());
+          }
+        }
+      } else if (envTrig) {
+        if (normalizeDraftUiLabel(envTrig.textContent) === wantNativeEnvName) {
+          draft.nativeWorktreeSynced = true;
+        } else {
+          runProgrammaticDraftAction(() => {
+            try { envTrig.click?.(); } catch {}
+          });
+          let envMenu = queryVisible('[data-testid="environment-selector-menu"]');
+          for (let i = 0; i < 5 && !envMenu; i += 1) {
+            if (!(await waitDraftSyncTick(45, syncToken, targetDraftId))) return;
+            envMenu = queryVisible('[data-testid="environment-selector-menu"]');
+          }
+          if (!isStillActive()) return;
+          if (envMenu && typeof envMenu.querySelectorAll === 'function') {
+            const items = Array.from(envMenu.querySelectorAll('[role="menuitem"], [role="option"], button') || []);
+            const hitEnv = items.find((el) => normalizeDraftUiLabel(el.textContent) === wantNativeEnvName)
+              || items.find((el) => normalizeDraftUiLabel(el.textContent).includes(wantNativeEnvName))
+              || null;
+            if (hitEnv) {
+              runProgrammaticDraftAction(() => {
+                try { hitEnv.click?.(); } catch {}
+              });
+              draft.nativeWorktreeSynced = true;
+              if (!(await waitDraftSyncTick(60, syncToken, targetDraftId))) return;
+            } else {
+              runProgrammaticDraftAction(() => dispatchEscapeToCloseNativeMenu());
+            }
+          }
+        }
+      }
+    } else if (wantLocalSot) {
+      if (branchTrig) {
+        const curState = readBranchPillState(branchTrig);
+        if (!curState.isReadonly && !curState.envSuffix) {
+          draft.nativeWorktreeSynced = true;
+        } else {
+          runProgrammaticDraftAction(() => {
+            try { branchTrig.click?.(); } catch {}
+          });
+          let checkedCopy = null;
+          let selectedEnvItem = null;
+          for (let i = 0; i < 5; i += 1) {
+            checkedCopy = queryAllExternal('[role="menuitemcheckbox"][aria-checked="true"]')[0] || null;
+            const envItems = queryAllExternal('[role="menuitem"]').filter(
+              (el) => el.getAttribute?.('data-testid') !== 'branch-option'
+            );
+            selectedEnvItem = envItems.find((el) => (
+              el.getAttribute?.('aria-selected') === 'true'
+              || el.getAttribute?.('aria-current') === 'true'
+              || el.hasAttribute?.('data-selected')
+              || (curState.envSuffix && normalizeDraftUiLabel(el.textContent) === normalizeDraftUiLabel(curState.envSuffix))
+            )) || null;
+            if (checkedCopy || selectedEnvItem) break;
+            if (!(await waitDraftSyncTick(45, syncToken, targetDraftId))) return;
+          }
+          if (!isStillActive()) return;
+          const toggleTarget = checkedCopy || selectedEnvItem;
+          if (toggleTarget) {
+            runProgrammaticDraftAction(() => {
+              try { toggleTarget.click?.(); } catch {}
+            });
+            draft.nativeWorktreeSynced = true;
+            if (!(await waitDraftSyncTick(60, syncToken, targetDraftId))) return;
+          }
+          if (queryVisible('[data-testid="branch-option"], [role="menuitemcheckbox"]')) {
+            runProgrammaticDraftAction(() => dispatchEscapeToCloseNativeMenu());
+          }
+        }
+      } else if (envTrig) {
+        const hasWorktreeIcon = Boolean(
+          envTrig.querySelector?.('[data-icon="call_split"], [name="call_split"]')
+          || /worktree|工作树|copy/i.test(String(envTrig.textContent || ''))
+        );
+        if (!hasWorktreeIcon) {
+          draft.nativeWorktreeSynced = true;
+        } else {
+          runProgrammaticDraftAction(() => {
+            try { envTrig.click?.(); } catch {}
+          });
+          let envMenu = queryVisible('[data-testid="environment-selector-menu"]');
+          for (let i = 0; i < 5 && !envMenu; i += 1) {
+            if (!(await waitDraftSyncTick(45, syncToken, targetDraftId))) return;
+            envMenu = queryVisible('[data-testid="environment-selector-menu"]');
+          }
+          if (!isStillActive()) return;
+          if (envMenu && typeof envMenu.querySelector === 'function') {
+            const sotBtn = envMenu.querySelector('[role="menuitem"], button');
+            if (sotBtn) {
+              runProgrammaticDraftAction(() => {
+                try { sotBtn.click?.(); } catch {}
+              });
+              draft.nativeWorktreeSynced = true;
+              if (!(await waitDraftSyncTick(60, syncToken, targetDraftId))) return;
+            } else {
+              runProgrammaticDraftAction(() => dispatchEscapeToCloseNativeMenu());
+            }
+          }
+        }
+      }
+    }
+
+    if (!isStillActive()) return;
+
+    // 4. Verify branch pill matches target branch (read-only check; never trigger destructive git checkout)
+    branchTrig = queryVisible('[data-testid="branch-pill-trigger"]');
+    if (branchTrig) {
+      const finalState = readBranchPillState(branchTrig);
+      if (finalState.branch) {
+        if (draft.branch) {
+          draft.nativeBranchSynced = normalizeDraftUiLabel(finalState.branch) === normalizeDraftUiLabel(draft.branch);
+        } else if (wantLocalSot || draft.nativeWorktreeSynced) {
+          draft.branch = finalState.branch;
+          draft.nativeBranchSynced = true;
+        }
+      }
+    }
+
+    renderDraftTargetBar();
+    render();
+  }
+
   function startDraftSession({
     projectId = null,
     groupId = null,
     groupName = '',
     targetScope = null,
     nativeProjectId = null,
+    parentNativeProjectId = null,
+    nativeEnvironmentId = null,
+    nativeEnvironmentName = null,
     projectName = '',
     worktreeId = null,
     worktreePath = '',
     workspaceUri = '',
     branch = '',
+    isMainWorktree = null,
     isMissing = false,
     isBare = false
   } = {}) {
@@ -4417,6 +5010,7 @@ async function mount(ctx) {
     }
 
     clearComposerGuardTimers();
+    clearDraftSyncTimers();
 
     const cleanWsPath = String(worktreePath || '').trim()
       || (workspaceUri ? normalizePathForCompare(workspaceUri) : '');
@@ -4426,13 +5020,27 @@ async function mount(ctx) {
     const matchedWt = (matchedProj && Array.isArray(matchedProj.worktrees) && (worktreeId || cleanWsPath))
       ? matchedProj.worktrees.find((w) => (worktreeId && w.worktreeId === worktreeId) || (cleanWsPath && normalizePathForCompare(w.path) === normalizePathForCompare(cleanWsPath)))
       : null;
-    const isLinkedWorktreeTarget = Boolean(
-      (matchedWt && !matchedWt.isMain)
-      || (cleanWsPath && matchedProj?.rootPath && normalizePathForCompare(cleanWsPath) !== normalizePathForCompare(matchedProj.rootPath))
-    );
+    const isLinkedWorktreeTarget = isMainWorktree === true
+      ? false
+      : Boolean(
+        (matchedWt && !matchedWt.isMain)
+        || (cleanWsPath && matchedProj?.rootPath && !isSameWorkspacePath(cleanWsPath, matchedProj.rootPath))
+      );
+
+    const resolvedParentNativeProjectId = parentNativeProjectId
+      || matchedWt?.nativeParentProjectId
+      || matchedProj?.nativeProjectId
+      || null;
+    const explicitNonMainNativeId = nativeProjectId && nativeProjectId !== matchedProj?.nativeProjectId
+      ? nativeProjectId
+      : null;
     const resolvedNativeProjectId = isLinkedWorktreeTarget
-      ? (nativeProjectId || matchedWt?.nativeProjectId || null)
+      ? (explicitNonMainNativeId || matchedWt?.nativeProjectId || null)
       : (nativeProjectId || matchedProj?.nativeProjectId || null);
+    const resolvedNativeEnvId = nativeEnvironmentId || matchedWt?.nativeEnvironmentId || null;
+    const resolvedNativeEnvName = nativeEnvironmentName || matchedWt?.nativeEnvironmentName || null;
+    const draftPageNativeProjectId = resolvedNativeProjectId || resolvedParentNativeProjectId || null;
+    const resolvedBranch = String(branch || matchedWt?.branch || (!isLinkedWorktreeTarget ? matchedProj?.branchName : '') || '').trim();
 
     // Preserve ONLY genuine unsent composer drafts when creating a new conversation;
     // never carry over previously submitted message content or stale session history.
@@ -4452,11 +5060,20 @@ async function mount(ctx) {
       groupName: groupName || '',
       targetScope: targetScope || null,
       nativeProjectId: resolvedNativeProjectId,
-      projectName: projectName || groupName || '',
-      worktreeId: worktreeId || null,
+      parentNativeProjectId: resolvedParentNativeProjectId,
+      draftPageNativeProjectId,
+      nativeEnvironmentId: resolvedNativeEnvId,
+      nativeEnvironmentName: resolvedNativeEnvName,
+      nativeProjectName: matchedProj?.nativeProjectName || '',
+      isLinkedWorktree: isLinkedWorktreeTarget,
+      nativeProjectSynced: false,
+      nativeWorktreeSynced: false,
+      nativeBranchSynced: false,
+      projectName: projectName || matchedProj?.name || groupName || '',
+      worktreeId: worktreeId || matchedWt?.worktreeId || null,
       worktreePath: cleanWsPath,
       workspaceUri: cleanWsUri,
-      branch: branch || '',
+      branch: resolvedBranch,
       createdAt: Date.now()
     };
     const currentDraftId = draftSession.draftId;
@@ -4468,15 +5085,21 @@ async function mount(ctx) {
     guidanceBanner = null;
 
     if (groupId) {
+      manualCollapseOverrides.delete(`group:${groupId}`);
       transientExpandedIds.add(`group:${groupId}`);
     }
     if (projectId) {
+      manualCollapseOverrides.delete(`project:${projectId}`);
       transientExpandedIds.add(`project:${projectId}`);
       const proj = orgState.projects.find((p) => p.id === projectId);
-      if (proj?.groupId) transientExpandedIds.add(`group:${proj.groupId}`);
+      if (proj?.groupId) {
+        manualCollapseOverrides.delete(`group:${proj.groupId}`);
+        transientExpandedIds.add(`group:${proj.groupId}`);
+      }
     }
-    if (worktreeId) {
-      transientExpandedIds.add(`worktree:${worktreeId}`);
+    if (draftSession.worktreeId) {
+      manualCollapseOverrides.delete(`worktree:${draftSession.worktreeId}`);
+      transientExpandedIds.add(`worktree:${draftSession.worktreeId}`);
     }
 
     if (!preservedUnsentDraft) {
@@ -4489,8 +5112,8 @@ async function mount(ctx) {
       clearComposerAttachments();
     }
 
-    // Always leave any previously open conversation view so old messages do not linger in the new conversation
-    navigateToNewConversationView();
+    // Always leave any previously open conversation view and navigate with target project param
+    navigateToNewConversationView(draftSession);
 
     const editor = getComposerEditorEl() || editorBefore;
     const afterText = readNormalizedComposerText(editor);
@@ -4533,7 +5156,9 @@ async function mount(ctx) {
     activeNavKey = null;
     syncNavActiveState();
     bindDraftComposerListeners();
+    renderDraftTargetBar();
     render();
+    void syncNativeDraftControls(draftSession);
     return { ok: true, draft: { ...draftSession } };
   }
 
@@ -4760,11 +5385,15 @@ async function mount(ctx) {
     startDraftSession({
       projectId: proj.id,
       nativeProjectId: wt.nativeProjectId || (wt.isMain ? proj.nativeProjectId : null) || null,
+      parentNativeProjectId: wt.nativeParentProjectId || proj.nativeProjectId || null,
+      nativeEnvironmentId: wt.nativeEnvironmentId || null,
+      nativeEnvironmentName: wt.nativeEnvironmentName || null,
       projectName: proj.name || proj.rootPath || proj.id,
       worktreeId: wt.worktreeId,
       worktreePath: wt.path,
       workspaceUri: wt.uri || '',
-      branch: wt.branch || ''
+      branch: wt.branch || '',
+      isMainWorktree: Boolean(wt.isMain)
     });
     backgroundTranscriptBanner = {
       agentSource,
@@ -6492,10 +7121,13 @@ async function mount(ctx) {
     const d = clampDepth(depth);
     const wtWrap = buildEl('div', 'agy-sb-worktree-wrap');
     wtWrap.setAttribute('data-worktree-id', wt.worktreeId);
+    wtWrap.setAttribute('data-depth', String(d));
     const hasDraft = doesDraftMatchWorktree(draftSession, proj, wt);
-    const isExpanded = searchQuery || hasDraft
+    const isExpanded = searchQuery
       ? true
-      : isNodeExpanded('worktree', wt.worktreeId);
+      : (hasDraft && !manualCollapseOverrides.has(`worktree:${wt.worktreeId}`)
+        ? true
+        : isNodeExpanded('worktree', wt.worktreeId));
     const isMissing = wt.status === 'missing' || wt.prunable;
     const isBare = Boolean(wt.bare);
     const isCurrentWindow = Boolean(
@@ -6520,6 +7152,8 @@ async function mount(ctx) {
       row.setAttribute('data-worktree-branch', branchDisplay);
     }
     row.setAttribute('data-depth', String(d));
+    row.setAttribute('data-collapsed', isExpanded ? 'false' : 'true');
+    row.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
     row.setAttribute('data-active', isCurrentWindow ? 'true' : 'false');
     row.setAttribute('data-menu-open', openMenuKey === `wt:${wt.worktreeId}` ? 'true' : 'false');
 
@@ -6670,11 +7304,15 @@ async function mount(ctx) {
         startDraftSession({
           projectId: proj.id,
           nativeProjectId: wt.nativeProjectId || (wt.isMain ? proj.nativeProjectId : null) || null,
+          parentNativeProjectId: wt.nativeParentProjectId || proj.nativeProjectId || null,
+          nativeEnvironmentId: wt.nativeEnvironmentId || null,
+          nativeEnvironmentName: wt.nativeEnvironmentName || null,
           projectName: proj.name || proj.rootPath || proj.id,
           worktreeId: wt.worktreeId,
           worktreePath: wt.path,
           workspaceUri: wt.uri || '',
           branch: branchDisplay,
+          isMainWorktree: Boolean(wt.isMain),
           isMissing,
           isBare
         });
@@ -6711,7 +7349,10 @@ async function mount(ctx) {
     meta.appendChild(rowActions);
     row.appendChild(meta);
 
-    row.addEventListener('click', () => {
+    row.addEventListener('click', (e) => {
+      if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
+        return;
+      }
       openMenuKey = null;
       if (wtRing.state === 'needs_approval' && !isExpanded) {
         void focusApprovalsOrToast();
@@ -6724,7 +7365,7 @@ async function mount(ctx) {
         void openBackgroundWorktree(proj, wt, wtRecord);
         return;
       }
-      void toggleCollapse('worktree', wt.worktreeId);
+      void toggleCollapse('worktree', wt.worktreeId, { currentExpanded: isExpanded });
     });
     row.addEventListener('dragover', (e) => {
       if (dragState?.targetType !== 'session') return;
@@ -6787,11 +7428,15 @@ async function mount(ctx) {
             startDraftSession({
               projectId: proj.id,
               nativeProjectId: wt.nativeProjectId || (wt.isMain ? proj.nativeProjectId : null) || null,
+              parentNativeProjectId: wt.nativeParentProjectId || proj.nativeProjectId || null,
+              nativeEnvironmentId: wt.nativeEnvironmentId || null,
+              nativeEnvironmentName: wt.nativeEnvironmentName || null,
               projectName: proj.name || proj.rootPath || proj.id,
               worktreeId: wt.worktreeId,
               worktreePath: wt.path,
               workspaceUri: wt.uri || '',
               branch: branchDisplay,
+              isMainWorktree: Boolean(wt.isMain),
               isMissing,
               isBare
             });
@@ -7152,29 +7797,40 @@ async function mount(ctx) {
       });
       rowActions.appendChild(pinProjBtn);
 
-      const addBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_PLUS_SVG);
-      addBtn.type = 'button';
-      addBtn.setAttribute('data-action', 'new-project-session');
-      addBtn.setAttribute('title', t('action.newSession'));
-      addBtn.setAttribute('aria-label', t('action.newSession'));
-      addBtn.addEventListener('click', (e) => {
-        e?.stopPropagation?.();
-        const firstReadyWt = visibleWorktrees.length > 0
-          ? visibleWorktrees.find((w) => w.isMain && !w.bare && w.status !== 'missing')
-            || visibleWorktrees.find((w) => !w.bare && w.status !== 'missing')
-          : null;
-        startDraftSession({
-          projectId: proj.id,
-          targetScope: 'repo',
-          nativeProjectId: firstReadyWt?.nativeProjectId || proj.nativeProjectId || null,
-          projectName: proj.name || proj.rootPath || proj.id,
-          worktreeId: firstReadyWt?.worktreeId || null,
-          worktreePath: firstReadyWt?.path || proj.rootPath || '',
-          workspaceUri: firstReadyWt?.uri || proj.uri || '',
-          branch: firstReadyWt?.branch || ''
+      const isMultiWorktreeProj = Boolean(proj.isMultiWorktree && visibleWorktrees.length > 0);
+      if (!isMultiWorktreeProj) {
+        const addBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_PLUS_SVG);
+        addBtn.type = 'button';
+        addBtn.setAttribute('data-action', 'new-project-session');
+        addBtn.setAttribute('title', t('action.newSession'));
+        addBtn.setAttribute('aria-label', t('action.newSession'));
+        addBtn.addEventListener('click', (e) => {
+          e?.stopPropagation?.();
+          const candidateWorktrees = visibleWorktrees.length > 0
+            ? visibleWorktrees
+            : (Array.isArray(proj.worktrees) ? proj.worktrees : []);
+          const firstReadyWt = candidateWorktrees.length > 0
+            ? candidateWorktrees.find((w) => w.isMain && !w.bare && w.status !== 'missing')
+              || candidateWorktrees.find((w) => !w.bare && w.status !== 'missing')
+            : null;
+          const isMainTarget = firstReadyWt ? Boolean(firstReadyWt.isMain) : true;
+          startDraftSession({
+            projectId: proj.id,
+            targetScope: 'repo',
+            nativeProjectId: firstReadyWt?.nativeProjectId || (isMainTarget ? proj.nativeProjectId : null) || null,
+            parentNativeProjectId: firstReadyWt?.nativeParentProjectId || proj.nativeProjectId || null,
+            nativeEnvironmentId: firstReadyWt?.nativeEnvironmentId || null,
+            nativeEnvironmentName: firstReadyWt?.nativeEnvironmentName || null,
+            projectName: proj.name || proj.rootPath || proj.id,
+            worktreeId: firstReadyWt?.worktreeId || null,
+            worktreePath: firstReadyWt?.path || proj.rootPath || '',
+            workspaceUri: firstReadyWt?.uri || proj.uri || '',
+            branch: firstReadyWt?.branch || proj.branchName || '',
+            isMainWorktree: isMainTarget
+          });
         });
-      });
-      rowActions.appendChild(addBtn);
+        rowActions.appendChild(addBtn);
+      }
 
       if (proj.isGitRepo || proj.isMultiWorktree) {
         const addWtBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_WORKTREE_SVG);
@@ -7184,14 +7840,12 @@ async function mount(ctx) {
         addWtBtn.setAttribute('aria-label', t('action.newWorktreeAndSession'));
         addWtBtn.addEventListener('click', (e) => {
           e?.stopPropagation?.();
-          inlineDialog = {
-            kind: 'new-worktree',
+          openNewWorktreeModal({
             projectId: proj.id,
             repoRoot: proj.repoRootPath || proj.rootPath,
             projectName: proj.name || proj.rootPath,
             createAndChat: true
-          };
-          render();
+          });
         });
         rowActions.appendChild(addWtBtn);
       }
@@ -7293,14 +7947,12 @@ async function mount(ctx) {
           onClick: () => {
             openMenuKey = null;
             openSubmenuKey = null;
-            inlineDialog = {
-              kind: 'new-worktree',
+            openNewWorktreeModal({
               projectId: proj.id,
               repoRoot: proj.repoRootPath || proj.rootPath,
               projectName: proj.name || proj.rootPath,
               createAndChat: true
-            };
-            render();
+            });
           }
         }));
       }
@@ -7490,7 +8142,11 @@ async function mount(ctx) {
     gWrap.setAttribute('data-group-id', group.id);
     const groupProjects = allProjects.filter((p) => p.groupId === group.id);
     const hasDraftInGroup = Boolean(draftSession?.projectId && groupProjects.some((p) => p.id === draftSession.projectId));
-    const isExpanded = (searchQuery || hasDraftInGroup) ? true : isNodeExpanded('group', group.id);
+    const isExpanded = searchQuery
+      ? true
+      : (hasDraftInGroup && !manualCollapseOverrides.has(`group:${group.id}`)
+        ? true
+        : isNodeExpanded('group', group.id));
 
     const projectSorter = sortProjectsFn || ((list, orderIds) => sortByOrderIds(list, orderIds, (p) => p.id));
     const normalProjects = projectSorter(
@@ -7502,6 +8158,8 @@ async function mount(ctx) {
     row.setAttribute('data-node-type', 'group');
     row.setAttribute('data-group-id', group.id);
     row.setAttribute('data-depth', '0');
+    row.setAttribute('data-collapsed', isExpanded ? 'false' : 'true');
+    row.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
     row.setAttribute('data-menu-open', openMenuKey === `group:${group.id}` ? 'true' : 'false');
     row.setAttribute('draggable', 'true');
 
@@ -7612,9 +8270,12 @@ async function mount(ctx) {
     meta.appendChild(rowActions);
     row.appendChild(meta);
 
-    row.addEventListener('click', () => {
+    row.addEventListener('click', (e) => {
+      if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
+        return;
+      }
       openMenuKey = null;
-      void toggleCollapse('group', group.id);
+      void toggleCollapse('group', group.id, { currentExpanded: isExpanded });
     });
     gWrap.appendChild(row);
 
@@ -7960,248 +8621,6 @@ async function mount(ctx) {
       return box;
     }
 
-    if (inlineDialog.kind === 'new-worktree') {
-      box.appendChild(buildEl('div', 'agy-sb-dialog-title', t('dialog.newWorktreeTitle', {
-        project: inlineDialog.projectName || ''
-      })));
-      const configuredBase = String(settings.worktreeBasePath || '').trim();
-      let useDefaultPath = Boolean(inlineDialog.useDefaultPath);
-      let pathEditedManually = Boolean(inlineDialog.pathEditedManually);
-      let createAndChat = inlineDialog.createAndChat !== false;
-      let showAdvanced = Boolean(inlineDialog.showAdvanced);
-      let isCreating = Boolean(inlineDialog.creating);
-
-      const branchInput = buildEl('input', 'agy-sb-search');
-      branchInput.setAttribute('data-field', 'worktree-branch');
-      branchInput.placeholder = t('dialog.worktreeBranchPlaceholder');
-      branchInput.value = String(inlineDialog.branch || '');
-
-      const previewEl = buildEl('div', 'agy-sb-preview-path', '');
-      const pathInput = buildEl('input', 'agy-sb-search');
-      pathInput.setAttribute('data-field', 'worktree-path');
-      pathInput.placeholder = t('dialog.worktreePathPlaceholder');
-      if (inlineDialog.path !== undefined) {
-        pathInput.value = String(inlineDialog.path || '');
-      } else if (branchInput.value.trim()) {
-        pathInput.value = computeSuggestedWorktreePath(inlineDialog.repoRoot, branchInput.value.trim(), configuredBase, useDefaultPath);
-      }
-
-      const updatePreview = () => {
-        const target = pathInput.value.trim();
-        if (target) {
-          previewEl.textContent = t('dialog.worktreePreviewPath', { path: target });
-          previewEl.hidden = false;
-        } else {
-          previewEl.hidden = true;
-        }
-      };
-
-      const syncSuggestedPath = () => {
-        if (pathEditedManually) {
-          updatePreview();
-          return;
-        }
-        const br = branchInput.value.trim();
-        pathInput.value = br
-          ? computeSuggestedWorktreePath(inlineDialog.repoRoot, br, configuredBase, useDefaultPath)
-          : '';
-        inlineDialog.path = pathInput.value;
-        updatePreview();
-      };
-      updatePreview();
-
-      branchInput.addEventListener('input', () => {
-        inlineDialog.branch = branchInput.value;
-        inlineDialog.branchAlreadyExists = false;
-        syncSuggestedPath();
-      });
-      pathInput.addEventListener('input', () => {
-        pathEditedManually = true;
-        inlineDialog.pathEditedManually = true;
-        inlineDialog.path = pathInput.value;
-        updatePreview();
-      });
-
-      box.appendChild(branchInput);
-      box.appendChild(previewEl);
-
-      const chatRow = buildEl('label', 'agy-sb-checkbox-row');
-      const chatCb = buildEl('input');
-      chatCb.type = 'checkbox';
-      chatCb.checked = createAndChat;
-      chatCb.setAttribute('data-field', 'worktree-create-and-chat');
-      chatCb.addEventListener('change', () => {
-        createAndChat = Boolean(chatCb.checked);
-        inlineDialog.createAndChat = createAndChat;
-      });
-      chatRow.appendChild(chatCb);
-      chatRow.appendChild(buildEl('span', '', t('dialog.worktreeCreateAndChat')));
-      box.appendChild(chatRow);
-
-      const advToggle = buildEl('button', 'agy-sb-advanced-toggle', `${showAdvanced ? '▾' : '▸'} ${t('dialog.worktreeAdvanced')}`);
-      advToggle.type = 'button';
-      advToggle.setAttribute('data-action', 'toggle-worktree-advanced');
-      const advWrap = buildEl('div', 'agy-sb-advanced-details');
-      advWrap.hidden = !showAdvanced;
-      advToggle.addEventListener('click', () => {
-        showAdvanced = !showAdvanced;
-        inlineDialog.showAdvanced = showAdvanced;
-        advWrap.hidden = !showAdvanced;
-        advToggle.textContent = `${showAdvanced ? '▾' : '▸'} ${t('dialog.worktreeAdvanced')}`;
-      });
-      box.appendChild(advToggle);
-
-      const startPointInput = buildEl('input', 'agy-sb-search');
-      startPointInput.setAttribute('data-field', 'worktree-start-point');
-      startPointInput.placeholder = t('dialog.worktreeStartPointPlaceholder');
-      startPointInput.value = String(inlineDialog.startPoint || '');
-      startPointInput.addEventListener('input', () => {
-        inlineDialog.startPoint = startPointInput.value;
-      });
-      advWrap.appendChild(startPointInput);
-      advWrap.appendChild(pathInput);
-
-      if (configuredBase) {
-        const hintEl = buildEl('div', 'agy-sb-field-hint', t('dialog.worktreeBaseHint', { path: configuredBase }));
-        advWrap.appendChild(hintEl);
-
-        const defaultRow = buildEl('label', 'agy-sb-checkbox-row');
-        const defaultCb = buildEl('input');
-        defaultCb.type = 'checkbox';
-        defaultCb.checked = useDefaultPath;
-        defaultCb.setAttribute('data-field', 'worktree-use-default');
-        defaultCb.addEventListener('change', () => {
-          useDefaultPath = Boolean(defaultCb.checked);
-          inlineDialog.useDefaultPath = useDefaultPath;
-          pathEditedManually = false;
-          inlineDialog.pathEditedManually = false;
-          syncSuggestedPath();
-        });
-        defaultRow.appendChild(defaultCb);
-        defaultRow.appendChild(buildEl('span', '', t('dialog.worktreeUseDefaultPath')));
-        advWrap.appendChild(defaultRow);
-      }
-      box.appendChild(advWrap);
-
-      const errEl = buildEl('div', 'agy-sb-field-error', inlineDialog.errorText || '');
-      if (!inlineDialog.errorText) errEl.hidden = true;
-      box.appendChild(errEl);
-
-      const existingBtn = buildEl('button', 'agy-sb-btn', t('dialog.worktreeUseExistingBranch'));
-      existingBtn.type = 'button';
-      existingBtn.setAttribute('data-action', 'use-existing-branch');
-      existingBtn.hidden = !inlineDialog.branchAlreadyExists;
-      box.appendChild(existingBtn);
-
-      const okBtn = buildEl('button', 'agy-sb-btn', isCreating ? t('dialog.worktreeCreating') : t('action.confirm'));
-      okBtn.type = 'button';
-      okBtn.disabled = isCreating;
-      okBtn.setAttribute('data-action', 'confirm-new-worktree');
-
-      const submitNewWorktree = async (createBranchFlag = true) => {
-        if (isCreating) return;
-        const branch = branchInput.value.trim();
-        const wtPath = pathInput.value.trim();
-        const startPoint = startPointInput.value.trim();
-        inlineDialog.branch = branch;
-        inlineDialog.path = wtPath;
-        inlineDialog.startPoint = startPoint;
-        if (!branch) {
-          const msg = t('error.missingBranchOrPath');
-          inlineDialog.errorText = msg;
-          errEl.textContent = msg;
-          errEl.hidden = false;
-          return;
-        }
-        if (wtPath) {
-          const pathCheck = validateClientWorktreePath(wtPath, { allowEmpty: true });
-          if (!pathCheck.ok) {
-            const msg = translateError(pathCheck.error, 'error.invalidWorktreePath');
-            inlineDialog.errorText = msg;
-            errEl.textContent = msg;
-            errEl.hidden = false;
-            return;
-          }
-        }
-        isCreating = true;
-        inlineDialog.creating = true;
-        okBtn.disabled = true;
-        okBtn.textContent = t('dialog.worktreeCreating');
-        try {
-          const res = await (/** @type {any} */ (ctx.bridge)).post('/worktree/mutate', {
-            root: inlineDialog.repoRoot,
-            action: 'add',
-            branch,
-            path: wtPath,
-            useDefaultPath,
-            useNativeWorktree: !pathEditedManually && !startPoint && createBranchFlag && !useDefaultPath,
-            customPathProvided: Boolean(pathEditedManually),
-            createBranch: createBranchFlag,
-            ...(startPoint ? { startPoint } : {})
-          });
-          if (res?.ok) {
-            const targetWtPath = res.targetPath || wtPath;
-            const projId = inlineDialog.projectId || null;
-            const projName = inlineDialog.projectName || '';
-            inlineDialog = null;
-            await refreshBootstrap({ refreshWorktrees: true });
-            if (createAndChat && targetWtPath) {
-              const matchedProj = (orgState.projects || []).find((p) => p.id === projId)
-                || (orgState.projects || []).find((p) => Array.isArray(p.worktrees) && p.worktrees.some((w) => isSameWorkspacePath(w.path, targetWtPath)));
-              const matchedWt = matchedProj?.worktrees?.find((w) => isSameWorkspacePath(w.path, targetWtPath)) || null;
-              if (matchedProj) {
-                if (!isNodeExpanded('project', matchedProj.id)) {
-                  await toggleCollapse('project', matchedProj.id, { currentExpanded: false });
-                }
-                if (matchedWt && !isNodeExpanded('worktree', matchedWt.worktreeId)) {
-                  await toggleCollapse('worktree', matchedWt.worktreeId, { currentExpanded: false });
-                }
-                startDraftSession({
-                  projectId: matchedProj.id,
-                  nativeProjectId: matchedWt?.nativeProjectId || matchedProj.nativeProjectId || null,
-                  projectName: matchedProj.name || projName,
-                  worktreeId: matchedWt?.worktreeId || null,
-                  worktreePath: matchedWt?.path || targetWtPath,
-                  workspaceUri: matchedWt?.uri || '',
-                  branch: matchedWt?.branch || branch
-                });
-              }
-            }
-          } else {
-            const msg = res?.detail || translateError(res?.error, 'error.worktreeAddFailed');
-            inlineDialog.errorText = msg;
-            inlineDialog.branchAlreadyExists = res?.error === 'GIT_BRANCH_ALREADY_EXISTS';
-            errEl.textContent = msg;
-            errEl.hidden = false;
-            existingBtn.hidden = !inlineDialog.branchAlreadyExists;
-          }
-        } finally {
-          isCreating = false;
-          if (inlineDialog) inlineDialog.creating = false;
-          okBtn.disabled = false;
-          okBtn.textContent = t('action.confirm');
-        }
-      };
-      existingBtn.addEventListener('click', () => void submitNewWorktree(false));
-      const onKey = (e) => {
-        if (e?.key === 'Enter') void submitNewWorktree(true);
-        if (e?.key === 'Escape') { inlineDialog = null; render(); }
-      };
-      branchInput.addEventListener('keydown', onKey);
-      pathInput.addEventListener('keydown', onKey);
-      startPointInput.addEventListener('keydown', onKey);
-
-      const actions = buildEl('div', 'agy-sb-banner-actions');
-      okBtn.addEventListener('click', () => void submitNewWorktree(true));
-      const cancelBtn = buildEl('button', 'agy-sb-btn', t('action.cancel'));
-      cancelBtn.type = 'button';
-      cancelBtn.addEventListener('click', () => { inlineDialog = null; render(); });
-      actions.appendChild(okBtn);
-      actions.appendChild(cancelBtn);
-      box.appendChild(actions);
-      return box;
-    }
-
     if (inlineDialog.kind === 'remove-worktree') {
       box.setAttribute('data-tone', 'warn');
       box.appendChild(buildEl('div', 'agy-sb-banner-text', t('confirm.removeWorktree', { label: inlineDialog.label })));
@@ -8273,7 +8692,7 @@ async function mount(ctx) {
   }
 
   function closeModal({ force = false } = {}) {
-    if (!force && isRemoteJobRunning()) return false;
+    if (!force && (isRemoteJobRunning() || activeModal?.submitting)) return false;
     clearModalJobPoll();
     activeModal = null;
     modalSubmitHandler = null;
@@ -8613,6 +9032,33 @@ async function mount(ctx) {
     renderModal({ autoFocus: true });
   }
 
+  function openNewWorktreeModal({ projectId = null, repoRoot = '', projectName = '', createAndChat = true } = {}) {
+    openMenuKey = null;
+    openSubmenuKey = null;
+    inlineDialog = null;
+    if (showShortcutBadges) {
+      showShortcutBadges = false;
+    }
+    render();
+    activeModal = {
+      kind: 'new-worktree',
+      projectId,
+      repoRoot: String(repoRoot || ''),
+      projectName: String(projectName || ''),
+      branch: '',
+      path: '',
+      startPoint: '',
+      useDefaultPath: false,
+      pathEditedManually: false,
+      createAndChat: createAndChat !== false,
+      showAdvanced: false,
+      branchAlreadyExists: false,
+      submitting: false,
+      errorText: ''
+    };
+    renderModal({ autoFocus: true });
+  }
+
   function openNewProjectModal(initialTab = 'local') {
     openMenuKey = null;
     if (showShortcutBadges) {
@@ -8707,16 +9153,18 @@ async function mount(ctx) {
 
     const header = buildEl('div', 'agy-sb-modal-header');
     const titleWrap = buildEl('div', 'agy-sb-modal-title-wrap');
-    const titleEl = buildEl(
-      'h3',
-      'agy-sb-modal-title',
-      modal.kind === 'new-group' ? t('dialog.newGroupTitle') : t('dialog.newProjectTitle')
-    );
-    const descEl = buildEl(
-      'p',
-      'agy-sb-modal-desc',
-      modal.kind === 'new-group' ? t('dialog.newGroupDesc') : t('dialog.newProjectDesc')
-    );
+    const titleText = modal.kind === 'new-group'
+      ? t('dialog.newGroupTitle')
+      : (modal.kind === 'new-worktree'
+        ? t('dialog.newWorktreeTitle', { project: modal.projectName || '' })
+        : t('dialog.newProjectTitle'));
+    const descText = modal.kind === 'new-group'
+      ? t('dialog.newGroupDesc')
+      : (modal.kind === 'new-worktree'
+        ? t('dialog.newWorktreeDesc')
+        : t('dialog.newProjectDesc'));
+    const titleEl = buildEl('h3', 'agy-sb-modal-title', titleText);
+    const descEl = buildEl('p', 'agy-sb-modal-desc', descText);
     titleWrap.appendChild(titleEl);
     titleWrap.appendChild(descEl);
     header.appendChild(titleWrap);
@@ -8826,6 +9274,297 @@ async function mount(ctx) {
       okBtn.disabled = modal.submitting;
       okBtn.setAttribute('data-action', 'confirm-new-group');
       okBtn.addEventListener('click', () => void submitNewGroup());
+      footer.appendChild(cancelBtn);
+      footer.appendChild(okBtn);
+      dialog.appendChild(footer);
+    } else if (modal.kind === 'new-worktree') {
+      const body = buildEl('div', 'agy-sb-modal-body');
+      const configuredBase = String(settings.worktreeBasePath || '').trim();
+      let useDefaultPath = Boolean(modal.useDefaultPath);
+      let pathEditedManually = Boolean(modal.pathEditedManually);
+      let createAndChat = modal.createAndChat !== false;
+      let showAdvanced = Boolean(modal.showAdvanced);
+
+      const branchField = buildEl('div', 'agy-sb-modal-field');
+      branchField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.worktreeBranchLabel')));
+      const branchInput = buildEl('input', 'agy-sb-modal-input');
+      branchInput.type = 'text';
+      branchInput.setAttribute('data-field', 'worktree-branch');
+      branchInput.placeholder = t('dialog.worktreeBranchPlaceholder');
+      branchInput.value = String(modal.branch || '');
+      branchInput.disabled = Boolean(modal.submitting);
+      bindModalInputKeys(branchInput);
+      branchField.appendChild(branchInput);
+      body.appendChild(branchField);
+      primaryFocusInput = branchInput;
+
+      const previewEl = buildEl('div', 'agy-sb-modal-path-preview', '');
+      previewEl.setAttribute('data-role', 'worktree-target-preview');
+      const pathInput = buildEl('input', 'agy-sb-modal-input');
+      pathInput.type = 'text';
+      pathInput.setAttribute('data-field', 'worktree-path');
+      pathInput.placeholder = t('dialog.worktreePathPlaceholder');
+      pathInput.disabled = Boolean(modal.submitting);
+      if (modal.path) {
+        pathInput.value = String(modal.path);
+      } else if (branchInput.value.trim()) {
+        pathInput.value = computeSuggestedWorktreePath(modal.repoRoot, branchInput.value.trim(), configuredBase, useDefaultPath);
+      }
+      bindModalInputKeys(pathInput);
+
+      const errEl = buildEl('div', 'agy-sb-field-error', modal.errorText || '');
+      errEl.setAttribute('role', 'alert');
+      if (!modal.errorText) errEl.hidden = true;
+
+      const existingBtn = buildEl('button', 'agy-sb-modal-btn', t('dialog.worktreeUseExistingBranch'));
+      existingBtn.type = 'button';
+      existingBtn.setAttribute('data-action', 'use-existing-branch');
+      existingBtn.disabled = Boolean(modal.submitting);
+      existingBtn.hidden = !modal.branchAlreadyExists;
+
+      const updatePreview = () => {
+        const target = pathInput.value.trim();
+        if (target) {
+          previewEl.textContent = t('dialog.worktreePreviewPath', { path: target });
+          previewEl.hidden = false;
+        } else {
+          previewEl.textContent = '';
+          previewEl.hidden = true;
+        }
+      };
+
+      const syncSuggestedPath = () => {
+        if (pathEditedManually) {
+          updatePreview();
+          return;
+        }
+        const br = branchInput.value.trim();
+        pathInput.value = br
+          ? computeSuggestedWorktreePath(modal.repoRoot, br, configuredBase, useDefaultPath)
+          : '';
+        modal.path = pathInput.value;
+        updatePreview();
+      };
+      updatePreview();
+
+      branchInput.addEventListener('input', () => {
+        modal.branch = branchInput.value;
+        modal.branchAlreadyExists = false;
+        existingBtn.hidden = true;
+        if (modal.errorText) {
+          modal.errorText = '';
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+        syncSuggestedPath();
+      });
+      pathInput.addEventListener('input', () => {
+        pathEditedManually = true;
+        modal.pathEditedManually = true;
+        modal.path = pathInput.value;
+        if (modal.errorText) {
+          modal.errorText = '';
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+        updatePreview();
+      });
+
+      body.appendChild(previewEl);
+
+      const chatRow = buildEl('label', 'agy-sb-modal-checkbox');
+      const chatCb = buildEl('input');
+      chatCb.type = 'checkbox';
+      chatCb.checked = createAndChat;
+      chatCb.disabled = Boolean(modal.submitting);
+      chatCb.setAttribute('data-field', 'worktree-create-and-chat');
+      chatCb.addEventListener('change', () => {
+        createAndChat = Boolean(chatCb.checked);
+        modal.createAndChat = createAndChat;
+      });
+      chatRow.appendChild(chatCb);
+      chatRow.appendChild(buildEl('span', '', t('dialog.worktreeCreateAndChat')));
+      body.appendChild(chatRow);
+
+      const advToggle = buildEl('button', 'agy-sb-modal-advanced-toggle', `${showAdvanced ? '▾' : '▸'} ${t('dialog.worktreeAdvanced')}`);
+      advToggle.type = 'button';
+      advToggle.setAttribute('data-action', 'toggle-worktree-advanced');
+      const advWrap = buildEl('div', 'agy-sb-modal-advanced-body');
+      advWrap.hidden = !showAdvanced;
+      advToggle.addEventListener('click', () => {
+        showAdvanced = !showAdvanced;
+        modal.showAdvanced = showAdvanced;
+        advWrap.hidden = !showAdvanced;
+        advToggle.textContent = `${showAdvanced ? '▾' : '▸'} ${t('dialog.worktreeAdvanced')}`;
+      });
+      body.appendChild(advToggle);
+
+      const startPointField = buildEl('div', 'agy-sb-modal-field');
+      const startPointInput = buildEl('input', 'agy-sb-modal-input');
+      startPointInput.type = 'text';
+      startPointInput.setAttribute('data-field', 'worktree-start-point');
+      startPointInput.placeholder = t('dialog.worktreeStartPointPlaceholder');
+      startPointInput.value = String(modal.startPoint || '');
+      startPointInput.disabled = Boolean(modal.submitting);
+      startPointInput.addEventListener('input', () => {
+        modal.startPoint = startPointInput.value;
+      });
+      bindModalInputKeys(startPointInput);
+      startPointField.appendChild(startPointInput);
+      advWrap.appendChild(startPointField);
+
+      const pathField = buildEl('div', 'agy-sb-modal-field');
+      pathField.appendChild(pathInput);
+      advWrap.appendChild(pathField);
+
+      if (configuredBase) {
+        const hintEl = buildEl('div', 'agy-sb-modal-hint', t('dialog.worktreeBaseHint', { path: configuredBase }));
+        advWrap.appendChild(hintEl);
+
+        const defaultRow = buildEl('label', 'agy-sb-modal-checkbox');
+        const defaultCb = buildEl('input');
+        defaultCb.type = 'checkbox';
+        defaultCb.checked = useDefaultPath;
+        defaultCb.disabled = Boolean(modal.submitting);
+        defaultCb.setAttribute('data-field', 'worktree-use-default');
+        defaultCb.addEventListener('change', () => {
+          useDefaultPath = Boolean(defaultCb.checked);
+          modal.useDefaultPath = useDefaultPath;
+          pathEditedManually = false;
+          modal.pathEditedManually = false;
+          syncSuggestedPath();
+        });
+        defaultRow.appendChild(defaultCb);
+        defaultRow.appendChild(buildEl('span', '', t('dialog.worktreeUseDefaultPath')));
+        advWrap.appendChild(defaultRow);
+      }
+      body.appendChild(advWrap);
+      body.appendChild(errEl);
+      dialog.appendChild(body);
+
+      const footer = buildEl('div', 'agy-sb-modal-footer');
+      const cancelBtn = buildEl('button', 'agy-sb-modal-btn', t('action.cancel'));
+      cancelBtn.type = 'button';
+      cancelBtn.disabled = Boolean(modal.submitting);
+      cancelBtn.setAttribute('data-action', 'cancel-modal');
+      cancelBtn.addEventListener('click', () => closeModal());
+
+      const okBtn = buildEl(
+        'button',
+        'agy-sb-modal-btn agy-sb-modal-btn-primary',
+        modal.submitting ? t('dialog.worktreeCreating') : t('action.confirm')
+      );
+      okBtn.type = 'button';
+      okBtn.disabled = Boolean(modal.submitting);
+      okBtn.setAttribute('data-action', 'confirm-new-worktree');
+
+      const setSubmittingUi = (busy) => {
+        modal.submitting = busy;
+        okBtn.disabled = busy;
+        okBtn.textContent = busy ? t('dialog.worktreeCreating') : t('action.confirm');
+        cancelBtn.disabled = busy;
+        closeBtn.disabled = busy;
+        existingBtn.disabled = busy;
+        branchInput.disabled = busy;
+        pathInput.disabled = busy;
+        startPointInput.disabled = busy;
+        chatCb.disabled = busy;
+      };
+
+      const submitNewWorktree = async (createBranchFlag = true) => {
+        if (modal.submitting) return;
+        const branch = branchInput.value.trim();
+        const wtPath = pathInput.value.trim();
+        const startPoint = startPointInput.value.trim();
+        modal.branch = branch;
+        modal.path = wtPath;
+        modal.startPoint = startPoint;
+        if (!branch) {
+          const msg = t('error.missingBranchOrPath');
+          modal.errorText = msg;
+          errEl.textContent = msg;
+          errEl.hidden = false;
+          focusModalInput(branchInput);
+          return;
+        }
+        if (wtPath) {
+          const pathCheck = validateClientWorktreePath(wtPath, { allowEmpty: true });
+          if (!pathCheck.ok) {
+            const msg = translateError(pathCheck.error, 'error.invalidWorktreePath');
+            modal.errorText = msg;
+            errEl.textContent = msg;
+            errEl.hidden = false;
+            return;
+          }
+        }
+        setSubmittingUi(true);
+        try {
+          const res = await (/** @type {any} */ (ctx.bridge)).post('/worktree/mutate', {
+            root: modal.repoRoot,
+            action: 'add',
+            branch,
+            path: wtPath,
+            useDefaultPath,
+            useNativeWorktree: !pathEditedManually && !startPoint && createBranchFlag && !useDefaultPath,
+            customPathProvided: Boolean(pathEditedManually),
+            createBranch: createBranchFlag,
+            ...(startPoint ? { startPoint } : {})
+          });
+          if (res?.ok) {
+            const targetWtPath = res.targetPath || wtPath;
+            const projId = modal.projectId || null;
+            const projName = modal.projectName || '';
+            closeModal({ force: true });
+            await refreshBootstrap({ refreshWorktrees: true });
+            if (createAndChat && targetWtPath) {
+              const matchedProj = (orgState.projects || []).find((p) => p.id === projId)
+                || (orgState.projects || []).find((p) => Array.isArray(p.worktrees) && p.worktrees.some((w) => isSameWorkspacePath(w.path, targetWtPath)));
+              const matchedWt = matchedProj?.worktrees?.find((w) => isSameWorkspacePath(w.path, targetWtPath)) || null;
+              if (matchedProj) {
+                if (!isNodeExpanded('project', matchedProj.id)) {
+                  await toggleCollapse('project', matchedProj.id, { currentExpanded: false });
+                }
+                if (matchedWt && !isNodeExpanded('worktree', matchedWt.worktreeId)) {
+                  await toggleCollapse('worktree', matchedWt.worktreeId, { currentExpanded: false });
+                }
+                startDraftSession({
+                  projectId: matchedProj.id,
+                  nativeProjectId: matchedWt?.nativeProjectId || (matchedWt?.isMain ? matchedProj.nativeProjectId : null) || null,
+                  parentNativeProjectId: matchedWt?.nativeParentProjectId || matchedProj.nativeProjectId || null,
+                  nativeEnvironmentId: matchedWt?.nativeEnvironmentId || null,
+                  nativeEnvironmentName: matchedWt?.nativeEnvironmentName || null,
+                  projectName: matchedProj.name || projName,
+                  worktreeId: matchedWt?.worktreeId || null,
+                  worktreePath: matchedWt?.path || targetWtPath,
+                  workspaceUri: matchedWt?.uri || '',
+                  branch: matchedWt?.branch || branch,
+                  isMainWorktree: Boolean(matchedWt?.isMain)
+                });
+              }
+            }
+          } else {
+            const msg = res?.detail || translateError(res?.error, 'error.worktreeAddFailed');
+            modal.errorText = msg;
+            modal.branchAlreadyExists = res?.error === 'GIT_BRANCH_ALREADY_EXISTS';
+            errEl.textContent = msg;
+            errEl.hidden = false;
+            existingBtn.hidden = !modal.branchAlreadyExists;
+            setSubmittingUi(false);
+          }
+        } catch (err) {
+          const msg = formatRemoteError('WORKTREE_ADD_FAILED', err?.message);
+          modal.errorText = msg;
+          errEl.textContent = msg;
+          errEl.hidden = false;
+          setSubmittingUi(false);
+        }
+      };
+
+      modalSubmitHandler = () => submitNewWorktree(true);
+      existingBtn.addEventListener('click', () => void submitNewWorktree(false));
+      okBtn.addEventListener('click', () => void submitNewWorktree(true));
+
+      footer.appendChild(existingBtn);
       footer.appendChild(cancelBtn);
       footer.appendChild(okBtn);
       dialog.appendChild(footer);
@@ -10403,6 +11142,7 @@ async function mount(ctx) {
           const wtWrap = buildEl('div', 'agy-sb-worktree-wrap');
           wtWrap.setAttribute('data-worktree-id', wt.worktreeId);
           wtWrap.setAttribute('data-project-id', ownerProj.id);
+          wtWrap.setAttribute('data-depth', '1');
           const row = buildEl('div', `agy-sb-row agy-sb-archived-wt-row ${indentClassForDepth(1)}`);
           row.setAttribute('data-node-type', 'archived-worktree');
           row.setAttribute('data-worktree-id', wt.worktreeId);
@@ -10764,6 +11504,7 @@ async function mount(ctx) {
     render();
     if (customizePopoverOpen) syncCustomizePopover();
     if (activeModal) renderModal({ autoFocus: false });
+    if (draftSession) renderDraftTargetBar();
   };
   if (typeof ctx?.state?.subscribe === 'function') {
     const stopHostLocaleSub = ctx.state.subscribe('state:host.locale@1', onLocaleState);
@@ -11295,9 +12036,11 @@ async function mount(ctx) {
       disposed = true;
       closeModal({ force: true });
       clearComposerGuardTimers();
+      clearDraftSyncTimers();
       clearAllArchiveAnimations();
       cancelFooterSyncRaf();
       unbindDraftComposerListeners();
+      removeDraftTargetBar();
       draftSession = null;
       lastSubmittedComposerText = '';
       lastSubmittedAtMs = 0;

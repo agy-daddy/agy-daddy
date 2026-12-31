@@ -47,6 +47,9 @@ const FORBIDDEN_PATH_PATTERNS = Object.freeze([
   /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$/i,
   /(?:^|\/)[^/]*\.(?:pem|key|p12|pfx|jks)$/i,
   /(?:^|\/)notifications-secrets\.json$/i,
+  /(?:^|\/)host-settings\.json$/i,
+  /(?:^|\/)plugins-data\/[^/]+\/settings\.json$/i,
+  /(?:^|\/)telegram-bot-state\.json$/i,
   /^\/(?:private\/)?etc(?:$|\/)/i,
   /^\/(?:proc|sys|dev)(?:$|\/)/i,
   /^[A-Za-z]:\/Windows(?:$|\/)/i
@@ -106,6 +109,8 @@ function isPathInsideRoot(candidatePath, rootPath) {
 
 function resolveSafeOutboxFile(rawPath, {
   allowedRoots = [],
+  allowAnyDir = false,
+  forbiddenPaths = [],
   maxBytes = DEFAULT_MAX_OUTBOX_BYTES,
   homeDir = os.homedir(),
   locale = 'zh-CN'
@@ -126,13 +131,17 @@ function resolveSafeOutboxFile(rawPath, {
     } catch {}
   }
 
-  if (realRoots.length === 0) {
+  if (!allowAnyDir && realRoots.length === 0) {
     return { ok: false, errorCode: 'NO_ALLOWED_ROOT', error: t('sec.noAllowedRoot', {}, locale) };
   }
 
   let candidate = input;
+  if (homeDir && (candidate.startsWith('~/') || candidate.startsWith('~\\'))) {
+    candidate = path.join(homeDir, candidate.slice(2));
+  }
   if (!path.isAbsolute(candidate)) {
-    candidate = path.resolve(realRoots[0], candidate);
+    const baseRoot = realRoots[0] || process.cwd();
+    candidate = path.resolve(baseRoot, candidate);
   }
 
   let realTarget;
@@ -146,9 +155,27 @@ function resolveSafeOutboxFile(rawPath, {
     return { ok: false, errorCode: 'FORBIDDEN_PATH', error: t('sec.forbiddenSymlink', {}, locale) };
   }
 
-  const inside = realRoots.some((root) => isPathInsideRoot(realTarget, root));
-  if (!inside) {
-    return { ok: false, errorCode: 'PATH_OUTSIDE_ALLOWED_ROOTS', error: t('sec.outsideAllowedRoots', {}, locale) };
+  const resolvedForbidden = [];
+  for (const fp of Array.isArray(forbiddenPaths) ? forbiddenPaths : []) {
+    if (typeof fp !== 'string' || !fp.trim()) continue;
+    try {
+      resolvedForbidden.push(fs.realpathSync(fp.trim()));
+    } catch {
+      resolvedForbidden.push(path.resolve(fp.trim()));
+    }
+  }
+  if (resolvedForbidden.some((fp) => {
+    const isWin = process.platform === 'win32';
+    return isWin ? realTarget.toLowerCase() === fp.toLowerCase() : realTarget === fp;
+  })) {
+    return { ok: false, errorCode: 'FORBIDDEN_PATH', error: t('sec.forbiddenSymlink', {}, locale) };
+  }
+
+  if (!allowAnyDir) {
+    const inside = realRoots.some((root) => isPathInsideRoot(realTarget, root));
+    if (!inside) {
+      return { ok: false, errorCode: 'PATH_OUTSIDE_ALLOWED_ROOTS', error: t('sec.outsideAllowedRoots', {}, locale) };
+    }
   }
 
   let stat;

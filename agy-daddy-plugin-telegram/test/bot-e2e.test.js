@@ -27,6 +27,23 @@ const {
 } = require('../src/node');
 const { resolveSafeOutboxFile } = require('../src/security');
 
+function createInMemorySettingsApi(initial = {}) {
+  let values = { ...initial };
+  const listeners = new Set();
+  return {
+    get: () => ({ ...values }),
+    async update(patch = {}) {
+      values = { ...values, ...(patch && typeof patch === 'object' ? patch : {}) };
+      for (const fn of Array.from(listeners)) fn({ ...values });
+      return { ok: true, values: { ...values } };
+    },
+    onChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    }
+  };
+}
+
 function makeTempDir(t, prefix = 'agy-tg-bot-e2e-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -304,10 +321,20 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
   };
 
   const scopedFetch = createScopedNetFetch(manifest.id, trust.granted, null, mockTg.fetchRedirect);
+  const settingsApi = createInMemorySettingsApi({
+    botToken: '',
+    chatId: '',
+    botEnabled: false,
+    allowedChatId: '',
+    allowedUserId: '',
+    outboundFileAttachEnabled: true,
+    allowedOutboxDirs: ''
+  });
   const hostStub = {
     pluginId: manifest.id,
     manifest,
     permissions: trust.granted,
+    settings: settingsApi,
     storage,
     rpc: createScopedRpcClient(manifest.id, trust.granted, rpcTransport),
     notifications: mgr.createScopedApi(manifest.id, { permissions: trust.granted }),
@@ -323,29 +350,27 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
   });
   t.after(() => deactivate());
 
-  // 1. 启用双向 Bot（通过 updateConfig 实时触发 onChannelConfigChange 启动长轮询）
+  // 1. 通过插件设置启用双向 Bot（实时触发 settings.onChange 启动长轮询），通知通道独立控制开关
   mgr.updateConfig({
     enabled: true,
     channels: {
       [`${manifest.id}:telegram`]: {
         enabled: true,
-        config: {
-          botToken,
-          chatId: '999000111',
-          botEnabled: true,
-          allowPairing: true,
-          allowedOutboxDirs: workspaceDir
-        }
+        config: { disableNotification: false }
       }
     }
+  });
+  await settingsApi.update({
+    botToken,
+    chatId: '999000111',
+    botEnabled: true,
+    allowPairing: true,
+    allowedOutboxDirs: workspaceDir
   });
 
   // 注：配置里未填 allowedChatId，但填了 chatId 时会复用 chatId 作为白名单；
   // 为测试首次 /start 配对，我们先清空 chatId（或用未配置 allowedChatId 的方式）
-  mgr.updateConfig({
-    channelId: `${manifest.id}:telegram`,
-    config: { chatId: '' }
-  });
+  await settingsApi.update({ chatId: '' });
 
   await waitUntil(() => getActiveRunner()?.getStatus().running === true);
 
@@ -519,6 +544,59 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
   assert.equal(traversalRes.ok, false);
   const sshRes = resolveSafeOutboxFile(path.join(os.homedir(), '.ssh', 'id_rsa'), { allowedRoots: [workspaceDir] });
   assert.equal(sshRes.ok, false);
+
+  // 插件目录内 settings.json 与状态文件禁止经 /get 或附件回传泄露
+  const pluginSettingsFile = path.join(pluginDataDir, 'settings.json');
+  fs.writeFileSync(pluginSettingsFile, JSON.stringify({ botToken }), 'utf8');
+  const settingsLeakRes = resolveSafeOutboxFile(pluginSettingsFile, {
+    allowedRoots: [pluginDataDir],
+    forbiddenPaths: [pluginSettingsFile]
+  });
+  assert.equal(settingsLeakRes.ok, false);
+  assert.equal(settingsLeakRes.errorCode, 'FORBIDDEN_PATH');
+
+  // 12. allowAnyOutboxDir：默认拦截白名单外目录；开启后允许读取任意普通文件，但仍硬拦截敏感文件/系统路径/宿主配置
+  const blockedOutsideRes = resolveSafeOutboxFile(outsideFile, { allowedRoots: [workspaceDir] });
+  assert.equal(blockedOutsideRes.ok, false);
+  assert.equal(blockedOutsideRes.errorCode, 'PATH_OUTSIDE_ALLOWED_ROOTS');
+
+  const anyDirOkRes = resolveSafeOutboxFile(outsideFile, { allowedRoots: [], allowAnyDir: true });
+  assert.equal(anyDirOkRes.ok, true);
+  assert.equal(anyDirOkRes.filename, path.basename(outsideFile));
+
+  const anyDirEnvRes = resolveSafeOutboxFile(envFile, { allowedRoots: [], allowAnyDir: true });
+  assert.equal(anyDirEnvRes.ok, false);
+  assert.equal(anyDirEnvRes.errorCode, 'FORBIDDEN_PATH');
+
+  const anyDirSettingsRes = resolveSafeOutboxFile(pluginSettingsFile, {
+    allowedRoots: [],
+    allowAnyDir: true,
+    forbiddenPaths: [pluginSettingsFile]
+  });
+  assert.equal(anyDirSettingsRes.ok, false);
+  assert.equal(anyDirSettingsRes.errorCode, 'FORBIDDEN_PATH');
+
+  const fakePluginsDataSettings = path.join(stateDir, 'plugins-data', 'agy-daddy.remote', 'settings.json');
+  fs.mkdirSync(path.dirname(fakePluginsDataSettings), { recursive: true });
+  fs.writeFileSync(fakePluginsDataSettings, '{"accessPin":"1234"}', 'utf8');
+  const anyDirOtherPluginSettingsRes = resolveSafeOutboxFile(fakePluginsDataSettings, { allowedRoots: [], allowAnyDir: true });
+  assert.equal(anyDirOtherPluginSettingsRes.ok, false);
+  assert.equal(anyDirOtherPluginSettingsRes.errorCode, 'FORBIDDEN_PATH');
+
+  const fakeHostSettings = path.join(stateDir, 'host-settings.json');
+  fs.writeFileSync(fakeHostSettings, '{"githubToken":"ghp_secret"}', 'utf8');
+  const anyDirHostSettingsRes = resolveSafeOutboxFile(fakeHostSettings, { allowedRoots: [], allowAnyDir: true });
+  assert.equal(anyDirHostSettingsRes.ok, false);
+  assert.equal(anyDirHostSettingsRes.errorCode, 'FORBIDDEN_PATH');
+
+  // 运行时开启 allowAnyOutboxDir 后，/get 可直接回传工作区外的普通文件
+  const docCountBefore = mockTg.sentRequests.filter((r) => r.method === 'sendDocument').length;
+  await settingsApi.update({ allowAnyOutboxDir: true });
+  mockTg.pushUpdate({
+    update_id: 20,
+    message: { message_id: 20, chat: { id: 10001, type: 'private' }, from: { id: 10001 }, text: `/get ${outsideFile}` }
+  });
+  assert.ok(await waitUntil(() => mockTg.sentRequests.filter((r) => r.method === 'sendDocument').length > docCountBefore));
 });
 
 test('T1 权限门禁与分段器：未授予 rpc:write 时宿主拦截并提示，>4096 代码块分段平衡闭合', async (t) => {
@@ -532,10 +610,12 @@ test('T1 权限门禁与分段器：未授予 rpc:write 时宿主拦截并提示
   assert.equal(trustDefault.granted.includes('rpc:write'), false);
 
   const mgr = new NotificationManager({ stateDir });
+  const settingsApi = createInMemorySettingsApi({ botToken: '', chatId: '', botEnabled: false });
   const hostStub = {
     pluginId: manifest.id,
     manifest,
     permissions: trustDefault.granted,
+    settings: settingsApi,
     storage: new PluginDataStore(manifest.id, { dir: path.join(stateDir, 'pdata') }),
     rpc: createScopedRpcClient(manifest.id, trustDefault.granted, { call: async () => ({}) }),
     notifications: mgr.createScopedApi(manifest.id, { permissions: trustDefault.granted }),
@@ -545,15 +625,7 @@ test('T1 权限门禁与分段器：未授予 rpc:write 时宿主拦截并提示
   await activate(hostStub, { pollTimeoutSec: 0, skipStartupDrain: true });
   t.after(() => deactivate());
 
-  mgr.updateConfig({
-    enabled: true,
-    channels: {
-      [`${manifest.id}:telegram`]: {
-        enabled: true,
-        config: { botToken, chatId: '10001', botEnabled: true }
-      }
-    }
-  });
+  await settingsApi.update({ botToken, chatId: '10001', botEnabled: true });
 
   await waitUntil(() => getActiveRunner()?.getStatus().running === true);
   mockTg.pushUpdate({

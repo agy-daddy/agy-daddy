@@ -13,7 +13,7 @@ const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
   ? path.resolve(process.env.AGY_DADDY_HOST_DIR)
   : path.resolve(PLUGIN_ROOT, '..', 'agy-daddy-host');
 
-const { validateManifest, evaluateTrustPolicy } = require(path.join(HOST_ROOT, 'src', 'contracts', 'manifest-validator'));
+const { validateManifest, validateSettingsSchema, evaluateTrustPolicy } = require(path.join(HOST_ROOT, 'src', 'contracts', 'manifest-validator'));
 const { T1_RESTRICTED_PERMISSIONS } = require(path.join(HOST_ROOT, 'src', 'contracts', 'constants'));
 const { createScopedNetFetch } = require(path.join(HOST_ROOT, 'src', 'core', 'plugin-worker'));
 const { NotificationManager } = require(path.join(HOST_ROOT, 'src', 'core', 'notification-manager'));
@@ -26,11 +26,29 @@ const { MarketplaceSourceService } = require(path.join(HOST_ROOT, 'src', 'core',
 
 const {
   TELEGRAM_API_ORIGIN,
+  buildTelegramChannelSchema,
   formatTelegramMessage,
   sendTelegramNotification,
   activate,
   deactivate
 } = require('../src/node');
+
+function createInMemorySettingsApi(initial = {}) {
+  let values = { ...initial };
+  const listeners = new Set();
+  return {
+    get: () => ({ ...values }),
+    async update(patch = {}) {
+      values = { ...values, ...(patch && typeof patch === 'object' ? patch : {}) };
+      for (const fn of Array.from(listeners)) fn({ ...values });
+      return { ok: true, values: { ...values } };
+    },
+    onChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    }
+  };
+}
 
 function makeTempDir(t, prefix = 'agy-telegram-test-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -97,6 +115,29 @@ test('Telegram 插件清单、T1 最小权限策略、零依赖与紫色主题�
   const mRes = validateManifest(manifest);
   assert.equal(mRes.ok, true, mRes.errors.join('; '));
   assert.equal(manifest.world, 'isolated');
+  assert.equal(manifest.contributes?.settings?.schema, './settings.schema.json');
+
+  // Bot 关联与权限声明在插件 settings.schema.json，通知通道仅保留推送选项
+  const pluginSchema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
+  const sRes = validateSettingsSchema(pluginSchema);
+  assert.equal(sRes.ok, true, sRes.errors.join('; '));
+  const pluginFieldKeys = pluginSchema.fields.map((f) => f.key);
+  assert.deepEqual(pluginFieldKeys, [
+    'botToken',
+    'chatId',
+    'botEnabled',
+    'allowedChatId',
+    'allowedUserId',
+    'outboundFileAttachEnabled',
+    'allowAnyOutboxDir',
+    'allowedOutboxDirs'
+  ]);
+  const tokenField = pluginSchema.fields.find((f) => f.key === 'botToken');
+  assert.equal(tokenField.secret, true);
+  assert.equal(tokenField.writeOnly, true);
+
+  const channelSchema = buildTelegramChannelSchema('zh-CN');
+  assert.deepEqual(channelSchema.fields.map((f) => f.key), ['disableNotification']);
   assert.deepEqual(manifest.permissions, [
     'notifications:channel',
     'net:outbound:api.telegram.org',
@@ -149,10 +190,12 @@ test('Mock Telegram API 端到端：回合结束事件触发 sendMessage，载�
     null,
     createLocalRedirectFetch(mockTg.origin)
   );
+  const settingsApi = createInMemorySettingsApi({ botToken, chatId });
   const hostStub = {
     pluginId: manifest.id,
     manifest,
     permissions: trust.granted,
+    settings: settingsApi,
     notifications: mgr.createScopedApi(manifest.id, { permissions: trust.granted }),
     net: { fetch: scopedFetch }
   };
@@ -169,8 +212,6 @@ test('Mock Telegram API 端到端：回合结束事件触发 sendMessage，载�
       [`${manifest.id}:telegram`]: {
         enabled: true,
         config: {
-          botToken,
-          chatId,
           disableNotification: true
         }
       }
@@ -245,19 +286,98 @@ test('Mock Telegram API 端到端：回合结束事件触发 sendMessage，载�
   assert.equal(mockTg.requests.length, 2);
   assert.match(mockTg.requests[1].json.text, /测试通知 \(test\)/);
 
-  // 确认 Bot Token 仅保存在 secrets 文件，不出现在配置、状态、日志与诊断报告
+  // 确认 Bot Token 不出现在通知配置文件与脱敏状态中
   const cfgRaw = fs.readFileSync(path.join(stateDir, 'notifications.json'), 'utf8');
-  const secRaw = fs.readFileSync(path.join(stateDir, 'notifications-secrets.json'), 'utf8');
   assert.equal(cfgRaw.includes(botToken), false);
-  assert.equal(secRaw.includes(botToken), true);
 
   const stateJson = JSON.stringify(mgr.getSanitizedState());
   assert.equal(stateJson.includes(botToken), false);
-  assert.equal(mgr.getSanitizedState().channels.find((c) => c.id === `${manifest.id}:telegram`).secretState.botToken, true);
 
   // deactivate 注销通道
   await deactivate();
   assert.equal(mgr.listChannels().some((c) => c.id === `${manifest.id}:telegram`), false);
+});
+
+test('旧版通知配置迁移：已保存在 notifications.json/secrets 的 Bot 凭据自动迁入插件设置，清空后不回滚', async (t) => {
+  const stateDir = makeTempDir(t, 'agy-tg-migrate-');
+  const legacyToken = '555666777:LEGACY_MIGRATION_TOKEN_ABC123';
+  const legacyChat = '987654321';
+
+  fs.writeFileSync(path.join(stateDir, 'notifications.json'), JSON.stringify({
+    enabled: true,
+    subscribedEvents: ['turn_completed'],
+    channels: {
+      'community.telegram-notifier:telegram': {
+        enabled: true,
+        config: {
+          chatId: legacyChat,
+          disableNotification: true,
+          allowedUserId: '10001'
+        }
+      }
+    }
+  }), 'utf8');
+  fs.writeFileSync(path.join(stateDir, 'notifications-secrets.json'), JSON.stringify({
+    channels: {
+      'community.telegram-notifier:telegram': {
+        botToken: legacyToken
+      }
+    }
+  }), 'utf8');
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'agy-plugin.json'), 'utf8'));
+  const trust = evaluateTrustPolicy(manifest, 'T1', []);
+  const mgr = new NotificationManager({ stateDir });
+  const settingsApi = createInMemorySettingsApi({ botToken: '', chatId: '', botEnabled: false, allowedUserId: '' });
+  const storageMap = new Map();
+  const storageStub = {
+    readJson(name, fallback) {
+      return { ok: true, data: storageMap.has(name) ? storageMap.get(name) : fallback };
+    },
+    writeJson(name, val) {
+      storageMap.set(name, val);
+      return { ok: true };
+    }
+  };
+
+  const mockTg = await startMockTelegramServer(t);
+  await activate({
+    pluginId: manifest.id,
+    manifest,
+    permissions: trust.granted,
+    settings: settingsApi,
+    storage: storageStub,
+    notifications: mgr.createScopedApi(manifest.id, { permissions: trust.granted }),
+    net: { fetch: createScopedNetFetch(manifest.id, trust.granted, null, createLocalRedirectFetch(mockTg.origin)) }
+  }, { retryDelayMs: 5 });
+  t.after(() => deactivate());
+
+  // 启动后自动迁入插件设置
+  assert.equal(settingsApi.get().botToken, legacyToken);
+  assert.equal(settingsApi.get().chatId, legacyChat);
+  assert.equal(settingsApi.get().allowedUserId, '10001');
+
+  const okRes = await mgr.sendTest(`${manifest.id}:telegram`);
+  assert.equal(okRes.ok, true);
+
+  // 用户在插件设置中主动清空 botToken 后，重启不会从旧版通知凭据中复活
+  await settingsApi.update({ botToken: '' });
+  await deactivate();
+
+  await activate({
+    pluginId: manifest.id,
+    manifest,
+    permissions: trust.granted,
+    settings: settingsApi,
+    storage: storageStub,
+    notifications: mgr.createScopedApi(manifest.id, { permissions: trust.granted }),
+    net: { fetch: createScopedNetFetch(manifest.id, trust.granted, null, createLocalRedirectFetch(mockTg.origin)) }
+  }, { retryDelayMs: 5 });
+
+  assert.equal(settingsApi.get().botToken, '');
+  const failRes = await mgr.sendTest(`${manifest.id}:telegram`);
+  assert.equal(failRes.ok, false);
+  assert.match(failRes.error, /MISSING_CONFIG/);
 });
 
 test('安全性与失败重试：Bot Token 永不泄露到报错/日志/诊断页，4xx 不重试而 5xx 有限重试', async (t) => {
@@ -360,12 +480,23 @@ test('安全性与失败重试：Bot Token 永不泄露到报错/日志/诊断�
     assert.ok(started.port > 0);
     assert.ok(daemon.notificationManager.listChannels().some((c) => c.id === 'community.telegram-notifier:telegram'));
 
+    const updRes = await daemon.updatePluginSettings('community.telegram-notifier', {
+      botToken,
+      chatId
+    });
+    assert.equal(updRes.ok, true);
+    if (process.platform !== 'win32') {
+      const settingsPath = path.join(stateDir, 'plugins-data', 'community.telegram-notifier', 'settings.json');
+      const mode = fs.statSync(settingsPath).mode & 0o777;
+      assert.equal(mode, 0o600);
+    }
+
     await daemon.bridge.invokeHostRoute('/host/notifications/config', {
       enabled: true,
       channels: {
         'community.telegram-notifier:telegram': {
           enabled: true,
-          config: { botToken, chatId }
+          config: { disableNotification: false }
         }
       }
     });

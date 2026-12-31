@@ -38,6 +38,9 @@
     "fs:user-files"
   ],
   "contributes": {
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "notifications.channels": [
       {
         "id": "telegram",

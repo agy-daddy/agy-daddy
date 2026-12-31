@@ -1,0 +1,174 @@
+{
+  "title": {
+    "zh-CN": "Telegram 机器人",
+    "zh-TW": "Telegram 機器人",
+    "en": "Telegram Bot",
+    "ja": "Telegram ボット",
+    "ko": "Telegram 봇",
+    "es": "Bot de Telegram",
+    "pt": "Bot do Telegram",
+    "fr": "Bot Telegram",
+    "ru": "Telegram-бот",
+    "it": "Bot Telegram"
+  },
+  "fields": [
+    {
+      "key": "botToken",
+      "type": "string",
+      "default": "",
+      "secret": true,
+      "writeOnly": true,
+      "group": {
+        "zh-CN": "机器人连接",
+        "en": "Bot Connection"
+      },
+      "label": {
+        "zh-CN": "Bot Token",
+        "en": "Bot Token"
+      },
+      "placeholder": {
+        "zh-CN": "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ",
+        "en": "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ"
+      }
+    },
+    {
+      "key": "chatId",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "机器人连接",
+        "en": "Bot Connection"
+      },
+      "label": {
+        "zh-CN": "默认 Chat ID",
+        "en": "Default Chat ID"
+      },
+      "placeholder": {
+        "zh-CN": "例如 123456789 或 -1001234567890",
+        "en": "e.g. 123456789 or -1001234567890"
+      }
+    },
+    {
+      "key": "botEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "zh-CN": "双向对话与权限",
+        "en": "Two-way Chat & Permissions"
+      },
+      "label": {
+        "zh-CN": "开启双向对话",
+        "en": "Enable two-way chat"
+      },
+      "description": {
+        "zh-CN": "开启后消息将经由 Telegram 传输",
+        "en": "Messages will be sent via Telegram"
+      }
+    },
+    {
+      "key": "allowedChatId",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "双向对话与权限",
+        "en": "Two-way Chat & Permissions"
+      },
+      "label": {
+        "zh-CN": "允许的 Chat ID",
+        "en": "Allowed Chat ID"
+      },
+      "placeholder": {
+        "zh-CN": "留空复用上方 Chat ID",
+        "en": "Leave blank to reuse Chat ID"
+      },
+      "visibleWhen": {
+        "key": "botEnabled",
+        "equals": true
+      }
+    },
+    {
+      "key": "allowedUserId",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "双向对话与权限",
+        "en": "Two-way Chat & Permissions"
+      },
+      "label": {
+        "zh-CN": "允许的用户 ID",
+        "en": "Allowed User ID"
+      },
+      "placeholder": {
+        "zh-CN": "数字 User ID（可选）",
+        "en": "Numeric User ID (optional)"
+      },
+      "visibleWhen": {
+        "key": "botEnabled",
+        "equals": true
+      }
+    },
+    {
+      "key": "outboundFileAttachEnabled",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "双向对话与权限",
+        "en": "Two-way Chat & Permissions"
+      },
+      "label": {
+        "zh-CN": "允许收发文件与图片",
+        "en": "Allow files & images"
+      },
+      "visibleWhen": {
+        "key": "botEnabled",
+        "equals": true
+      }
+    },
+    {
+      "key": "allowAnyOutboxDir",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "zh-CN": "双向对话与权限",
+        "en": "Two-way Chat & Permissions"
+      },
+      "label": {
+        "zh-CN": "允许读取任意目录",
+        "en": "Allow any directory"
+      },
+      "description": {
+        "zh-CN": "开启后可读取本机任意目录文件（仍拦截敏感密钥与系统目录）",
+        "en": "Allow reading files from any local directory (sensitive secrets & system paths remain blocked)"
+      },
+      "visibleWhen": {
+        "key": "botEnabled",
+        "equals": true
+      }
+    },
+    {
+      "key": "allowedOutboxDirs",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "双向对话与权限",
+        "en": "Two-way Chat & Permissions"
+      },
+      "label": {
+        "zh-CN": "允许读取目录",
+        "en": "Allowed folders"
+      },
+      "description": {
+        "zh-CN": "留空仅限插件数据目录；开启「允许读取任意目录」时忽略，多个用逗号分隔",
+        "en": "Blank restricts to plugin data dir; ignored when \"Allow any directory\" is on (comma-separated)"
+      },
+      "placeholder": {
+        "zh-CN": "/Users/you/projects/app",
+        "en": "/Users/you/projects/app"
+      },
+      "visibleWhen": {
+        "key": "botEnabled",
+        "equals": true
+      }
+    }
+  ]
+}

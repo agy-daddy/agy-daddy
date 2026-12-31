@@ -32,61 +32,10 @@ function buildTelegramChannelSchema(locale = 'zh-CN') {
   return {
     fields: [
       {
-        key: 'botToken',
-        type: 'string',
-        label: 'Bot Token',
-        secret: true,
-        writeOnly: true,
-        required: true,
-        placeholder: t('schema.botToken.placeholder', locale)
-      },
-      {
-        key: 'chatId',
-        type: 'string',
-        label: 'Chat ID',
-        required: true,
-        placeholder: t('schema.chatId.placeholder', locale)
-      },
-      {
         key: 'disableNotification',
         type: 'boolean',
         label: t('schema.disableNotification.label', locale),
         default: false
-      },
-      {
-        key: 'botEnabled',
-        type: 'boolean',
-        label: t('schema.botEnabled.label', locale),
-        default: false,
-        description: t('schema.botEnabled.description', locale)
-      },
-      {
-        key: 'allowedChatId',
-        type: 'string',
-        label: t('schema.allowedChatId.label', locale),
-        placeholder: t('schema.allowedChatId.placeholder', locale),
-        visibleWhen: { key: 'botEnabled', equals: true }
-      },
-      {
-        key: 'allowedUserId',
-        type: 'string',
-        label: t('schema.allowedUserId.label', locale),
-        placeholder: t('schema.allowedUserId.placeholder', locale),
-        visibleWhen: { key: 'botEnabled', equals: true }
-      },
-      {
-        key: 'outboundFileAttachEnabled',
-        type: 'boolean',
-        label: t('schema.outboundFileAttachEnabled.label', locale),
-        default: true,
-        visibleWhen: { key: 'botEnabled', equals: true }
-      },
-      {
-        key: 'allowedOutboxDirs',
-        type: 'string',
-        label: t('schema.allowedOutboxDirs.label', locale),
-        placeholder: t('schema.allowedOutboxDirs.placeholder', locale),
-        visibleWhen: { key: 'botEnabled', equals: true }
       }
     ]
   };
@@ -94,9 +43,79 @@ function buildTelegramChannelSchema(locale = 'zh-CN') {
 
 const TELEGRAM_CHANNEL_SCHEMA = Object.freeze(buildTelegramChannelSchema('zh-CN'));
 
+const BOT_CONFIG_KEYS = Object.freeze([
+  'botToken',
+  'chatId',
+  'botEnabled',
+  'allowedChatId',
+  'allowedUserId',
+  'allowPairing',
+  'streamingEnabled',
+  'outboundFileAttachEnabled',
+  'allowAnyOutboxDir',
+  'allowedOutboxDirs',
+  'maxInboundFileMb',
+  'remoteBaseUrl'
+]);
+
+const MIGRATABLE_BOT_KEYS = Object.freeze([
+  'botToken',
+  'chatId',
+  'botEnabled',
+  'allowedChatId',
+  'allowedUserId',
+  'outboundFileAttachEnabled',
+  'allowedOutboxDirs'
+]);
+
+const LEGACY_MIGRATION_STATE_FILE = 'telegram-bot-state.json';
+
+function hasBotConfig(cfg) {
+  if (!cfg || typeof cfg !== 'object') return false;
+  return Boolean(
+    String(cfg.botToken ?? '').trim()
+    || String(cfg.chatId ?? '').trim()
+    || cfg.botEnabled === true
+    || String(cfg.allowedChatId ?? '').trim()
+    || String(cfg.allowedUserId ?? '').trim()
+    || cfg.allowAnyOutboxDir === true
+    || String(cfg.allowedOutboxDirs ?? '').trim()
+  );
+}
+
+function mergeTelegramConfig(pluginSettings, channelConfig, { pluginAuthoritative = false } = {}) {
+  const chCfg = channelConfig && typeof channelConfig === 'object' ? channelConfig : {};
+  if (!pluginSettings || typeof pluginSettings !== 'object') {
+    return { ...chCfg };
+  }
+  const useLegacyFallback = !pluginAuthoritative && !hasBotConfig(pluginSettings) && hasBotConfig(chCfg);
+  if (useLegacyFallback) {
+    return { ...pluginSettings, ...chCfg };
+  }
+  const merged = { ...chCfg };
+  for (const [key, val] of Object.entries(pluginSettings)) {
+    if (key === 'disableNotification' && chCfg.disableNotification !== undefined) {
+      continue;
+    }
+    if (val !== undefined) {
+      merged[key] = val;
+    }
+  }
+  for (const key of BOT_CONFIG_KEYS) {
+    if (pluginSettings[key] !== undefined) {
+      merged[key] = pluginSettings[key];
+    }
+  }
+  if (chCfg.disableNotification !== undefined) {
+    merged.disableNotification = chCfg.disableNotification;
+  }
+  return merged;
+}
+
 let activeHandle = null;
 let activeRunner = null;
 let activeConfigUnsub = null;
+let activeSettingsUnsub = null;
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -232,12 +251,16 @@ async function sendTelegramNotification(event, ctx = {}, options = {}) {
 
 function createTelegramChannelDefinition(options = {}) {
   const locale = typeof options.getLocale === 'function' ? options.getLocale() : (options.locale || 'zh-CN');
+  const resolveConfig = typeof options.resolveConfig === 'function' ? options.resolveConfig : null;
   return {
     id: 'telegram',
     displayName: t('channel.displayName', {}, locale),
     description: t('channel.description', {}, locale),
     configSchema: buildTelegramChannelSchema(locale),
-    send: (event, ctx) => sendTelegramNotification(event, ctx, options)
+    send: (event, ctx) => {
+      const effectiveConfig = resolveConfig ? resolveConfig(ctx?.config || {}) : (ctx?.config || {});
+      return sendTelegramNotification(event, { ...ctx, config: effectiveConfig }, options);
+    }
   };
 }
 
@@ -250,11 +273,63 @@ async function activate(host, options = {}) {
 
   await deactivate();
 
+  const hasPluginSettingsApi = Boolean(host?.settings && typeof host.settings.get === 'function');
+  let latestPluginSettings = hasPluginSettingsApi ? (host.settings.get() || {}) : null;
+  let latestChannelSnap = null;
+  let pluginAuthoritative = false;
+
+  const readMigrationMarker = () => {
+    if (!host?.storage || typeof host.storage.readJson !== 'function') return false;
+    try {
+      const res = host.storage.readJson(LEGACY_MIGRATION_STATE_FILE, {});
+      return Boolean(res?.ok && res?.data?.migratedLegacyConfig === true);
+    } catch {
+      return false;
+    }
+  };
+
+  const writeMigrationMarker = () => {
+    if (!host?.storage || typeof host.storage.writeJson !== 'function') return;
+    try {
+      const cur = typeof host.storage.readJson === 'function'
+        ? (host.storage.readJson(LEGACY_MIGRATION_STATE_FILE, {})?.data || {})
+        : {};
+      host.storage.writeJson(LEGACY_MIGRATION_STATE_FILE, {
+        ...(cur && typeof cur === 'object' ? cur : {}),
+        migratedLegacyConfig: true
+      });
+    } catch {}
+  };
+
+  if (hasPluginSettingsApi && (hasBotConfig(latestPluginSettings) || readMigrationMarker())) {
+    pluginAuthoritative = true;
+  }
+
+  const getEffectiveConfig = (overrideChannelConfig = null) => {
+    const pluginCfg = hasPluginSettingsApi
+      ? (host.settings.get() || latestPluginSettings || {})
+      : latestPluginSettings;
+    const chCfg = overrideChannelConfig && typeof overrideChannelConfig === 'object'
+      ? overrideChannelConfig
+      : (latestChannelSnap?.config && typeof latestChannelSnap.config === 'object' ? latestChannelSnap.config : {});
+    return mergeTelegramConfig(pluginCfg, chCfg, { pluginAuthoritative });
+  };
+
+  const applyEffectiveRunnerConfig = async () => {
+    if (!activeRunner) return;
+    const merged = getEffectiveConfig();
+    if (latestChannelSnap && typeof latestChannelSnap.enabled === 'boolean') {
+      merged.enabled = latestChannelSnap.enabled;
+    }
+    await activeRunner.applyConfig(merged);
+  };
+
   const fetchImpl = options.fetch || (host?.net?.fetch ? (url, init) => host.net.fetch(url, init) : globalThis.fetch);
   const channelDef = createTelegramChannelDefinition({
     ...options,
     getLocale,
-    fetch: fetchImpl
+    fetch: fetchImpl,
+    resolveConfig: (channelCfg) => getEffectiveConfig(channelCfg)
   });
 
   activeHandle = await host.notifications.registerChannel(/** @type {any} */ (channelDef));
@@ -272,17 +347,61 @@ async function activate(host, options = {}) {
 
   if (typeof host.notifications.getChannelConfig === 'function') {
     try {
-      const snap = await host.notifications.getChannelConfig('telegram');
-      await activeRunner.applyConfig(snap);
+      latestChannelSnap = await host.notifications.getChannelConfig('telegram');
+    } catch {}
+  }
+
+  const legacyChannelCfg = latestChannelSnap?.config && typeof latestChannelSnap.config === 'object'
+    ? latestChannelSnap.config
+    : {};
+
+  if (
+    hasPluginSettingsApi
+    && !pluginAuthoritative
+    && !hasBotConfig(latestPluginSettings)
+    && hasBotConfig(legacyChannelCfg)
+    && typeof host.settings.update === 'function'
+  ) {
+    const migrated = {};
+    for (const key of MIGRATABLE_BOT_KEYS) {
+      const val = legacyChannelCfg[key];
+      if (val !== undefined && val !== '') {
+        migrated[key] = val;
+      }
+    }
+    if (Object.keys(migrated).length > 0) {
+      try {
+        const upd = await host.settings.update(migrated);
+        latestPluginSettings = upd?.values && typeof upd.values === 'object'
+          ? { ...upd.values }
+          : { ...(latestPluginSettings || {}), ...migrated };
+        pluginAuthoritative = true;
+        writeMigrationMarker();
+      } catch {}
+    }
+  }
+
+  await applyEffectiveRunnerConfig();
+
+  if (hasPluginSettingsApi && typeof host.settings.onChange === 'function') {
+    try {
+      const unsubSettings = host.settings.onChange((nextValues) => {
+        if (nextValues && typeof nextValues === 'object') {
+          latestPluginSettings = { ...nextValues };
+        }
+        pluginAuthoritative = true;
+        writeMigrationMarker();
+        void applyEffectiveRunnerConfig();
+      });
+      activeSettingsUnsub = typeof unsubSettings === 'function' ? unsubSettings : null;
     } catch {}
   }
 
   if (typeof host.notifications.onChannelConfigChange === 'function') {
     try {
       const unsub = await host.notifications.onChannelConfigChange('telegram', (snap) => {
-        if (activeRunner) {
-          void activeRunner.applyConfig(snap);
-        }
+        latestChannelSnap = snap;
+        void applyEffectiveRunnerConfig();
       });
       activeConfigUnsub = typeof unsub === 'function' ? unsub : null;
     } catch {}
@@ -292,6 +411,10 @@ async function activate(host, options = {}) {
 }
 
 async function deactivate() {
+  if (typeof activeSettingsUnsub === 'function') {
+    try { activeSettingsUnsub(); } catch {}
+    activeSettingsUnsub = null;
+  }
   if (typeof activeConfigUnsub === 'function') {
     try { activeConfigUnsub(); } catch {}
     activeConfigUnsub = null;
@@ -310,6 +433,7 @@ module.exports = {
   TELEGRAM_API_ORIGIN,
   TELEGRAM_CHANNEL_SCHEMA,
   buildTelegramChannelSchema,
+  mergeTelegramConfig,
   EVENT_TYPE_LABELS,
   getEventTypeLabels,
   isRetryableStatus,

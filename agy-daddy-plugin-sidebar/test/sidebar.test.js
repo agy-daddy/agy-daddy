@@ -1731,9 +1731,15 @@ test('worktree Git branch pill & draft-first new conversation lifecycle', async 
     assert.ok(branches.includes('main'), 'Main worktree must explicitly show main branch');
     assert.ok(branches.includes('feat/alpha'), 'Linked worktree must explicitly show feat/alpha branch');
 
-    // 1. Clicking '+' on project enters draft state with 0 StartCascade calls; dismiss clears it
-    const projAddBtn = sr.querySelector('[data-node-type="project"] button[data-action="new-project-session"]');
-    projAddBtn.click();
+    // 1. Multi-worktree project row omits '+' (new-project-session); clicking '+' on main worktree enters draft state with 0 StartCascade calls; dismiss clears it
+    assert.equal(
+      sr.querySelector('[data-node-type="project"] button[data-action="new-project-session"]'),
+      null,
+      'Multi-worktree project header row must not render new-project-session button'
+    );
+    const mainWtRow = Array.from(wtRows).find((r) => r.getAttribute('data-worktree-branch') === 'main');
+    assert.ok(mainWtRow, 'Main worktree row must exist');
+    mainWtRow.querySelector('button[data-action="new-worktree-session"]').click();
     const draft1 = await waitFor(() => sr.querySelector('[data-node-type="session"][data-draft="true"]'));
     assert.ok(draft1);
     assert.equal(startCascadeCalls.length, 0);
@@ -3959,8 +3965,15 @@ test('native sync, native project creation, draft image preservation, and native
       'Project menu top 4 actions must match native menu order (Fig 2)'
     );
 
-    // 5. Creating a new session under project binds nativeProjectId via CreateConversation AND preserves composer image attachments (even image-only!)
-    sr.querySelector('.agy-sb-project-wrap[data-multi-worktree="true"] [data-node-type="project"] button[data-action="new-project-session"]').click();
+    // 5. Multi-worktree project header omits '+', while creating a new session under main worktree binds nativeProjectId via CreateConversation AND preserves composer image attachments (even image-only!)
+    assert.equal(
+      sr.querySelector('.agy-sb-project-wrap[data-multi-worktree="true"] [data-node-type="project"] button[data-action="new-project-session"]'),
+      null,
+      'Multi-worktree project header row must not expose new-project-session'
+    );
+    const mainWtNewBtn = sr.querySelector('.agy-sb-project-wrap[data-multi-worktree="true"] [data-node-type="worktree"] button[data-action="new-worktree-session"]');
+    assert.ok(mainWtNewBtn, 'Main worktree row must expose new-worktree-session');
+    mainWtNewBtn.click();
     await waitFor(() => sr.querySelector('[data-draft="true"]'));
     editorEl.textContent = ''; // Image-only submission must succeed with DOM previewImg!
     sendBtnEl.click();
@@ -8098,5 +8111,398 @@ test('AGYD-248: sidebar Meta shortcut badges sync with chat-nav enableCmdHoldCon
     if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
     else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
     await harnessSolo.cleanup();
+  }
+});
+
+test('draft page syncs target project (?project=uuid & selector), native worktree environment, main SOT reset, external worktree target bar & StartCascade projectEnvConfig', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-draft-sync-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+    const nativeEnvWtRaw = path.join(tempRepos, 'native-env-wt');
+    execFileSync('git', ['-C', mainRepo, 'worktree', 'add', '-b', 'feat/native-env', nativeEnvWtRaw], { stdio: 'pipe' });
+    const nativeEnvWt = realPath(nativeEnvWtRaw);
+
+    const mainUri = url.pathToFileURL(mainRepo).href;
+    const linkedUri = url.pathToFileURL(linkedWt).href;
+    const nativeEnvUri = url.pathToFileURL(nativeEnvWt).href;
+    const mainProjectUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const nativeEnvId = 'env-native-1';
+    const nativeEnvName = 'native-env-wt';
+
+    const { doc, aside } = seedSidebarDocument([]);
+    const composerRoot = doc.querySelector('.surface-composer');
+    const editorEl = doc.querySelector('[data-lexical-editor="true"]');
+    const sendBtnEl = doc.querySelector('[data-testid="input-send-button"]');
+
+    // Mock Antigravity draft page toolbar (project-selector-trigger + branch-pill-trigger)
+    const toolbar = createMockElement('div', doc);
+    toolbar.setAttribute('data-testid', 'input-box-bottom-toolbar');
+    const projTrig = createMockElement('button', doc);
+    projTrig.setAttribute('data-testid', 'project-selector-trigger');
+    projTrig.setAttribute('data-project-selection', 'standalone');
+    projTrig.textContent = '无项目';
+    toolbar.appendChild(projTrig);
+
+    const branchTrig = createMockElement('button', doc);
+    branchTrig.setAttribute('data-testid', 'branch-pill-trigger');
+    const branchLabel = createMockElement('span', doc);
+    branchLabel.setAttribute('data-testid', 'branch-pill-label');
+    branchLabel.textContent = 'main';
+    const envSuffixSpan = createMockElement('span', doc);
+    envSuffixSpan.textContent = '· 新工作树';
+    branchTrig.appendChild(branchLabel);
+    branchTrig.appendChild(envSuffixSpan);
+    toolbar.appendChild(branchTrig);
+    composerRoot.appendChild(toolbar);
+
+    let activePopup = null;
+    const closePopup = () => {
+      if (activePopup) {
+        activePopup.remove();
+        activePopup = null;
+      }
+    };
+    let copyChecked = true;
+    let selectedNativeEnv = null;
+
+    branchTrig.addEventListener('click', () => {
+      closePopup();
+      const popup = createMockElement('div', doc);
+      popup.setAttribute('role', 'menu');
+      const brOpt = createMockElement('div', doc);
+      brOpt.setAttribute('data-testid', 'branch-option');
+      brOpt.setAttribute('role', 'menuitem');
+      brOpt.textContent = 'main';
+      popup.appendChild(brOpt);
+
+      const copySwitch = createMockElement('div', doc);
+      copySwitch.setAttribute('role', 'menuitemcheckbox');
+      copySwitch.setAttribute('aria-checked', copyChecked ? 'true' : 'false');
+      copySwitch.textContent = '在新工作树中工作';
+      copySwitch.addEventListener('click', () => {
+        copyChecked = !copyChecked;
+        selectedNativeEnv = null;
+        copySwitch.setAttribute('aria-checked', copyChecked ? 'true' : 'false');
+        branchTrig.removeAttribute('data-branch-readonly');
+        envSuffixSpan.textContent = copyChecked ? '· 新工作树' : '';
+        closePopup();
+      });
+      popup.appendChild(copySwitch);
+
+      const envItem = createMockElement('div', doc);
+      envItem.setAttribute('role', 'menuitem');
+      envItem.textContent = nativeEnvName;
+      if (selectedNativeEnv === nativeEnvId) {
+        envItem.setAttribute('aria-selected', 'true');
+      }
+      envItem.addEventListener('click', () => {
+        if (selectedNativeEnv === nativeEnvId) {
+          selectedNativeEnv = null;
+          copyChecked = false;
+          branchTrig.removeAttribute('data-branch-readonly');
+          branchLabel.textContent = 'main';
+          envSuffixSpan.textContent = '';
+        } else {
+          selectedNativeEnv = nativeEnvId;
+          copyChecked = false;
+          branchTrig.setAttribute('data-branch-readonly', 'true');
+          branchLabel.textContent = 'feat/native-env';
+          envSuffixSpan.textContent = `· ${nativeEnvName}`;
+        }
+        closePopup();
+      });
+      popup.appendChild(envItem);
+
+      doc.body.appendChild(popup);
+      activePopup = popup;
+    });
+
+    const rpcCalls = [];
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method, params) => {
+        rpcCalls.push({ method, params });
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'ses-seed-1': {
+                summary: 'Seed Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-01T10:00:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              }
+            }
+          };
+        }
+        if (method === 'ListProjects') {
+          return { projectIds: [mainProjectUuid] };
+        }
+        if (method === 'ReadProjects') {
+          return {
+            projects: [{
+              id: mainProjectUuid,
+              name: path.basename(mainRepo),
+              projectResources: {
+                resources: [{ type: { case: 'gitFolder', value: { folderUri: mainUri } } }]
+              },
+              environments: {
+                environments: [{
+                  id: nativeEnvId,
+                  name: nativeEnvName,
+                  resources: {
+                    resources: [{ type: { case: 'folderUri', value: nativeEnvUri } }]
+                  }
+                }]
+              }
+            }]
+          };
+        }
+        if (method === 'StartCascade') {
+          return { cascadeId: `cascade-sync-${rpcCalls.length}` };
+        }
+        if (method === 'SendUserCascadeMessage') {
+          return { ok: true };
+        }
+        return { ok: true };
+      }
+    });
+
+    const pushedUrls = [];
+    let curPathAndSearch = '/c/11111111-1111-4111-8111-111111111111';
+    harness.mockMainWin.location = {
+      get href() { return `http://localhost:3000${curPathAndSearch}`; },
+      get pathname() { return curPathAndSearch.split('?')[0]; },
+      get search() {
+        const q = curPathAndSearch.indexOf('?');
+        return q >= 0 ? curPathAndSearch.slice(q) : '';
+      },
+      origin: 'http://localhost:3000'
+    };
+    harness.mockMainWin.history = {
+      pushState(_st, _title, nextUrl) {
+        curPathAndSearch = String(nextUrl || '');
+        pushedUrls.push(curPathAndSearch);
+        if (curPathAndSearch.includes(`project=${mainProjectUuid}`)) {
+          projTrig.setAttribute('data-project-selection', 'project');
+          projTrig.textContent = path.basename(mainRepo);
+        }
+      }
+    };
+
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    await waitFor(() => sr.querySelectorAll('[data-node-type="worktree"]').length >= 3);
+
+    // 1. Click "+" on Main worktree -> navigates to /?project=<uuid>, clears stale "新工作树" copy switch back to SOT, and shows target bar
+    const mainWtRow = Array.from(sr.querySelectorAll('[data-node-type="worktree"]')).find((el) => el.querySelector('.agy-sb-wt-home-icon'));
+    assert.ok(mainWtRow, 'Main worktree row must render');
+    mainWtRow.querySelector('button[data-action="new-worktree-session"]').click();
+
+    await waitFor(() => pushedUrls.includes(`/?project=${mainProjectUuid}`));
+    await waitFor(() => copyChecked === false && envSuffixSpan.textContent === '');
+    const draftBarHost1 = await waitFor(() => doc.querySelector('#agy-sidebar-draft-target-root'));
+    const barSr1 = draftBarHost1.shadowRoot;
+    assert.ok(barSr1.querySelector('[data-chip="project"]').textContent.includes(path.basename(mainRepo)));
+    assert.ok(barSr1.querySelector('[data-chip="branch"]').textContent.includes('main'));
+
+    // 2. Click "+" on Native Antigravity Worktree Environment -> navigates to /?project=<uuid>, selects native env in branch-pill menu, and submits with projectEnvConfig.environmentId
+    const nativeEnvRow = Array.from(sr.querySelectorAll('[data-node-type="worktree"]')).find((el) => String(el.getAttribute('data-worktree-branch') || '').includes('feat/native-env'));
+    assert.ok(nativeEnvRow, 'Native env worktree row must render');
+    nativeEnvRow.querySelector('button[data-action="new-worktree-session"]').click();
+
+    await waitFor(() => selectedNativeEnv === nativeEnvId);
+    assert.equal(branchTrig.getAttribute('data-branch-readonly'), 'true');
+    assert.equal(branchLabel.textContent, 'feat/native-env');
+    assert.ok(envSuffixSpan.textContent.includes(nativeEnvName));
+    const barSr2 = doc.querySelector('#agy-sidebar-draft-target-root').shadowRoot;
+    assert.ok(barSr2.querySelector('[data-chip="worktree"]').textContent.includes(nativeEnvName));
+    assert.ok(barSr2.querySelector('[data-chip="branch"]').textContent.includes('feat/native-env'));
+
+    editorEl.textContent = 'hello native env';
+    sendBtnEl.click();
+    await waitFor(() => rpcCalls.some((c) => c.method === 'StartCascade' && c.params?.projectEnvConfig?.environmentId === nativeEnvId));
+    const envCascadeCall = rpcCalls.find((c) => c.method === 'StartCascade' && c.params?.projectEnvConfig?.environmentId === nativeEnvId);
+    assert.equal(envCascadeCall.params.projectEnvConfig.projectId, mainProjectUuid);
+    assert.ok(envCascadeCall.params.workspaceUris.includes(nativeEnvUri));
+    await waitFor(() => doc.querySelector('#agy-sidebar-draft-target-root') === null);
+
+    // 3. Click "+" on External Linked Worktree -> navigates to /?project=<parentUuid>, renders bound-override target bar with worktree + branch, and dismiss button cancels draft cleanly
+    const externalWtRow = Array.from(sr.querySelectorAll('[data-node-type="worktree"]')).find((el) => {
+      const br = String(el.getAttribute('data-worktree-branch') || '');
+      return br && br !== 'main' && !br.includes('feat/native-env');
+    });
+    assert.ok(externalWtRow, 'External linked worktree row must render');
+    const extBranch = externalWtRow.getAttribute('data-worktree-branch');
+    externalWtRow.querySelector('button[data-action="new-worktree-session"]').click();
+
+    await waitFor(() => doc.querySelector('#agy-sidebar-draft-target-root'));
+    const barSr3 = doc.querySelector('#agy-sidebar-draft-target-root').shadowRoot;
+    const bar3 = barSr3.querySelector('.agy-sb-draft-bar');
+    assert.equal(bar3.getAttribute('data-bound-override'), 'true');
+    assert.ok(barSr3.querySelector('[data-chip="worktree"]').textContent.includes(path.basename(linkedWt)));
+    assert.ok(barSr3.querySelector('[data-chip="branch"]').textContent.includes(extBranch));
+
+    // Dismiss via draft target bar close button -> clears draft and removes target bar
+    barSr3.querySelector('button[data-action="dismiss-draft-target"]').click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]') === null);
+    assert.equal(doc.querySelector('#agy-sidebar-draft-target-root'), null);
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('multi-worktree project omits right-side new-session button, new-worktree uses unified modal, and worktree with active draft can collapse/expand', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-req3-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const orgFilePath = path.join(tempRepos, 'session-org.json');
+  process.env.AGY_DADDY_SESSION_ORG_PATH = orgFilePath;
+
+  const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+  const flatRepo = path.join(tempRepos, 'flat-repo');
+  fs.mkdirSync(flatRepo, { recursive: true });
+
+  const mainUri = url.pathToFileURL(mainRepo).href;
+  const linkedUri = url.pathToFileURL(linkedWt).href;
+  const flatUri = url.pathToFileURL(realPath(flatRepo)).href;
+
+  let harness = null;
+  try {
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'ses-main-1': {
+                summary: 'Main Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-30T10:00:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              },
+              'ses-linked-1': {
+                summary: 'Linked Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-30T09:50:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: linkedUri }]
+              },
+              'ses-flat-1': {
+                summary: 'Flat Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-30T09:40:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: flatUri }]
+              }
+            }
+          };
+        }
+        return { ok: true };
+      }
+    });
+
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+
+    await waitFor(() => sr.querySelectorAll('[data-node-type="worktree"]').length === 2
+      && sr.querySelectorAll('.agy-sb-project-wrap').length === 2);
+
+    // 1. Multi-worktree project right-side actions omit new-project-session (+), while flat project keeps it
+    const multiWrap = sr.querySelector('.agy-sb-project-wrap[data-multi-worktree="true"]');
+    const flatWrap = sr.querySelector('.agy-sb-project-wrap[data-multi-worktree="false"]');
+    assert.ok(multiWrap && flatWrap, 'Both multi-worktree and flat project wrappers must render');
+    assert.equal(
+      multiWrap.querySelector('[data-node-type="project"] button[data-action="new-project-session"]'),
+      null,
+      'Multi-worktree project row must NOT show new-project-session button'
+    );
+    assert.ok(
+      multiWrap.querySelector('[data-node-type="project"] button[data-action="quick-new-worktree"]'),
+      'Multi-worktree project row must still show quick-new-worktree button'
+    );
+    assert.ok(
+      flatWrap.querySelector('[data-node-type="project"] button[data-action="new-project-session"]'),
+      'Flat project row without worktree subgroups must keep new-project-session button'
+    );
+
+    // 2. New-worktree opens unified centered modal in #agy-sidebar-modal-root (NOT inline .agy-sb-banner)
+    multiWrap.querySelector('[data-node-type="project"] button[data-action="quick-new-worktree"]').click();
+    const modalHost1 = await waitFor(() => doc.querySelector('#agy-sidebar-modal-root'));
+    assert.equal(sr.querySelector('[data-dialog="new-worktree"]'), null, 'new-worktree must NOT render inline inside sidebar');
+    const modalSr1 = modalHost1.shadowRoot;
+    const wtDialog1 = modalSr1.querySelector('.agy-sb-modal-dialog[data-dialog="new-worktree"]');
+    assert.ok(wtDialog1, 'new-worktree must render inside unified .agy-sb-modal-dialog');
+    assert.ok(wtDialog1.querySelector('input[data-field="worktree-branch"]'), 'Branch input must exist in modal');
+    const advBody1 = wtDialog1.querySelector('.agy-sb-modal-advanced-body');
+    assert.equal(advBody1.hidden, true, 'Advanced options start collapsed');
+    wtDialog1.querySelector('button[data-action="toggle-worktree-advanced"]').click();
+    assert.equal(advBody1.hidden, false, 'Clicking advanced toggle expands advanced section');
+    wtDialog1.querySelector('button[data-action="cancel-modal"]').click();
+    await waitFor(() => doc.querySelector('#agy-sidebar-modal-root') === null);
+
+    // Also verify project ... menu -> new-worktree opens the exact same unified modal
+    multiWrap.querySelector('[data-node-type="project"] button[data-action="project-menu"]').click();
+    const projMenu = await waitFor(() => multiWrap.querySelector('.agy-sb-menu'));
+    projMenu.querySelector('button[data-action="new-worktree"]').click();
+    const modalHost2 = await waitFor(() => doc.querySelector('#agy-sidebar-modal-root'));
+    assert.ok(modalHost2.shadowRoot.querySelector('.agy-sb-modal-dialog[data-dialog="new-worktree"]'));
+    modalHost2.shadowRoot.querySelector('button[data-action="close-modal"]').click();
+    await waitFor(() => doc.querySelector('#agy-sidebar-modal-root') === null);
+
+    // 3. Worktree with an active draft can be collapsed by clicking its row, and expanded again
+    const linkedWtRow = Array.from(sr.querySelectorAll('[data-node-type="worktree"]'))
+      .find((r) => r.getAttribute('data-worktree-branch') !== 'main');
+    assert.ok(linkedWtRow, 'Linked worktree row must exist');
+    const linkedWtId = linkedWtRow.getAttribute('data-worktree-id');
+    linkedWtRow.querySelector('button[data-action="new-worktree-session"]').click();
+    await waitFor(() => sr.querySelector(`[data-worktree-id="${linkedWtId}"] [data-draft="true"]`));
+
+    // Click the worktree row while draft is active -> must collapse immediately and hide draft/session list
+    sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"]`).click();
+    await waitFor(() => {
+      const r = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"]`);
+      return r?.getAttribute('data-collapsed') === 'true';
+    });
+    assert.equal(
+      sr.querySelector(`.agy-sb-worktree-wrap[data-worktree-id="${linkedWtId}"] [data-draft="true"]`),
+      null,
+      'Collapsed worktree must hide its draft row'
+    );
+
+    // Clicking the collapsed worktree row again -> re-expands and shows the draft row
+    sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"]`).click();
+    await waitFor(() => {
+      const r = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"]`);
+      return r?.getAttribute('data-collapsed') === 'false'
+        && sr.querySelector(`.agy-sb-worktree-wrap[data-worktree-id="${linkedWtId}"] [data-draft="true"]`) !== null;
+    });
+
+    // Collapse again, then start a new draft on the same worktree -> manual collapse override clears and worktree expands
+    sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"]`).click();
+    await waitFor(() => sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"]`)?.getAttribute('data-collapsed') === 'true');
+    sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"] button[data-action="new-worktree-session"]`).click();
+    await waitFor(() => {
+      const r = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${linkedWtId}"]`);
+      return r?.getAttribute('data-collapsed') === 'false'
+        && sr.querySelector(`.agy-sb-worktree-wrap[data-worktree-id="${linkedWtId}"] [data-draft="true"]`) !== null;
+    });
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });

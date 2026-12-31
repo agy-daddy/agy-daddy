@@ -2093,6 +2093,13 @@ async function activate(host) {
         updatedAt: new Date().toISOString()
       });
     }
+    if (rpcRes.rpcAvailable && !orgOnly && !skipWorktrees) {
+      try {
+        await refreshNativeProjectCatalogFromRpc();
+      } catch {}
+    }
+    enrichProjectsWithNativeCatalog(enriched.projects);
+
     latestEnrichedSessions = Array.isArray(enriched.sessions) ? enriched.sessions : [];
     latestEnrichedProjects = Array.isArray(enriched.projects) ? enriched.projects : [];
 
@@ -2240,56 +2247,220 @@ async function activate(host) {
 
   const NATIVE_PROJECT_CACHE_TTL_MS = 30000;
   let nativeProjectCacheUpdatedAt = 0;
+  /** @type {Map<string, { projectId: string, projectName: string }>} */
   const nativeProjectByPathKey = new Map();
+  /** @type {Map<string, { projectId: string, projectName: string, environmentId: string, environmentName: string }>} */
+  const nativeEnvironmentByPathKey = new Map();
 
-  async function resolveNativeProjectIdFromRpc(workspacePath = '', { forceRefresh = false } = {}) {
-    if (!host?.rpc || typeof host.rpc.call !== 'function') return null;
-    const normTarget = workspaceOrg.canonicalizePath(workspacePath) || workspaceOrg.normalizeLocalPath(workspacePath);
-    const targetKey = normTarget ? workspaceOrg.canonicalKey(normTarget) : '';
-    if (!targetKey) return null;
+  function extractResourceFolderUris(rawResources) {
+    const list = Array.isArray(rawResources) ? rawResources : [];
+    const uris = [];
+    for (const res of list) {
+      if (!res || typeof res !== 'object') continue;
+      const direct = res.folderUri || res.uri || res.workspaceUri || res.gitFolder?.folderUri || '';
+      if (typeof direct === 'string' && direct.trim()) {
+        uris.push(direct.trim());
+        continue;
+      }
+      const typed = res.type;
+      if (typed && typeof typed === 'object') {
+        if (typed.case === 'folderUri' && typeof typed.value === 'string' && typed.value.trim()) {
+          uris.push(typed.value.trim());
+        } else if (typed.case === 'gitFolder' && typeof typed.value?.folderUri === 'string' && typed.value.folderUri.trim()) {
+          uris.push(typed.value.folderUri.trim());
+        }
+      }
+    }
+    return uris;
+  }
 
+  function toCanonicalPathKey(rawPathOrUri) {
+    if (typeof rawPathOrUri !== 'string' || !rawPathOrUri.trim()) return '';
+    const norm = workspaceOrg.canonicalizePath(rawPathOrUri) || workspaceOrg.normalizeLocalPath(rawPathOrUri);
+    return norm ? workspaceOrg.canonicalKey(norm) : '';
+  }
+
+  async function refreshNativeProjectCatalogFromRpc({ forceRefresh = false } = {}) {
+    if (!host?.rpc || typeof host.rpc.call !== 'function') return false;
     const now = Date.now();
     const cacheFresh = nativeProjectCacheUpdatedAt > 0 && (now - nativeProjectCacheUpdatedAt) < NATIVE_PROJECT_CACHE_TTL_MS;
     if (!forceRefresh && cacheFresh) {
-      return nativeProjectByPathKey.get(targetKey) || null;
+      return nativeProjectByPathKey.size > 0 || nativeEnvironmentByPathKey.size > 0;
     }
 
-    const extractResources = (resp) => {
+    const extractFlatResources = (resp) => {
       if (Array.isArray(resp?.projectResources?.resources)) return resp.projectResources.resources;
       if (Array.isArray(resp?.resources)) return resp.resources;
       return [];
     };
 
-    let resources = [];
-    for (const method of ['ListProjects', 'ReadProjects']) {
-      try {
-        const resp = await /** @type {any} */ (host.rpc).call(method, {}, { timeoutMs: 5000 });
-        const list = extractResources(resp);
-        if (list.length > 0) {
-          resources = list;
-          break;
+    /** @type {Array<{ projectId: string, projectName: string, folderUris: string[], environments: Array<{ id: string, name: string, folderUris: string[] }> }>} */
+    const parsedProjects = [];
+    let flatResources = [];
+
+    try {
+      const listResp = await /** @type {any} */ (host.rpc).call('ListProjects', {}, { timeoutMs: 5000 });
+      const flat = extractFlatResources(listResp);
+      if (flat.length > 0) {
+        flatResources = flat;
+      } else if (Array.isArray(listResp?.projects) && listResp.projects.length > 0) {
+        for (const p of listResp.projects) {
+          const pid = String(p?.id || p?.projectId || '').trim();
+          if (!isUuidLike(pid)) continue;
+          const rawEnvs = Array.isArray(p?.environments?.environments)
+            ? p.environments.environments
+            : (Array.isArray(p?.environments) ? p.environments : []);
+          parsedProjects.push({
+            projectId: pid,
+            projectName: String(p?.name || '').trim(),
+            folderUris: extractResourceFolderUris(p?.projectResources?.resources || p?.resources),
+            environments: rawEnvs
+              .filter((e) => e && typeof e === 'object' && typeof e.id === 'string' && e.id.trim())
+              .map((e) => ({
+                id: String(e.id).trim(),
+                name: String(e.name || '').trim(),
+                folderUris: extractResourceFolderUris(e?.resources?.resources || e?.resources)
+              }))
+          });
         }
+      } else if (Array.isArray(listResp?.projectIds) && listResp.projectIds.length > 0) {
+        const ids = listResp.projectIds
+          .filter((id) => typeof id === 'string' && id.trim())
+          .map((id) => id.trim());
+        if (ids.length > 0) {
+          try {
+            const readResp = await /** @type {any} */ (host.rpc).call('ReadProjects', { ids }, { timeoutMs: 5000 });
+            const projs = Array.isArray(readResp?.projects) ? readResp.projects : [];
+            for (const p of projs) {
+              const pid = String(p?.id || p?.projectId || '').trim();
+              if (!isUuidLike(pid)) continue;
+              const rawEnvs = Array.isArray(p?.environments?.environments)
+                ? p.environments.environments
+                : (Array.isArray(p?.environments) ? p.environments : []);
+              parsedProjects.push({
+                projectId: pid,
+                projectName: String(p?.name || '').trim(),
+                folderUris: extractResourceFolderUris(p?.projectResources?.resources || p?.resources),
+                environments: rawEnvs
+                  .filter((e) => e && typeof e === 'object' && typeof e.id === 'string' && e.id.trim())
+                  .map((e) => ({
+                    id: String(e.id).trim(),
+                    name: String(e.name || '').trim(),
+                    folderUris: extractResourceFolderUris(e?.resources?.resources || e?.resources)
+                  }))
+              });
+            }
+          } catch {
+            // Best-effort ReadProjects fallback
+          }
+        }
+      }
+    } catch {
+      // Fallback to ReadProjects if ListProjects is unavailable
+      try {
+        const readResp = await /** @type {any} */ (host.rpc).call('ReadProjects', {}, { timeoutMs: 5000 });
+        flatResources = extractFlatResources(readResp);
       } catch {
-        // Fallback to ReadProjects if ListProjects is unavailable
+        // Ignore when neither RPC is available
       }
     }
 
-    if (resources.length > 0) {
+    if (flatResources.length > 0 || parsedProjects.length > 0) {
       nativeProjectByPathKey.clear();
-      for (const item of resources) {
+      nativeEnvironmentByPathKey.clear();
+      for (const item of flatResources) {
         const pid = String(item?.id || item?.projectId || '').trim();
         const folderUri = String(item?.folderUri || item?.uri || item?.workspaceUri || '').trim();
         if (!isUuidLike(pid) || !folderUri) continue;
-        const norm = workspaceOrg.canonicalizePath(folderUri) || workspaceOrg.normalizeLocalPath(folderUri);
-        const key = norm ? workspaceOrg.canonicalKey(norm) : '';
+        const key = toCanonicalPathKey(folderUri);
         if (key && !nativeProjectByPathKey.has(key)) {
-          nativeProjectByPathKey.set(key, pid);
+          nativeProjectByPathKey.set(key, {
+            projectId: pid,
+            projectName: String(item?.name || '').trim()
+          });
+        }
+      }
+      for (const p of parsedProjects) {
+        for (const uri of p.folderUris) {
+          const key = toCanonicalPathKey(uri);
+          if (key && !nativeProjectByPathKey.has(key)) {
+            nativeProjectByPathKey.set(key, {
+              projectId: p.projectId,
+              projectName: p.projectName
+            });
+          }
+        }
+        for (const env of p.environments) {
+          for (const uri of env.folderUris) {
+            const key = toCanonicalPathKey(uri);
+            if (key && !nativeEnvironmentByPathKey.has(key)) {
+              nativeEnvironmentByPathKey.set(key, {
+                projectId: p.projectId,
+                projectName: p.projectName,
+                environmentId: env.id,
+                environmentName: env.name
+              });
+            }
+          }
         }
       }
       nativeProjectCacheUpdatedAt = Date.now();
+      return true;
     }
 
-    return nativeProjectByPathKey.get(targetKey) || null;
+    return false;
+  }
+
+  function enrichProjectsWithNativeCatalog(projects) {
+    if (!Array.isArray(projects) || projects.length === 0) return;
+    if (nativeProjectByPathKey.size === 0 && nativeEnvironmentByPathKey.size === 0) return;
+    for (const p of projects) {
+      if (!p || typeof p !== 'object') continue;
+      const projKey = toCanonicalPathKey(p.rootPath || p.path || p.uri || '');
+      const projHit = projKey ? nativeProjectByPathKey.get(projKey) : null;
+      if (projHit) {
+        if (!isUuidLike(p.nativeProjectId)) {
+          p.nativeProjectId = projHit.projectId;
+        }
+        if (projHit.projectName && !p.nativeProjectName) {
+          p.nativeProjectName = projHit.projectName;
+        }
+      }
+      if (Array.isArray(p.worktrees)) {
+        for (const wt of p.worktrees) {
+          if (!wt || typeof wt !== 'object') continue;
+          const wtKey = toCanonicalPathKey(wt.path || wt.uri || '');
+          if (!wtKey) continue;
+          const wtProjHit = nativeProjectByPathKey.get(wtKey);
+          if (wtProjHit && !isUuidLike(wt.nativeProjectId)) {
+            wt.nativeProjectId = wtProjHit.projectId;
+          }
+          const envHit = nativeEnvironmentByPathKey.get(wtKey);
+          if (envHit) {
+            wt.nativeEnvironmentId = envHit.environmentId;
+            wt.nativeEnvironmentName = envHit.environmentName;
+            wt.nativeParentProjectId = envHit.projectId;
+            if (!isUuidLike(p.nativeProjectId)) {
+              p.nativeProjectId = envHit.projectId;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  async function resolveNativeProjectIdFromRpc(workspacePath = '', { forceRefresh = false } = {}) {
+    const targetKey = toCanonicalPathKey(workspacePath);
+    if (!targetKey) return null;
+    await refreshNativeProjectCatalogFromRpc({ forceRefresh });
+    return nativeProjectByPathKey.get(targetKey)?.projectId || null;
+  }
+
+  async function resolveNativeEnvironmentFromRpc(workspacePath = '', { forceRefresh = false } = {}) {
+    const targetKey = toCanonicalPathKey(workspacePath);
+    if (!targetKey) return null;
+    await refreshNativeProjectCatalogFromRpc({ forceRefresh });
+    return nativeEnvironmentByPathKey.get(targetKey) || null;
   }
 
   function findNativeProjectIdForTarget(body = {}, target = {}) {
@@ -2386,6 +2557,7 @@ async function activate(host) {
     }
 
     const cleanTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    const cleanBranch = typeof body.branch === 'string' ? body.branch.trim() : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage.trim() : '';
     const normalizedImages = normalizeImageAttachments(body.images);
     if (body.requireInitialMessage === true && !initialMessage && normalizedImages.length === 0) {
@@ -2411,6 +2583,13 @@ async function activate(host) {
       ? true
       : Boolean(nativeResolution?.exactWorkspaceMatch);
 
+    let resolvedNativeEnvironmentId = typeof body.nativeEnvironmentId === 'string' && body.nativeEnvironmentId.trim()
+      ? body.nativeEnvironmentId.trim()
+      : null;
+    let resolvedEnvParentProjectId = isUuidLike(body.parentNativeProjectId)
+      ? String(body.parentNativeProjectId).trim()
+      : null;
+
     if ((!resolvedNativeProjectId || !exactWorkspaceMatch) && target.workspacePath) {
       const rpcNativeId = await resolveNativeProjectIdFromRpc(target.workspacePath);
       if (isUuidLike(rpcNativeId)) {
@@ -2424,9 +2603,19 @@ async function activate(host) {
       : (target.workspaceUri ? [target.workspaceUri] : []);
     const isGroupScope = target.targetScope === 'group' || targetUris.length > 1;
 
+    if (!isGroupScope && (!resolvedNativeEnvironmentId || !resolvedEnvParentProjectId) && target.workspacePath) {
+      const rpcEnv = await resolveNativeEnvironmentFromRpc(target.workspacePath);
+      if (rpcEnv?.environmentId && isUuidLike(rpcEnv.projectId)) {
+        if (!resolvedNativeEnvironmentId) resolvedNativeEnvironmentId = rpcEnv.environmentId;
+        if (!resolvedEnvParentProjectId) resolvedEnvParentProjectId = rpcEnv.projectId;
+      }
+    }
+
+    const useNativeEnvironment = Boolean(!isGroupScope && resolvedNativeEnvironmentId && resolvedEnvParentProjectId);
+
     let createdCascadeId = '';
     let createdViaNative = false;
-    if (!isGroupScope && resolvedNativeProjectId && exactWorkspaceMatch) {
+    if (!isGroupScope && !useNativeEnvironment && resolvedNativeProjectId && exactWorkspaceMatch) {
       /** @type {any} */
       const nativeResp = await callConversationService('CreateConversation', {
         projectId: resolvedNativeProjectId,
@@ -2443,17 +2632,24 @@ async function activate(host) {
         source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
         metadata: { ...DEFAULT_METADATA, locale: sessionLocale },
         ...(targetUris.length > 0 ? { workspaceUris: targetUris } : {}),
-        ...(targetUris.length > 0 && (isGroupScope || !resolvedNativeProjectId || !exactWorkspaceMatch)
+        ...(targetUris.length > 0 && (isGroupScope || (!useNativeEnvironment && (!resolvedNativeProjectId || !exactWorkspaceMatch)))
           ? { overrideWorkspaceUris: targetUris }
           : {}),
-        ...(!isGroupScope && resolvedNativeProjectId && exactWorkspaceMatch
+        ...(useNativeEnvironment
           ? {
               projectEnvConfig: {
-                projectId: resolvedNativeProjectId,
-                defaultProjectEnvironment: {}
+                projectId: resolvedEnvParentProjectId,
+                environmentId: resolvedNativeEnvironmentId
               }
             }
-          : {})
+          : (!isGroupScope && resolvedNativeProjectId && exactWorkspaceMatch
+              ? {
+                  projectEnvConfig: {
+                    projectId: resolvedNativeProjectId,
+                    defaultProjectEnvironment: {}
+                  }
+                }
+              : {}))
       };
       /** @type {any} */
       const resp = await host.rpc.call('StartCascade', rpcParams);
@@ -2549,12 +2745,12 @@ async function activate(host) {
         groupId: target.groupId || null,
         targetScope: target.targetScope || null,
         repoName: null,
-        branchName: null,
+        branchName: cleanBranch || null,
         parentConversationId: null,
         nestingDepth: 0,
         agentName: null,
         isSubagent: false,
-        nativeProjectId: resolvedNativeProjectId || null
+        nativeProjectId: (useNativeEnvironment ? resolvedEnvParentProjectId : resolvedNativeProjectId) || null
       }
     });
 
@@ -2562,7 +2758,9 @@ async function activate(host) {
       ok: true,
       cascadeId: createdCascadeId,
       createdViaNative,
-      nativeProjectId: resolvedNativeProjectId || null,
+      nativeProjectId: (useNativeEnvironment ? resolvedEnvParentProjectId : resolvedNativeProjectId) || null,
+      nativeEnvironmentId: useNativeEnvironment ? resolvedNativeEnvironmentId : null,
+      branch: cleanBranch || '',
       title: resolvedTitle,
       sentInitialMessage,
       imageCount: normalizedImages.length,

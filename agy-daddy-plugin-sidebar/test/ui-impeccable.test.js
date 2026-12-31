@@ -75,7 +75,7 @@ test('sidebar new-group and new-project/worktree modals satisfy Playwright geome
       { width: 1024, height: 680 }
     ];
     const themes = ['light', 'dark'];
-    const modalKinds = ['new-group', 'new-project'];
+    const modalKinds = ['new-group', 'new-worktree', 'new-project'];
 
     for (const vp of viewports) {
       for (const theme of themes) {
@@ -694,6 +694,163 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
       } finally {
         await context.close();
       }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('sidebar 4-level left alignment: monotonic 12px container step, worktree card stays inside parent rail, and leaf sessions align with parent icon rail', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    t.skip('Playwright is not installed');
+    return;
+  }
+
+  const browser = await pw.chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await page.setContent(`<!doctype html>
+        <html data-agy-theme="dark">
+          <body style="margin:0;background:#101010;">
+            <aside style="width:300px;height:760px;">
+              <div id="sb-host" style="width:100%;height:100%;"></div>
+            </aside>
+          </body>
+        </html>`);
+
+      await page.evaluate((shadowCss) => {
+        const host = document.getElementById('sb-host');
+        const sr = host.attachShadow({ mode: 'open' });
+        const st = document.createElement('style');
+        st.textContent = shadowCss;
+        sr.appendChild(st);
+        const shell = document.createElement('div');
+        shell.className = 'agy-sb-shell';
+        shell.innerHTML = `
+          <div class="agy-sb-content">
+            <div class="agy-sb-body">
+              <div class="agy-sb-group-wrap">
+                <div id="grp" class="agy-sb-row agy-sb-indent-0" data-node-type="group" data-depth="0">
+                  <span class="agy-sb-caret" data-expanded="true">v</span>
+                  <span class="agy-sb-node-icon">G</span>
+                  <span class="agy-sb-label">Dev</span>
+                </div>
+                <div class="agy-sb-project-wrap">
+                  <div id="grp-proj-multi" class="agy-sb-row agy-sb-indent-1" data-node-type="project" data-depth="1">
+                    <span class="agy-sb-caret" data-expanded="true">v</span>
+                    <span class="agy-sb-node-icon">P</span>
+                    <span class="agy-sb-label">agy-daddy</span>
+                  </div>
+                  <div id="grp-wt-card" class="agy-sb-worktree-wrap" data-depth="2" data-has-active="true">
+                    <div id="grp-wt-row" class="agy-sb-row agy-sb-indent-2" data-node-type="worktree" data-depth="2">
+                      <span class="agy-sb-caret" data-expanded="true">v</span>
+                      <span class="agy-sb-node-icon">W</span>
+                      <div class="agy-sb-wt-stack">
+                        <div class="agy-sb-wt-title-line"><span class="agy-sb-wt-branch">feat/slim-plugin</span></div>
+                        <span class="agy-sb-wt-subpath">agy-daddy</span>
+                      </div>
+                    </div>
+                    <div class="agy-sb-session-list">
+                      <div id="grp-wt-ses" class="agy-sb-row agy-sb-indent-3" data-node-type="session" data-depth="3" data-active="true">
+                        <span class="agy-sb-label">Sidebar New Chat Bug</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="agy-sb-project-wrap">
+                  <div id="grp-proj-flat" class="agy-sb-row agy-sb-indent-1" data-node-type="project" data-depth="1">
+                    <span class="agy-sb-caret" data-expanded="true">v</span>
+                    <span class="agy-sb-node-icon">P</span>
+                    <span class="agy-sb-label">flat-in-group</span>
+                  </div>
+                  <div class="agy-sb-session-list">
+                    <div id="grp-flat-ses" class="agy-sb-row agy-sb-indent-2" data-node-type="session" data-depth="2">
+                      <span class="agy-sb-label">Flat Grouped Session</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="agy-sb-project-wrap">
+                <div id="ung-proj-multi" class="agy-sb-row agy-sb-indent-0" data-node-type="project" data-depth="0">
+                  <span class="agy-sb-caret" data-expanded="true">v</span>
+                  <span class="agy-sb-node-icon">P</span>
+                  <span class="agy-sb-label">ungrouped-multi</span>
+                </div>
+                <div id="ung-wt-card" class="agy-sb-worktree-wrap" data-depth="1" data-has-active="true">
+                  <div id="ung-wt-row" class="agy-sb-row agy-sb-indent-1" data-node-type="worktree" data-depth="1">
+                    <span class="agy-sb-caret" data-expanded="true">v</span>
+                    <span class="agy-sb-node-icon">W</span>
+                    <div class="agy-sb-wt-stack">
+                      <div class="agy-sb-wt-title-line"><span class="agy-sb-wt-branch">main</span></div>
+                    </div>
+                  </div>
+                  <div class="agy-sb-session-list">
+                    <div id="ung-wt-ses" class="agy-sb-row agy-sb-indent-2" data-node-type="session" data-depth="2">
+                      <span class="agy-sb-label">Ungrouped WT Session</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="agy-sb-project-wrap">
+                <div id="ung-proj-flat" class="agy-sb-row agy-sb-indent-0" data-node-type="project" data-depth="0">
+                  <span class="agy-sb-caret" data-expanded="true">v</span>
+                  <span class="agy-sb-node-icon">P</span>
+                  <span class="agy-sb-label">ungrouped-flat</span>
+                </div>
+                <div class="agy-sb-session-list">
+                  <div id="ung-flat-ses" class="agy-sb-row agy-sb-indent-1" data-node-type="session" data-depth="1">
+                    <span class="agy-sb-label">Ungrouped Flat Session</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>`;
+        sr.appendChild(shell);
+      }, SHADOW_CSS);
+
+      const m = await page.evaluate(() => {
+        const sr = document.getElementById('sb-host').shadowRoot;
+        const leftOf = (sel) => Math.round(sr.querySelector(sel).getBoundingClientRect().left);
+        return {
+          grpCaret: leftOf('#grp .agy-sb-caret'),
+          grpProjCaret: leftOf('#grp-proj-multi .agy-sb-caret'),
+          grpWtCard: leftOf('#grp-wt-card'),
+          grpWtCaret: leftOf('#grp-wt-row .agy-sb-caret'),
+          grpWtIcon: leftOf('#grp-wt-row .agy-sb-node-icon'),
+          grpWtSesLabel: leftOf('#grp-wt-ses .agy-sb-label'),
+          grpFlatProjIcon: leftOf('#grp-proj-flat .agy-sb-node-icon'),
+          grpFlatSesLabel: leftOf('#grp-flat-ses .agy-sb-label'),
+          ungProjCaret: leftOf('#ung-proj-multi .agy-sb-caret'),
+          ungWtCard: leftOf('#ung-wt-card'),
+          ungWtCaret: leftOf('#ung-wt-row .agy-sb-caret'),
+          ungWtIcon: leftOf('#ung-wt-row .agy-sb-node-icon'),
+          ungWtSesLabel: leftOf('#ung-wt-ses .agy-sb-label'),
+          ungFlatProjIcon: leftOf('#ung-proj-flat .agy-sb-node-icon'),
+          ungFlatSesLabel: leftOf('#ung-flat-ses .agy-sb-label')
+        };
+      });
+
+      // 1. Monotonic +12px container step: Group -> Project -> Worktree
+      assert.equal(m.grpProjCaret - m.grpCaret, 12, `Grouped project caret must step +12px from group (${JSON.stringify(m)})`);
+      assert.equal(m.grpWtCaret - m.grpProjCaret, 12, `Grouped worktree caret must step +12px from project (${JSON.stringify(m)})`);
+      assert.equal(m.ungWtCaret - m.ungProjCaret, 12, `Ungrouped worktree caret must step +12px from project (${JSON.stringify(m)})`);
+
+      // 2. Worktree card left border never protrudes left of its parent project's caret rail
+      assert.ok(Math.abs(m.grpWtCard - (m.grpProjCaret - 1)) <= 1, `Grouped worktree card (${m.grpWtCard}) must align with parent project caret (${m.grpProjCaret})`);
+      assert.ok(Math.abs(m.ungWtCard - (m.ungProjCaret - 1)) <= 1, `Ungrouped worktree card (${m.ungWtCard}) must align with parent project caret (${m.ungProjCaret})`);
+
+      // 3. Leaf session labels align with their immediate parent's icon rail (never outdented left of parent icon)
+      assert.ok(Math.abs(m.grpWtSesLabel - m.grpWtIcon) <= 1, `Grouped WT session label (${m.grpWtSesLabel}) must align with WT icon (${m.grpWtIcon})`);
+      assert.ok(Math.abs(m.ungWtSesLabel - m.ungWtIcon) <= 1, `Ungrouped WT session label (${m.ungWtSesLabel}) must align with WT icon (${m.ungWtIcon})`);
+      assert.ok(Math.abs(m.grpFlatSesLabel - m.grpFlatProjIcon) <= 1, `Grouped flat session label (${m.grpFlatSesLabel}) must align with project icon (${m.grpFlatProjIcon})`);
+      assert.ok(Math.abs(m.ungFlatSesLabel - m.ungFlatProjIcon) <= 1, `Ungrouped flat session label (${m.ungFlatSesLabel}) must align with project icon (${m.ungFlatProjIcon})`);
+    } finally {
+      await context.close();
     }
   } finally {
     await browser.close();

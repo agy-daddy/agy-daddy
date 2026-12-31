@@ -324,6 +324,18 @@ class NotificationManager {
         } catch {}
       }
     }
+    if (typeof this.options.getExtraSecrets === 'function') {
+      try {
+        const extra = this.options.getExtraSecrets();
+        if (Array.isArray(extra)) {
+          for (const rawVal of extra) {
+            if (typeof rawVal !== 'string') continue;
+            const val = rawVal.trim();
+            if (val.length >= MIN_SECRET_REDACT_LENGTH) values.add(val);
+          }
+        }
+      } catch {}
+    }
     return Array.from(values);
   }
 

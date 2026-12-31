@@ -30,9 +30,10 @@ test('monorepo verify:gates passes all 12 static and registry governance gates',
   assert.equal(res.status, 0, `verify:gates failed:\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /LICENSE file & package\.json license verified/);
   assert.match(res.stdout, /Isolated-world sandbox escape gate passed/);
-  assert.match(res.stdout, /Credential redaction contract verified \(3 credential fields checked:/);
+  assert.match(res.stdout, /Credential redaction contract verified \(4 credential fields checked:/);
   assert.match(res.stdout, /accessPin/);
   assert.match(res.stdout, /tunnelToken/);
+  assert.match(res.stdout, /botToken/);
   assert.match(res.stdout, /thinkingApiKey/);
   assert.match(res.stdout, /Web UI prebuilt bundles & engines\.node >=22\.4\.0 semver verified/);
   assert.match(res.stdout, /anchors\.json & registry\.json parity verified/);

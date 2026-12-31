@@ -158,8 +158,11 @@ function createBotRunner({
   }
 
   async function sendOutboundFile(chatId, rawPath, replyToMessageId) {
+    const dataDir = getPluginDataDir();
     const resolved = resolveSafeOutboxFile(rawPath, {
       allowedRoots: getAllowedOutboxRoots(),
+      allowAnyDir: currentConfig?.allowAnyOutboxDir === true,
+      forbiddenPaths: dataDir ? [path.join(dataDir, 'settings.json'), path.join(dataDir, STATE_FILE_NAME)] : [],
       maxBytes: DEFAULT_MAX_OUTBOX_BYTES,
       locale: getLocale()
     });

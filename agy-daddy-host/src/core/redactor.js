@@ -188,6 +188,17 @@
       pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g
     },
     {
+      id: 'telegram_bot_token',
+      type: 'telegram_bot_token',
+      category: 'secret',
+      confidence: 'high',
+      score: 0.96,
+      description: 'Telegram Bot API Token (bot123456:ABC...)',
+      requiresSubstring: 'bot',
+      pattern: /\bbot(\d{5,}:[A-Za-z0-9_-]{16,})\b/g,
+      redactGroup: 1
+    },
+    {
       id: 'url_credentials',
       type: 'url_credentials',
       category: 'secret',
@@ -355,6 +366,16 @@
       nonHits: [
         'eyJhbGciOiJIUzI1NiJ9.notpayload',
         'version.123456789.alpha12345'
+      ]
+    },
+    telegram_bot_token: {
+      hits: [
+        'https://api.telegram.org/bot123456789:ABCdefGHIjklMNOpqrSTUvwxYZ/sendMessage',
+        'bot99887766:SECRET_ERR_TOKEN_LEAK_GUARD'
+      ],
+      nonHits: [
+        'bot123:short',
+        'telegram bot status: ok'
       ]
     },
     url_credentials: {

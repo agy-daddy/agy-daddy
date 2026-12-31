@@ -823,7 +823,8 @@ class AgyDaddyDaemon extends EventEmitter {
       timeoutMs: options.notificationTimeoutMs,
       maxRetries: options.notificationMaxRetries,
       retryDelayMs: options.notificationRetryDelayMs,
-      sendTimeoutMs: options.notificationSendTimeoutMs
+      sendTimeoutMs: options.notificationSendTimeoutMs,
+      getExtraSecrets: () => this.getAllPluginSecretValues()
     });
     this.taskEventMonitor = options.taskEventMonitor || new TaskEventMonitor({
       rpcTransport: this.rpcTransport,
@@ -1005,9 +1006,42 @@ class AgyDaddyDaemon extends EventEmitter {
       ...(this.bridge?.pluginTokens?.values() || []),
       ...sourceTokens,
       ...(this.notificationManager?.getAllSecretValues?.() || []),
+      ...this.getAllPluginSecretValues(),
       ...(rawGithubToken ? [rawGithubToken] : []),
       ...(this.options.extraSecrets || [])
     ].filter((v) => typeof v === 'string' && v.trim().length > 0);
+  }
+
+  getAllPluginSecretValues() {
+    const out = new Set();
+    const candidates = new Map();
+    for (const [pid, entry] of this.activePlugins.entries()) {
+      candidates.set(pid, { manifest: entry?.manifest || null, installPath: entry?.record?.installPath || null });
+    }
+    try {
+      const idx = readInstalledIndex(this.options).plugins || {};
+      for (const [pid, rec] of Object.entries(idx)) {
+        if (!candidates.has(pid)) {
+          candidates.set(pid, { manifest: null, installPath: rec?.installPath || null });
+        }
+      }
+    } catch {}
+    for (const [pid, meta] of candidates.entries()) {
+      try {
+        const schema = this.loadPluginSettingsSchema(pid, meta.manifest, meta.installPath);
+        const secretFields = Array.isArray(schema?.fields)
+          ? schema.fields.filter((f) => f && f.key && (f.secret === true || f.writeOnly === true))
+          : [];
+        if (secretFields.length === 0) continue;
+        const store = new PluginDataStore(assertSafePluginId(pid), this.options);
+        const raw = store.readJson('settings.json', {}).data || {};
+        for (const f of secretFields) {
+          const val = typeof raw[f.key] === 'string' ? raw[f.key].trim() : '';
+          if (val.length >= 6) out.add(val);
+        }
+      } catch {}
+    }
+    return Array.from(out);
   }
 
   /** @param {string} pluginId @param {string} [trustLevel] @param {Record<string, any>} [entry] */
@@ -2282,6 +2316,9 @@ class AgyDaddyDaemon extends EventEmitter {
     if (!wr.ok) {
       return { ok: false, errors: [wr.error || 'Failed to write plugin settings'] };
     }
+    if (process.platform !== 'win32' && Array.isArray(schema?.fields) && schema.fields.some((f) => f && (f.secret === true || f.writeOnly === true))) {
+      try { fs.chmodSync(store.resolveFile('settings.json'), 0o600); } catch {}
+    }
     const notifyRes = await this.notifyPluginSettingsChange(safeId, nextValues, changedKeys, { ...opts, schema });
     return {
       ok: true,
@@ -2534,6 +2571,9 @@ class AgyDaddyDaemon extends EventEmitter {
           const changedKeys = computeChangedKeys(prev, toSave);
           const writeRes = store.writeJson('settings.json', toSave);
           if (writeRes.ok) {
+            if (process.platform !== 'win32' && Array.isArray(effectiveSchema?.fields) && effectiveSchema.fields.some((f) => f && (f.secret === true || f.writeOnly === true))) {
+              try { fs.chmodSync(store.resolveFile('settings.json'), 0o600); } catch {}
+            }
             void daemon.notifyPluginSettingsChange(pluginId, toSave, changedKeys);
           }
           return writeRes;

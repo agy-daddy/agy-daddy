@@ -44,6 +44,14 @@ test('telegram i18n: schema, notifications, approval cards, and errors render cl
     if (f.description) assert.doesNotMatch(f.description, /[\u4e00-\u9fff]/, `en schema description ${f.key} has Chinese`);
   }
 
+  const pluginSchema = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'settings.schema.json'), 'utf8'));
+  for (const f of pluginSchema.fields) {
+    assert.doesNotMatch(f.label.en, /[\u4e00-\u9fff]/, `plugin schema en label ${f.key} has Chinese`);
+    if (f.group?.en) assert.doesNotMatch(f.group.en, /[\u4e00-\u9fff]/, `plugin schema en group ${f.key} has Chinese`);
+    if (f.placeholder?.en) assert.doesNotMatch(f.placeholder.en, /[\u4e00-\u9fff]/, `plugin schema en placeholder ${f.key} has Chinese`);
+    if (f.description?.en) assert.doesNotMatch(f.description.en, /[\u4e00-\u9fff]/, `plugin schema en description ${f.key} has Chinese`);
+  }
+
   const msg = formatTelegramMessage({ type: 'waiting_approval', sessionId: 'abcdef123456' }, { locale: 'en' });
   assert.match(msg, /Waiting for approval/);
   assert.doesNotMatch(msg, /[\u4e00-\u9fff]/);

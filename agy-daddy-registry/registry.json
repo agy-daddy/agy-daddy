@@ -786,7 +786,7 @@
         "fs:plugin-data",
         "fs:user-files"
       ],
-      "manifestSha512": "sha512-a4CR9DWp184w8HBnBqD29TK4ucM50iYjybVzrkzBXGWdJN9nmcFjD+LdSaqNIgblMkT6bY/32Z2y7JB+1nVCFg==",
+      "manifestSha512": "sha512-f9bZdcqJZl3T8iJEu7As4CKQ88X5V1Z/im70AdqTm6wi1tYiB4rmCtq0l8mEfeEmqixccDNjuLB8gWohpNqfaQ==",
       "displayName": {
         "zh-CN": "Telegram 机器人",
         "zh-TW": "Telegram 機器人",

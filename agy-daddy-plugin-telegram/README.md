@@ -17,7 +17,7 @@ Agy-Daddy 官方 **Telegram Bot 通道与双向对话插件**（社区 `T1` 隔�
 - **目标域名**：仅访问 `https://api.telegram.org`。
 - **单向通知模式（默认）**：未开启「开启双向 Telegram Bot 对话」时，仅发送**事件类型**、**会话标题**与**时间戳**（ISO-8601），**不包含任何对话正文、代码块或文件上下文**。
 - **双向 Bot 模式（Opt-in，默认关闭）**：开启后，你在 Telegram 发送的消息、模型回复正文、图片/文件及脱敏后的工具/写门禁审批摘要将经由 `https://api.telegram.org` 传输；并在插件权限中需要你明确确认授予 `rpc:write` 与 `approvals:respond` 高风险权限。
-- **凭据隔离**：`botToken` 标记为 `secret: true` 与 `writeOnly: true`，由宿主写入独立凭证文件 `notifications-secrets.json`（POSIX `0o600`），不随设置状态返回前端；所有错误、日志与诊断输出强制脱敏为 `<REDACTED>`。
+- **凭据隔离**：`botToken` 在插件 `settings.schema.json` 中标记为 `secret: true` 与 `writeOnly: true`，由宿主写入插件隔离设置文件（POSIX `0o600`），不随设置状态返回前端，且 `/get` 与附件回传禁止读取插件设置与状态文件；所有错误、日志与诊断输出强制脱敏为 `<REDACTED>`。
 - **单用户白名单与路径边界**：非白名单 `chatId` / `userId` 消息与回调一律静默忽略；出站文件读取经 `realpath` 消解符号链接，严格限制在白名单工作区或插件数据目录内，并拦截 `.ssh`、`.aws`、`.gnupg`、`.env`、密钥文件等敏感路径。
 
 ---
@@ -31,16 +31,24 @@ Agy-Daddy 官方 **Telegram Bot 通道与双向对话插件**（社区 `T1` 隔�
 3. 复制返回的 `Bot Token`（形如 `123456789:ABCdefGHIjklMNOpqrSTUvwxYZ`）。
 4. 向新创建的 Bot 发送一条 `/start` 激活对话。
 
-### 2. 配置通知与双向 Bot
+### 2. 在「Telegram 机器人」插件中关联 Bot 与权限
 
-在 **Agy-Daddy 设置 → 通知** 中找到 **Telegram Bot**：
+打开 **Agy-Daddy 插件 → Telegram 机器人**：
 
-1. 填入 **Bot Token** 与 **Chat ID**（可点击 **发送测试通知** 验证连通性）。
+1. 在 **机器人连接** 中填入 **Bot Token** 与 **默认 Chat ID**。
 2. 如需开启双向对话：
-   - 勾选 **开启双向 Telegram Bot 对话（Opt-in）**。
-   - 可选填写 **双向对话白名单 Chat ID / User ID**；若留空且开启 **允许首次私聊 /start 配对**，首个向 Bot 私聊发送 `/start` 的账号将完成单用户绑定。
-   - 如需向 Telegram 回传工作区文件，请在 **允许出站读取的工作区目录** 中填写允许的绝对路径（多个用逗号分隔）。
-   - 在插件详情/权限页确认授权 **`rpc:write`** 与 **`approvals:respond`** 权限。
+   - 打开 **开启双向对话**。
+   - 按需填写 **允许的 Chat ID** / **允许的用户 ID**（白名单）；若留空且未填默认 Chat ID，首个向 Bot 私聊发送 `/start` 的账号将完成单用户配对绑定。
+   - 如需向 Telegram 回传工作区文件，可在 **允许读取目录** 中填写允许的绝对路径（多个用逗号分隔），或开启 **允许读取任意目录**（开启后可读取本机任意目录的普通文件，但仍硬拦截 `.ssh`/`.aws`/`.env`/密钥、插件与宿主配置文件及系统目录）。
+   - 在插件权限中确认授权 **`rpc:write`** 与 **`approvals:respond`** 权限。
+
+### 3. 在「设置 → 通知」中控制通知开关与事件
+
+打开 **Agy-Daddy 设置 → 通知**，找到 **Telegram Bot** 通道：
+
+1. 开启 **启用** 开关，勾选需要推送的通知事件（回合结束、等待审批、等待用户回复、执行出错），按需切换 **静音推送**。
+2. 点击 **保存配置** 与 **发送测试通知** 验证连通性。
+（旧版本已保存在通知配置中的 `Bot Token` / `Chat ID` / 白名单会在启动时自动迁移至插件设置，无需重复填写。）
 
 ---
 

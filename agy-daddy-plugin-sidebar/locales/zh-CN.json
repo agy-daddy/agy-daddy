@@ -361,5 +361,11 @@
   "action.jumpSideQuestionRunning": "查看运行中旁路",
   "action.markSideQuestionRead": "标为旁路已读",
   "toast.sideQuestionFocused": "已定位到旁路提问",
-  "toast.sideQuestionUnavailable": "请先打开父对话右侧面板查看旁路提问"
+  "toast.sideQuestionUnavailable": "请先打开父对话右侧面板查看旁路提问",
+  "draft.targetLabel": "新建目标",
+  "draft.targetMainWorktree": "主工作树",
+  "draft.targetBoundHint": "发送首条消息时将自动绑定到此项目、工作树与分支",
+  "draft.targetCreating": "正在创建会话…",
+  "dialog.newWorktreeDesc": "基于当前 Git 仓库创建独立工作树目录，实现多分支并行开发",
+  "dialog.worktreeBranchLabel": "分支名称"
 }

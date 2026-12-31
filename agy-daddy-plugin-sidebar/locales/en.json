@@ -361,5 +361,11 @@
   "action.jumpSideQuestionRunning": "View running Side Question",
   "action.markSideQuestionRead": "Mark Side Question read",
   "toast.sideQuestionFocused": "Focused Side Question",
-  "toast.sideQuestionUnavailable": "Open the right pane in the parent conversation to view Side Question"
+  "toast.sideQuestionUnavailable": "Open the right pane in the parent conversation to view Side Question",
+  "draft.targetLabel": "Target",
+  "draft.targetMainWorktree": "Main worktree",
+  "draft.targetBoundHint": "Your first message will start in this project, worktree, and branch",
+  "draft.targetCreating": "Creating conversation…",
+  "dialog.newWorktreeDesc": "Create an isolated Git worktree folder for parallel branch work",
+  "dialog.worktreeBranchLabel": "Branch Name"
 }

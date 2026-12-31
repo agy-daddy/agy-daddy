@@ -847,10 +847,10 @@ function resolveSkillRepoInfo({
   scope,
   skillPath,
   frontmatter,
-  pluginManifest,
-  pluginDescription,
-  pluginPath,
-  repoLookup,
+  pluginManifest = null,
+  pluginDescription = null,
+  pluginPath = null,
+  repoLookup = null,
   stopDirs = []
 }) {
   const fmRepo = readRepoFromJsonObject(frontmatter);

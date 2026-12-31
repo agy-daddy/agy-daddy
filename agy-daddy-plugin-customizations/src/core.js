@@ -640,7 +640,284 @@ function scanMcpConfigFile(configPath, meta, options = {}) {
     ));
 }
 
-function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
+function normalizeRepoName(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  let s = raw.trim();
+  if (!s) return null;
+  s = s.replace(/^git\+/i, '').replace(/^github:/i, '').replace(/^gitlab:/i, '');
+  const sshMatch = s.match(/^git@[^:\s]+:(.+?)(?:\.git)?$/i);
+  if (sshMatch) s = sshMatch[1];
+  const urlMatch = s.match(/^https?:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|gitee\.com|codeberg\.org)\/([^/\s#?]+\/[^/\s#?]+)/i);
+  if (urlMatch) s = urlMatch[1];
+  s = s.replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
+  return null;
+}
+
+function readRepoFromJsonObject(obj) {
+  if (!isPlainObj(obj)) return null;
+  const candidates = [
+    obj.repo,
+    obj.source,
+    obj.sourceUrl,
+    typeof obj.repository === 'string' ? obj.repository : obj.repository?.url,
+    obj.homepage,
+    obj.url,
+    isPlainObj(obj.metadata) ? obj.metadata.repo : null,
+    isPlainObj(obj.metadata) ? obj.metadata.repository : null,
+    isPlainObj(obj.metadata) ? obj.metadata.source : null
+  ];
+  for (const cand of candidates) {
+    const norm = normalizeRepoName(cand);
+    if (norm) return norm;
+  }
+  return null;
+}
+
+function readRepoDescriptionFromDir(repoRoot, cache = null) {
+  if (!repoRoot || typeof repoRoot !== 'string') return null;
+  if (cache && cache.has(repoRoot)) return cache.get(repoRoot);
+  let desc = null;
+  const pkgPath = path.join(repoRoot, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    const pkg = readJsonQuiet(pkgPath, null);
+    if (typeof pkg?.description === 'string' && pkg.description.trim()) {
+      desc = pkg.description.trim();
+    }
+  }
+  if (!desc) {
+    for (const manifestName of ['plugin.json', 'agy-plugin.json']) {
+      const mp = path.join(repoRoot, manifestName);
+      if (!fs.existsSync(mp)) continue;
+      const m = readJsonQuiet(mp, null);
+      const raw = typeof m?.description === 'string'
+        ? m.description
+        : (isPlainObj(m?.description) ? (m.description['zh-CN'] || m.description.en || '') : '');
+      if (typeof raw === 'string' && raw.trim()) {
+        desc = raw.trim();
+        break;
+      }
+    }
+  }
+  if (cache) cache.set(repoRoot, desc);
+  return desc;
+}
+
+function resolveGitRemoteInfo(startDir, opts = {}) {
+  if (!startDir || typeof startDir !== 'string') return null;
+  const cache = opts.gitCache instanceof Map ? opts.gitCache : null;
+  const descCache = opts.descCache instanceof Map ? opts.descCache : null;
+  let cur = null;
+  try {
+    cur = fs.existsSync(startDir) ? fs.realpathSync(startDir) : path.resolve(startDir);
+  } catch {
+    cur = path.resolve(startDir);
+  }
+  const stopDirs = new Set();
+  for (const d of (opts.stopDirs || [])) {
+    if (!d) continue;
+    try { stopDirs.add(path.resolve(d)); } catch {}
+  }
+  const visited = [];
+  let found = null;
+  for (let depth = 0; depth < 5 && cur; depth++) {
+    if (cache && cache.has(cur)) {
+      found = cache.get(cur);
+      break;
+    }
+    visited.push(cur);
+    if (stopDirs.has(cur)) break;
+    const gitEntry = path.join(cur, '.git');
+    let gitConfigPath = null;
+    try {
+      if (fs.existsSync(gitEntry)) {
+        const st = fs.statSync(gitEntry);
+        if (st.isDirectory()) {
+          gitConfigPath = path.join(gitEntry, 'config');
+        } else if (st.isFile()) {
+          const ptr = fs.readFileSync(gitEntry, 'utf8').match(/^gitdir:\s*(.+)$/im);
+          if (ptr && ptr[1]) {
+            const resolvedGitDir = path.resolve(cur, ptr[1].trim());
+            const candCfg = path.join(resolvedGitDir, 'config');
+            if (fs.existsSync(candCfg)) gitConfigPath = candCfg;
+            else {
+              const commondirFile = path.join(resolvedGitDir, 'commondir');
+              if (fs.existsSync(commondirFile)) {
+                const commonDir = path.resolve(resolvedGitDir, fs.readFileSync(commondirFile, 'utf8').trim());
+                const commonCfg = path.join(commonDir, 'config');
+                if (fs.existsSync(commonCfg)) gitConfigPath = commonCfg;
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+    if (gitConfigPath && fs.existsSync(gitConfigPath)) {
+      try {
+        const cfg = fs.readFileSync(gitConfigPath, 'utf8');
+        const originSection = cfg.match(/\[remote\s+"origin"\]([\s\S]*?)(?:\n\[|$)/i);
+        const urlMatch = (originSection ? originSection[1] : cfg).match(/^\s*url\s*=\s*(.+)$/m);
+        if (urlMatch && urlMatch[1]) {
+          const repo = normalizeRepoName(urlMatch[1].trim());
+          if (repo) {
+            found = {
+              repo,
+              repoDescription: readRepoDescriptionFromDir(cur, descCache)
+            };
+          }
+        }
+      } catch {}
+      break;
+    }
+    const parent = path.dirname(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  if (cache) {
+    for (const dir of visited) cache.set(dir, found);
+  }
+  return found;
+}
+
+function resolveGitRemoteRepo(startDir, opts = {}) {
+  return resolveGitRemoteInfo(startDir, opts)?.repo || null;
+}
+
+function loadSkillLockFileIntoMap(filePath, targetMap) {
+  if (!filePath || !fs.existsSync(filePath)) return;
+  const data = readJsonQuiet(filePath, null);
+  const skillsObj = isPlainObj(data?.skills) ? data.skills : null;
+  if (!skillsObj) return;
+  for (const [skillName, entry] of Object.entries(skillsObj)) {
+    const key = String(skillName || '').trim().toLowerCase();
+    if (!key || targetMap.has(key)) continue;
+    const repo = readRepoFromJsonObject(entry);
+    if (repo) targetMap.set(key, repo);
+  }
+}
+
+function loadMagpieLibraryIntoMap(filePath, targetMap, opts = {}) {
+  if (!filePath || !fs.existsSync(filePath)) return;
+  const data = readJsonQuiet(filePath, null);
+  const list = Array.isArray(data?.skills) ? data.skills : [];
+  for (const entry of list) {
+    const key = String(entry?.name || '').trim().toLowerCase();
+    if (!key || targetMap.has(key)) continue;
+    const src = isPlainObj(entry?.source) ? entry.source : null;
+    let repo = src ? readRepoFromJsonObject(src) : null;
+    if (!repo && src && src.kind === 'folder' && typeof src.dir === 'string' && src.dir.trim()) {
+      repo = resolveGitRemoteRepo(src.dir.trim(), opts);
+    }
+    if (repo) targetMap.set(key, repo);
+  }
+}
+
+function buildSkillRepoLookup(options = {}, globalPaths = null, workspacePaths = null) {
+  const gitCache = new Map();
+  const descCache = new Map();
+  const homeDir = options.homeDir ? path.resolve(options.homeDir) : os.homedir();
+  const workspaceMap = new Map();
+  const globalMap = new Map();
+
+  if (workspacePaths?.workspaceRoot) {
+    const wsRoot = path.resolve(workspacePaths.workspaceRoot);
+    loadSkillLockFileIntoMap(path.join(wsRoot, 'skills-lock.json'), workspaceMap);
+    loadSkillLockFileIntoMap(path.join(wsRoot, '.agents', '.skill-lock.json'), workspaceMap);
+    loadSkillLockFileIntoMap(path.join(wsRoot, '.agents', 'skills-lock.json'), workspaceMap);
+  }
+
+  const globalRoot = globalPaths?.rootDir ? path.resolve(globalPaths.rootDir) : '';
+  const globalInsideHome = Boolean(globalRoot && (globalRoot === homeDir || globalRoot.startsWith(`${homeDir}${path.sep}`)));
+  const allowGlobalExternal = options.includeExternalRepoMetadata !== false && (Boolean(options.homeDir) || globalInsideHome);
+  if (allowGlobalExternal) {
+    loadSkillLockFileIntoMap(path.join(homeDir, '.agents', '.skill-lock.json'), globalMap);
+    loadSkillLockFileIntoMap(path.join(homeDir, '.agents', 'skills-lock.json'), globalMap);
+    loadMagpieLibraryIntoMap(path.join(homeDir, '.config', 'magpie', 'library.json'), globalMap, {
+      gitCache,
+      descCache,
+      stopDirs: [homeDir]
+    });
+  }
+
+  return { workspace: workspaceMap, global: globalMap, gitCache, descCache, homeDir };
+}
+
+function resolveSkillRepoInfo({
+  name,
+  scope,
+  skillPath,
+  frontmatter,
+  pluginManifest,
+  pluginDescription,
+  pluginPath,
+  repoLookup,
+  stopDirs = []
+}) {
+  const fmRepo = readRepoFromJsonObject(frontmatter);
+  if (fmRepo) return { repo: fmRepo, repoDescription: null };
+
+  if (skillPath && fs.existsSync(skillPath)) {
+    for (const metaName of ['_meta.json', '_skillhub_meta.json', 'package.json']) {
+      const metaPath = path.join(skillPath, metaName);
+      if (!fs.existsSync(metaPath)) continue;
+      const metaObj = readJsonQuiet(metaPath, null);
+      const metaRepo = readRepoFromJsonObject(metaObj);
+      if (metaRepo) {
+        const metaDesc = typeof metaObj?.repoDescription === 'string' && metaObj.repoDescription.trim()
+          ? metaObj.repoDescription.trim()
+          : null;
+        return { repo: metaRepo, repoDescription: metaDesc };
+      }
+    }
+  }
+
+  const nameKey = String(name || '').trim().toLowerCase();
+  if (nameKey && repoLookup) {
+    if (scope === 'workspace' && repoLookup.workspace?.has(nameKey)) {
+      return { repo: repoLookup.workspace.get(nameKey), repoDescription: null };
+    }
+    if (repoLookup.global?.has(nameKey)) {
+      return { repo: repoLookup.global.get(nameKey), repoDescription: null };
+    }
+  }
+
+  const cleanPluginDesc = typeof pluginDescription === 'string' && pluginDescription.trim()
+    ? pluginDescription.trim()
+    : null;
+
+  if (pluginManifest) {
+    const plugRepo = readRepoFromJsonObject(pluginManifest);
+    if (plugRepo) return { repo: plugRepo, repoDescription: cleanPluginDesc };
+  }
+
+  const effectiveStops = [...stopDirs];
+  if (repoLookup?.homeDir) effectiveStops.push(repoLookup.homeDir);
+
+  if (skillPath) {
+    const gitInfo = resolveGitRemoteInfo(skillPath, {
+      gitCache: repoLookup?.gitCache,
+      descCache: repoLookup?.descCache,
+      stopDirs: effectiveStops
+    });
+    if (gitInfo?.repo) return gitInfo;
+  }
+  if (pluginPath) {
+    const plugGitInfo = resolveGitRemoteInfo(pluginPath, {
+      gitCache: repoLookup?.gitCache,
+      descCache: repoLookup?.descCache,
+      stopDirs: effectiveStops
+    });
+    if (plugGitInfo?.repo) {
+      return {
+        repo: plugGitInfo.repo,
+        repoDescription: cleanPluginDesc || plugGitInfo.repoDescription || null
+      };
+    }
+  }
+  return { repo: null, repoDescription: null };
+}
+
+function scanPluginsInScope(scope, paths, configData, pluginsManifest, repoLookup = null) {
   const items = [];
   const mcpServers = [];
   const pluginSkills = [];
@@ -698,6 +975,17 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
           : ent.name;
         const rootSkillDesc = typeof frontmatter.description === 'string' ? frontmatter.description : '';
         bundledSkills.push(rootSkillName);
+        const rootSkillRepoInfo = resolveSkillRepoInfo({
+          name: rootSkillName,
+          scope,
+          skillPath: skillsSubDir,
+          frontmatter,
+          pluginManifest: manifest,
+          pluginDescription: description,
+          pluginPath,
+          repoLookup,
+          stopDirs: [paths.pluginsDir, paths.rootDir]
+        });
         pluginSkills.push({
           id: `${scope}:plugin:${ent.name}:skill:${rootSkillName}`,
           type: 'skill',
@@ -709,6 +997,8 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
           pluginName: ent.name,
           pluginDisplayName: displayName,
           pluginId: `${scope}:plugin:${ent.name}`,
+          repo: rootSkillRepoInfo.repo,
+          repoDescription: rootSkillRepoInfo.repoDescription,
           path: skillsSubDir,
           skillMdPath: rootSkillMdPath,
           hasSkillMd: true,
@@ -743,6 +1033,17 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
         }
         const sDisplayName = typeof frontmatter.name === 'string' && frontmatter.name ? frontmatter.name : sEnt.name;
         const sDescription = typeof frontmatter.description === 'string' ? frontmatter.description : '';
+        const sRepoInfo = resolveSkillRepoInfo({
+          name: sEnt.name,
+          scope,
+          skillPath,
+          frontmatter,
+          pluginManifest: manifest,
+          pluginDescription: description,
+          pluginPath,
+          repoLookup,
+          stopDirs: [paths.pluginsDir, paths.rootDir]
+        });
         pluginSkills.push({
           id: `${scope}:plugin:${ent.name}:skill:${sEnt.name}`,
           type: 'skill',
@@ -754,6 +1055,8 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
           pluginName: ent.name,
           pluginDisplayName: displayName,
           pluginId: `${scope}:plugin:${ent.name}`,
+          repo: sRepoInfo.repo,
+          repoDescription: sRepoInfo.repoDescription,
           path: skillPath,
           skillMdPath: hasSkillMd ? skillMdPath : null,
           hasSkillMd,
@@ -805,7 +1108,7 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
   return { plugins: items, mcpServers, skills: pluginSkills };
 }
 
-function scanSkillsInScope(scope, paths, configData, skillsManifest) {
+function scanSkillsInScope(scope, paths, configData, skillsManifest, repoLookup = null) {
   const items = [];
   if (!paths.skillsDir || !fs.existsSync(paths.skillsDir)) return items;
 
@@ -835,6 +1138,14 @@ function scanSkillsInScope(scope, paths, configData, skillsManifest) {
 
     const displayName = typeof frontmatter.name === 'string' && frontmatter.name ? frontmatter.name : ent.name;
     const description = typeof frontmatter.description === 'string' ? frontmatter.description : '';
+    const repoInfo = resolveSkillRepoInfo({
+      name: ent.name,
+      scope,
+      skillPath,
+      frontmatter,
+      repoLookup,
+      stopDirs: scope === 'global' ? [paths.skillsDir, paths.rootDir] : []
+    });
 
     items.push({
       id: `${scope}:skill:${ent.name}`,
@@ -843,6 +1154,8 @@ function scanSkillsInScope(scope, paths, configData, skillsManifest) {
       displayName,
       description,
       scope,
+      repo: repoInfo.repo,
+      repoDescription: repoInfo.repoDescription,
       path: skillPath,
       skillMdPath: hasSkillMd ? skillMdPath : null,
       hasSkillMd,
@@ -1052,8 +1365,13 @@ async function scanCustomizations(options = {}) {
   const globalPluginsManifest = readJsonQuiet(globalPaths.pluginsJsonPath, {}) || {};
   const globalRulesManifest = readJsonQuiet(globalPaths.rulesJsonPath, {}) || {};
 
-  const globalPluginScan = scanPluginsInScope('global', globalPaths, globalConfig, globalPluginsManifest);
-  const globalSkills = scanSkillsInScope('global', globalPaths, globalConfig, globalSkillsManifest);
+  const workspacePathsForRepo = wsInfo.root
+    ? resolveScopePaths('workspace', { ...options, workspaceRoot: wsInfo.root })
+    : null;
+  const repoLookup = buildSkillRepoLookup(options, globalPaths, workspacePathsForRepo);
+
+  const globalPluginScan = scanPluginsInScope('global', globalPaths, globalConfig, globalPluginsManifest, repoLookup);
+  const globalSkills = scanSkillsInScope('global', globalPaths, globalConfig, globalSkillsManifest, repoLookup);
   const globalRules = scanRulesInScope('global', globalPaths, globalConfig, globalRulesManifest);
   const globalAgents = scanAgentsInScope('global', globalPaths, globalConfig);
   const globalHooks = scanHooksInScope('global', globalPaths);
@@ -1107,8 +1425,8 @@ async function scanCustomizations(options = {}) {
       }
     }
 
-    wsPluginScan = scanPluginsInScope('workspace', workspacePaths, wsConfig, wsPluginsManifest);
-    wsSkills = scanSkillsInScope('workspace', workspacePaths, wsConfig, wsSkillsManifest);
+    wsPluginScan = scanPluginsInScope('workspace', workspacePaths, wsConfig, wsPluginsManifest, repoLookup);
+    wsSkills = scanSkillsInScope('workspace', workspacePaths, wsConfig, wsSkillsManifest, repoLookup);
     wsRules = scanRulesInScope('workspace', workspacePaths, wsConfig, wsRulesManifest);
     wsAgents = scanAgentsInScope('workspace', workspacePaths, wsConfig);
     wsHooks = scanHooksInScope('workspace', workspacePaths);
@@ -1281,6 +1599,8 @@ function buildUiPayload(scanResult, options = {}) {
       version: '1.0.0',
       description: s.description || '',
       sourcePath: s.path || '',
+      repo: s.repo || null,
+      repoDescription: s.repoDescription || null,
       pluginName: s.pluginName || null,
       pluginDisplayName: s.pluginDisplayName || s.pluginName || null,
       pluginId: s.pluginId || null,
@@ -3321,6 +3641,7 @@ module.exports = {
   resolveScopePaths,
   estimateTokens,
   parseFrontmatter,
+  normalizeRepoName,
   detectInstallTypeFromPath,
   normalizeSingularType,
   scanCustomizations,

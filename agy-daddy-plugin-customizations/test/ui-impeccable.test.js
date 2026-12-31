@@ -77,12 +77,41 @@ test('customizations enhanced view & modals satisfy real-browser Playwright geom
       displayName: 'Alpha Skill',
       kind: 'skills',
       scope: 'global',
+      repo: 'cloudflare/skills',
       enabled: true,
       canToggle: true,
       canView: true,
       tokens: 1200,
       description: 'Global sample skill for testing',
       sourcePath: '/Users/demo/.gemini/skills/alpha-skill/SKILL.md'
+    },
+    {
+      id: 'skills:global:zeta-skill',
+      name: 'zeta-skill',
+      displayName: 'Zeta Skill',
+      kind: 'skills',
+      scope: 'global',
+      repo: 'Cloudflare/skills',
+      enabled: true,
+      canToggle: true,
+      canView: true,
+      tokens: 450,
+      description: 'Second skill in the same repo for merge check',
+      sourcePath: '/Users/demo/.gemini/skills/zeta-skill/SKILL.md'
+    },
+    {
+      id: 'skills:global:local-skill',
+      name: 'local-skill',
+      displayName: 'Local Skill',
+      kind: 'skills',
+      scope: 'global',
+      repo: null,
+      enabled: true,
+      canToggle: true,
+      canView: true,
+      tokens: 900,
+      description: 'Standalone skill without repo',
+      sourcePath: '/Users/demo/.gemini/skills/local-skill/SKILL.md'
     },
     {
       id: 'mcp:global:fast',
@@ -132,10 +161,13 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 .app-sidebar { width: 260px; flex-shrink: 0; border-right: 1px solid rgba(128,128,128,0.2); position: relative; z-index: 20; }
 .native-host { flex: 1 1 0%; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; }
 .native-inner { max-width: 896px; margin: 0 auto; padding: 28px 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
-.native-head { display: flex; align-items: center; justify-content: space-between; }
+.native-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
 .native-title { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
-.native-tabs { display: inline-flex; gap: 8px; }
-.native-tab { padding: 4px 10px; border-radius: 9999px; border: 1px solid rgba(128,128,128,0.25); background: transparent; color: inherit; }
+.native-right-group { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.contents { display: contents; }
+.native-tabs { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 2px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.25); box-sizing: border-box; }
+.native-tab { padding: 4px 10px; border-radius: 6px; border: 0; background: transparent; color: inherit; }
+.native-env-btn { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.25); background: transparent; color: inherit; white-space: nowrap; }
 </style></head>
 <body>
   <div class="app-shell">
@@ -146,9 +178,14 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         <div class="native-inner">
           <div class="native-head">
             <h1 class="native-title">Plugins</h1>
-            <div class="native-tabs">
-              <button type="button" class="native-tab" data-testid="plugins-tab-browse">Browse</button>
-              <button type="button" class="native-tab" aria-selected="true">Installed</button>
+            <div class="native-right-group">
+              <div class="contents">
+                <nav class="native-tabs" data-testid="plugins-tabs">
+                  <a class="native-tab" data-testid="plugins-tab-browse">Browse</a>
+                  <a class="native-tab" data-testid="plugins-tab-installed" aria-selected="true">Installed</a>
+                </nav>
+              </div>
+              <button type="button" class="native-env-btn" data-testid="customizations-environment-switcher">This Computer</button>
             </div>
           </div>
           <div style="height: 900px;">Native content placeholder</div>
@@ -233,9 +270,13 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             await waitFrame();
 
             const nativeTitleRect = document.querySelector('.native-title').getBoundingClientRect();
+            const nativeHeadRect = document.querySelector('.native-head').getBoundingClientRect();
+            const nativeEnvRect = document.querySelector('[data-testid="customizations-environment-switcher"]').getBoundingClientRect();
             const nativeToggleBtn = document.querySelector('#agy-customizations-native-toggle-root')?.shadowRoot?.querySelector('button');
             assertRect(nativeToggleBtn, 'nativeToggleBtn');
             const nativeToggleRect = nativeToggleBtn.getBoundingClientRect();
+            const nativeEnvToSwitchGap = nativeToggleRect.left - nativeEnvRect.right;
+            const nativeRightEdgeDelta = Math.abs(nativeToggleRect.right - nativeHeadRect.right);
 
             function assertRect(el, label) {
               if (!el) throw new Error('Missing element: ' + label);
@@ -277,6 +318,22 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             clearSearchBtn?.click();
             await waitFrame();
             const cardsAfterClear = sr?.querySelectorAll('.cc-asset-card')?.length || 0;
+
+            // Verify Skills tab defaults to repo grouping, and supports toggling to flat sorted view
+            sr?.querySelector('[data-custom-type="skills"]')?.click();
+            await waitFrame();
+            sr?.querySelector('[data-skill-sort="tokens"]')?.click();
+            await waitFrame();
+            const repoGroupKeys = Array.from(sr?.querySelectorAll('.cc-repo-group') || [])
+              .map((el) => el.getAttribute('data-repo-group'));
+            const repoGroupDescCount = sr?.querySelectorAll('[data-repo-group-desc]')?.length || 0;
+            const groupedOverflow = scrollEl.scrollWidth > scrollEl.clientWidth + 1;
+            sr?.querySelector('#agy-custom-skills-group-repo')?.click();
+            await waitFrame();
+            const tokenSortedIds = Array.from(sr?.querySelectorAll('#agy-custom-asset-grid .cc-asset-card') || [])
+              .map((el) => el.getAttribute('data-custom-card-id'));
+            sr?.querySelector('[data-custom-type="all"]')?.click();
+            await waitFrame();
 
             // Helper to check modal geometry and A11y
             async function checkModal(triggerSelector, modalSelector, closeKeyOrSelector) {
@@ -332,10 +389,16 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               titleDy,
               toggleDx,
               toggleDy,
+              nativeEnvToSwitchGap,
+              nativeRightEdgeDelta,
               hasHorizOverflow,
               budgetVal,
               hasClearBtn,
               cardsAfterClear,
+              tokenSortedIds,
+              repoGroupKeys,
+              repoGroupDescCount,
+              groupedOverflow,
               installModalCheck,
               viewerModalCheck,
               mcpEditorCheck,
@@ -347,10 +410,20 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
           assert.ok(result.titleDy <= 4, `${vp.width}x${vp.height} (${theme}) titleDy=${result.titleDy} > 4`);
           assert.ok(result.toggleDx <= 4, `${vp.width}x${vp.height} (${theme}) toggleDx=${result.toggleDx} > 4`);
           assert.ok(result.toggleDy <= 4, `${vp.width}x${vp.height} (${theme}) toggleDy=${result.toggleDy} > 4`);
+          assert.ok(result.nativeEnvToSwitchGap >= 8, `${vp.width}x${vp.height} (${theme}) switch overlaps environment switcher (gap=${result.nativeEnvToSwitchGap})`);
+          assert.ok(result.nativeRightEdgeDelta <= 2, `${vp.width}x${vp.height} (${theme}) switch right edge misaligned with header (${result.nativeRightEdgeDelta}px)`);
           assert.equal(result.hasHorizOverflow, false, `${vp.width}x${vp.height} (${theme}) horizontal overflow`);
           assert.equal(result.budgetVal, '23');
           assert.equal(result.hasClearBtn, true);
-          assert.equal(result.cardsAfterClear, 2);
+          assert.equal(result.cardsAfterClear, 4);
+          assert.deepEqual(result.tokenSortedIds, [
+            'skills:global:alpha-skill',
+            'skills:global:local-skill',
+            'skills:global:zeta-skill'
+          ]);
+          assert.deepEqual(result.repoGroupKeys, ['cloudflare/skills', '__unassigned__']);
+          assert.equal(result.repoGroupDescCount, 2, 'Each repo group must display a brief summary');
+          assert.equal(result.groupedOverflow, false, `${vp.width}x${vp.height} (${theme}) grouped skills horizontal overflow`);
 
           for (const [name, m] of Object.entries({
             installModal: result.installModalCheck,

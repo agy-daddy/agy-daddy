@@ -51,6 +51,10 @@ const HOST_TOGGLE_CSS = `
 #agy-customizations-native-toggle-root[hidden] {
   display: none !important;
 }
+[data-agy-custom-host="1"][data-agy-custom-mode="native"] [data-agy-custom-toggle-spacer="1"] {
+  margin-right: var(--agy-custom-toggle-reserve, 46px) !important;
+  max-width: calc(100% - var(--agy-custom-toggle-reserve, 46px)) !important;
+}
 #agy-customizations-page-overlay {
   position: fixed;
   inset: 0;
@@ -995,6 +999,158 @@ a:focus-visible {
   border-color: var(--cc-danger-border);
   color: var(--cc-danger);
 }
+.cc-chip-repo {
+  max-width: 210px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+}
+.cc-chip-repo-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cc-skills-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.cc-skills-sort-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.cc-skills-sort-label {
+  font-size: 12px;
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--cc-text-muted);
+  white-space: nowrap;
+}
+.cc-skills-view-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cc-skills-group-toggle {
+  gap: 6px;
+}
+.cc-skills-group-toggle[data-active="true"] {
+  background: var(--cc-primary);
+  border-color: transparent;
+  color: var(--cc-primary-fg);
+}
+
+.cc-repo-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.cc-repo-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--cc-radius-card);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-muted);
+  overflow: hidden;
+  min-width: 0;
+}
+.cc-repo-group-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  min-width: 0;
+}
+.cc-repo-group-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cc-text);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms var(--cc-ease);
+}
+.cc-repo-group-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.cc-repo-group-desc {
+  padding-left: 20px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cc-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.cc-repo-group-toggle:hover {
+  background: var(--cc-secondary);
+}
+.cc-repo-group-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--cc-focus-ring);
+}
+.cc-repo-chevron {
+  flex-shrink: 0;
+  color: var(--cc-text-muted);
+  transition: transform 140ms var(--cc-ease);
+}
+.cc-repo-group[data-collapsed="true"] .cc-repo-chevron {
+  transform: rotate(-90deg);
+}
+.cc-repo-icon {
+  flex-shrink: 0;
+  color: var(--cc-text-secondary);
+}
+.cc-repo-group-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--cc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.cc-repo-group-name-unassigned {
+  font-family: inherit;
+  color: var(--cc-text-secondary);
+}
+.cc-repo-group-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.cc-repo-group-select {
+  flex-shrink: 0;
+}
+.cc-repo-group-body {
+  padding: 4px 12px 12px;
+}
 
 .cc-btn {
   display: inline-flex;
@@ -1877,6 +2033,12 @@ a:focus-visible {
     max-width: 100%;
     justify-content: flex-start;
   }
+  .cc-repo-group-head {
+    flex-wrap: wrap;
+  }
+  .cc-repo-group-desc {
+    padding-left: 0;
+  }
   .cc-overlay-backdrop {
     padding: 8px 8px calc(8px + var(--ag-safe-bottom, 36px)) 8px;
   }
@@ -2110,7 +2272,9 @@ a:focus-visible {
   .cc-native-pill-btn,
   .cc-header-switch,
   .cc-header-switch-thumb,
-  .cc-header-switch-tooltip {
+  .cc-header-switch-tooltip,
+  .cc-repo-group-toggle,
+  .cc-repo-chevron {
     transition: none !important;
   }
 }

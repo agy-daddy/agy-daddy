@@ -1,6 +1,6 @@
 'use strict';
 
-const { HOST_TOGGLE_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS, MODAL_SHADOW_CSS, DRAFT_TARGET_SHADOW_CSS } = require('./styles');
+const { HOST_TOGGLE_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS, MODAL_SHADOW_CSS, DRAFT_TARGET_SHADOW_CSS, MENU_SHADOW_CSS } = require('./styles');
 const { createConversationActionVisibilityController } = require('./conversation-actions');
 const { createSideQuestionTracker } = require('./side-question-unread');
 const zhCN = require('../locales/zh-CN.json');
@@ -153,8 +153,7 @@ const ERROR_CODE_KEYS = Object.freeze({
   PROJECT_REGISTER_FAILED: 'error.remoteProvisionFailed',
   FORK_NO_ELIGIBLE_STEP: 'error.forkNoEligibleStep',
   FORK_FAILED: 'error.forkFailed',
-  FORK_UNAVAILABLE: 'error.forkFailed',
-  MOVE_PROJECT_UNAVAILABLE: 'error.moveProjectFailed'
+  FORK_UNAVAILABLE: 'error.forkFailed'
 });
 
 let activeInstance = null;
@@ -596,6 +595,26 @@ async function mount(ctx) {
   let modalJobPollTimer = null;
   let modalSubmitHandler = null;
   let activeModal = null; // null | { kind: 'new-group'|'new-project', ... }
+  let menuHostEl = null;
+  let menuShadowRoot = null;
+  let activeMenuAnchorEl = null;
+  let activeMenuRowEl = null;
+  let activeMenuEl = null;
+  /** @type {Map<string, { wrapEl: any, triggerEl: any, submenuEl: any, stableRect?: any }>} */
+  let activeMenuSubmenus = new Map();
+  /** @type {Array<{ submenuKey: string, wrapEl: any, triggerEl: any, submenuEl: any }> | null} */
+  let collectingMenuSubmenus = null;
+  /** @type {{ menuKey: string, menuType: string, anchorEl: any, rowEl: any, depth: number, buildMenu: () => any } | null} */
+  let pendingRenderMenuSpec = null;
+  let activeMenuStableRect = null;
+  /** @type {{ x: number, y: number } | null} */
+  let lastMenuPointerPos = null;
+  /** @type {{ submenuKey: string, locked: boolean, enteredSubmenu: boolean, anchorPoint: { x: number, y: number }, triangle: any, submenuRect: any } | null} */
+  let submenuAimState = null;
+  let submenuOpenTimer = null;
+  let submenuCloseTimer = null;
+  let submenuDwellTimer = null;
+  let submenuDwellTarget = null;
   let keptNativeHeaderEl = null;
   let rootChildObserver = null;
   let stopRootDomSub = null;
@@ -1275,6 +1294,9 @@ async function mount(ctx) {
         hostContainerEl.style.setProperty('display', showEnhanced ? 'flex' : 'none');
       }
     }
+    if (!showEnhanced && openMenuKey) {
+      dismissOpenMenusInDom();
+    }
     if (nativeToggleHostEl) {
       nativeToggleHostEl.hidden = !showNativeToggle;
       if (nativeToggleHostEl.style?.setProperty) {
@@ -1850,15 +1872,510 @@ async function mount(ctx) {
     }, 280);
   }
 
-  function dismissOpenMenusInDom() {
+  function clearSubmenuTimers() {
+    if (submenuOpenTimer) {
+      clearTimeout(submenuOpenTimer);
+      submenuOpenTimer = null;
+    }
+    if (submenuCloseTimer) {
+      clearTimeout(submenuCloseTimer);
+      submenuCloseTimer = null;
+    }
+    if (submenuDwellTimer) {
+      clearTimeout(submenuDwellTimer);
+      submenuDwellTimer = null;
+    }
+    submenuDwellTarget = null;
+  }
+
+  function isPointInRect(pt, rect, pad = 0) {
+    if (!pt || !rect) return false;
+    return (
+      pt.x >= rect.left - pad
+      && pt.x <= rect.right + pad
+      && pt.y >= rect.top - pad
+      && pt.y <= rect.bottom + pad
+    );
+  }
+
+  function getViewportSize() {
+    const vw = Number(win?.innerWidth || doc?.documentElement?.clientWidth || 1280) || 1280;
+    const vh = Number(win?.innerHeight || doc?.documentElement?.clientHeight || 800) || 800;
+    return { width: vw, height: vh };
+  }
+
+  function readElementRect(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    try {
+      const r = el.getBoundingClientRect();
+      if (!r) return null;
+      const width = Number(r.width) || 0;
+      const height = Number(r.height) || 0;
+      const left = Number(r.left) || 0;
+      const top = Number(r.top) || 0;
+      const right = Number.isFinite(Number(r.right)) ? Number(r.right) : left + width;
+      const bottom = Number.isFinite(Number(r.bottom)) ? Number(r.bottom) : top + height;
+      return { left, top, right, bottom, width, height };
+    } catch {
+      return null;
+    }
+  }
+
+  function measureStableLayoutSize(el, fallbackWidth, fallbackHeight) {
+    const offW = Number(el?.offsetWidth || 0);
+    const offH = Number(el?.offsetHeight || 0);
+    if (offW > 0 && offH > 0) {
+      return { width: Math.ceil(offW), height: Math.ceil(offH) };
+    }
+    const r = readElementRect(el);
+    return {
+      width: (r && r.width > 0) ? Math.ceil(r.width) : fallbackWidth,
+      height: (r && r.height > 0) ? Math.ceil(r.height) : fallbackHeight
+    };
+  }
+
+  function getFallbackTriggerAnchor(triggerEl, placement = 'right') {
+    const r = readElementRect(triggerEl);
+    if (r && r.width > 0 && r.height > 0) {
+      const ratio = placement === 'left' ? 0.75 : 0.25;
+      return {
+        x: Math.round(r.left + r.width * ratio),
+        y: Math.round(r.top + r.height / 2)
+      };
+    }
+    const mr = activeMenuStableRect || readElementRect(activeMenuEl);
+    if (mr) {
+      return {
+        x: Math.round(placement === 'left' ? mr.right - 24 : mr.left + 24),
+        y: Math.round(mr.top + Math.min(48, mr.height / 2))
+      };
+    }
+    return { x: 280, y: 160 };
+  }
+
+  function syncSafeTriangleAttrs() {
+    if (!activeMenuEl?.setAttribute) return;
+    const tri = submenuAimState?.triangle || null;
+    if (!tri || !submenuAimState) {
+      activeMenuEl.removeAttribute?.('data-safe-triangle-key');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-locked');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-placement');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-apex');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-edge-x');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-top-y');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-bottom-y');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-pad-y');
+      activeMenuEl.removeAttribute?.('data-safe-triangle-backoff');
+      return;
+    }
+    activeMenuEl.setAttribute('data-safe-triangle-key', submenuAimState.submenuKey);
+    activeMenuEl.setAttribute('data-safe-triangle-locked', submenuAimState.locked ? 'true' : 'false');
+    activeMenuEl.setAttribute('data-safe-triangle-placement', tri.placement);
+    activeMenuEl.setAttribute('data-safe-triangle-apex', `${tri.apex.x},${tri.apex.y}`);
+    activeMenuEl.setAttribute('data-safe-triangle-edge-x', String(tri.edgeX));
+    activeMenuEl.setAttribute('data-safe-triangle-top-y', String(tri.topVertex.y));
+    activeMenuEl.setAttribute('data-safe-triangle-bottom-y', String(tri.bottomVertex.y));
+    activeMenuEl.setAttribute('data-safe-triangle-pad-y', String(tri.verticalPadPx));
+    activeMenuEl.setAttribute('data-safe-triangle-backoff', String(tri.apexBackoffPx));
+  }
+
+  function rebuildSafeTriangleForEntry(submenuKey, entry, { anchorPoint = null, locked = false, enteredSubmenu = false } = {}) {
+    if (!submenuKey || !entry?.stableRect) {
+      submenuAimState = null;
+      syncSafeTriangleAttrs();
+      return;
+    }
+    const placement = entry.stableRect.placement || 'right';
+    const hasFiniteAnchor = Boolean(anchorPoint && Number.isFinite(anchorPoint.x) && Number.isFinite(anchorPoint.y));
+    const anchorInsidePrimary = hasFiniteAnchor && (!activeMenuStableRect || isPointInRect(anchorPoint, activeMenuStableRect, 12));
+    const resolvedAnchor = anchorInsidePrimary
+      ? { x: anchorPoint.x, y: anchorPoint.y }
+      : getFallbackTriggerAnchor(entry.triggerEl, placement);
+    const triangle = computeSubmenuSafeTriangle({
+      anchorPoint: resolvedAnchor,
+      submenuRect: entry.stableRect,
+      placement
+    });
+    submenuAimState = {
+      submenuKey,
+      locked: Boolean(locked),
+      enteredSubmenu: Boolean(enteredSubmenu),
+      anchorPoint: resolvedAnchor,
+      triangle,
+      submenuRect: entry.stableRect
+    };
+    syncSafeTriangleAttrs();
+  }
+
+  function lockActiveSafeTriangle() {
+    if (!submenuAimState || submenuAimState.locked || submenuAimState.enteredSubmenu) return;
+    submenuAimState.locked = true;
+    syncSafeTriangleAttrs();
+  }
+
+  function isPointerProtectedBySafeTriangle(pt) {
+    if (!openSubmenuKey || !submenuAimState || submenuAimState.submenuKey !== openSubmenuKey) return false;
+    if (submenuAimState.enteredSubmenu) return false;
+    if (!pt || !submenuAimState.triangle) return false;
+    return isPointInSafeTriangle(pt, submenuAimState.triangle);
+  }
+
+  function scheduleDwellMenuIntent(targetKey, actionFn) {
+    if (submenuDwellTarget === targetKey && submenuDwellTimer) return;
+    if (submenuDwellTimer) {
+      clearTimeout(submenuDwellTimer);
+      submenuDwellTimer = null;
+    }
+    submenuDwellTarget = targetKey;
+    submenuDwellTimer = setTimeout(() => {
+      submenuDwellTimer = null;
+      submenuDwellTarget = null;
+      if (disposed || !openMenuKey) return;
+      actionFn();
+    }, SUBMENU_SAFE_TRIANGLE_SPEC.dwellSwitchMs);
+  }
+
+  function handleHoverSubmenuTrigger(submenuKey, pointerPos = null) {
+    if (!openMenuKey || !activeMenuSubmenus.has(submenuKey)) return;
+    if (pointerPos && Number.isFinite(pointerPos.x) && Number.isFinite(pointerPos.y)) {
+      lastMenuPointerPos = { x: pointerPos.x, y: pointerPos.y };
+    }
+    if (openSubmenuKey === submenuKey) {
+      clearSubmenuTimers();
+      const entry = activeMenuSubmenus.get(submenuKey);
+      if (entry?.stableRect) {
+        rebuildSafeTriangleForEntry(submenuKey, entry, {
+          anchorPoint: lastMenuPointerPos,
+          locked: false,
+          enteredSubmenu: false
+        });
+      }
+      return;
+    }
+    if (!openSubmenuKey) {
+      scheduleSubmenuOpen(submenuKey);
+      return;
+    }
+    lockActiveSafeTriangle();
+    const checkPt = lastMenuPointerPos;
+    if (isPointerProtectedBySafeTriangle(checkPt)) {
+      scheduleDwellMenuIntent(submenuKey, () => {
+        setOpenSubmenu(submenuKey, { anchorPoint: lastMenuPointerPos });
+      });
+      return;
+    }
+    setOpenSubmenu(submenuKey, { anchorPoint: lastMenuPointerPos });
+  }
+
+  function handleHoverPlainMenuItem(pointerPos = null) {
+    if (!openMenuKey || !openSubmenuKey) return;
+    if (pointerPos && Number.isFinite(pointerPos.x) && Number.isFinite(pointerPos.y)) {
+      lastMenuPointerPos = { x: pointerPos.x, y: pointerPos.y };
+    }
+    lockActiveSafeTriangle();
+    const checkPt = lastMenuPointerPos;
+    if (isPointerProtectedBySafeTriangle(checkPt)) {
+      scheduleDwellMenuIntent('__plain__', () => {
+        setOpenSubmenu(null);
+      });
+      return;
+    }
+    scheduleSubmenuClose(null, 80);
+  }
+
+  function syncMenuHostAttributes(host) {
+    if (!host) return;
+    const htmlEl = doc?.documentElement;
+    for (const attr of ['data-agy-theme', 'data-agy-compact-viewport', 'data-agy-short-viewport']) {
+      const val = hostContainerEl?.getAttribute?.(attr) || htmlEl?.getAttribute?.(attr) || '';
+      if (val) host.setAttribute?.(attr, val);
+      else host.removeAttribute?.(attr);
+    }
+    if (host.style?.setProperty) {
+      host.style.setProperty('--agy-sb-font-size', `${normalizeFontSize(settings.fontSize)}px`);
+    }
+  }
+
+  function ensureMenuHost() {
+    if (!doc) return null;
+    if (!menuHostEl || (!menuHostEl.parentNode && !menuHostEl.parentElement)) {
+      const existing = doc.getElementById?.('agy-sidebar-menu-root');
+      if (existing) {
+        try { existing.remove?.(); } catch {}
+      }
+      const host = doc.createElement('div');
+      host.id = 'agy-sidebar-menu-root';
+      const mountParent = doc.body || doc.documentElement || sidebarRootEl;
+      if (!mountParent) return null;
+      mountParent.appendChild(host);
+      const sr = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+      const styleEl = doc.createElement('style');
+      styleEl.textContent = MENU_SHADOW_CSS;
+      sr.appendChild(styleEl);
+      menuHostEl = host;
+      menuShadowRoot = sr;
+    }
+    syncMenuHostAttributes(menuHostEl);
+    return menuShadowRoot;
+  }
+
+  function positionActiveMenuEl() {
+    if (!activeMenuEl) return;
+    const vp = getViewportSize();
+    const triggerRect = readElementRect(activeMenuAnchorEl);
+    const rowRect = readElementRect(activeMenuRowEl);
+    const sidebarRect = readElementRect(hostContainerEl) || readElementRect(sidebarRootEl);
+    const size = measureStableLayoutSize(activeMenuEl, 212, 240);
+    const pos = computeFlyoutMenuPosition({
+      triggerRect,
+      rowRect,
+      sidebarRect,
+      menuWidth: size.width,
+      menuHeight: size.height,
+      viewportWidth: vp.width,
+      viewportHeight: vp.height
+    });
+    const clampedH = Math.min(size.height, pos.maxHeight);
+    activeMenuStableRect = {
+      left: pos.left,
+      top: pos.top,
+      right: pos.left + size.width,
+      bottom: pos.top + clampedH,
+      width: size.width,
+      height: clampedH,
+      placement: pos.placement
+    };
+    activeMenuEl.setAttribute('data-placement', pos.placement);
+    if (activeMenuEl.style) {
+      activeMenuEl.style.left = `${pos.left}px`;
+      activeMenuEl.style.top = `${pos.top}px`;
+      activeMenuEl.style.maxHeight = `${pos.maxHeight}px`;
+    }
+  }
+
+  function positionSubmenuEntry(entry) {
+    if (!entry?.submenuEl || !activeMenuEl) return;
+    const vp = getViewportSize();
+    const parentMenuRect = activeMenuStableRect || readElementRect(activeMenuEl);
+    const triggerRect = readElementRect(entry.triggerEl);
+    const size = measureStableLayoutSize(entry.submenuEl, 196, 160);
+    const pos = computeSubmenuFlyoutPosition({
+      parentMenuRect,
+      triggerRect,
+      submenuWidth: size.width,
+      submenuHeight: size.height,
+      viewportWidth: vp.width,
+      viewportHeight: vp.height
+    });
+    const clampedH = Math.min(size.height, pos.maxHeight);
+    entry.stableRect = {
+      left: pos.left,
+      top: pos.top,
+      right: pos.left + size.width,
+      bottom: pos.top + clampedH,
+      width: size.width,
+      height: clampedH,
+      placement: pos.placement
+    };
+    entry.submenuEl.setAttribute('data-placement', pos.placement);
+    if (entry.submenuEl.style) {
+      entry.submenuEl.style.left = `${pos.left}px`;
+      entry.submenuEl.style.top = `${pos.top}px`;
+      entry.submenuEl.style.maxHeight = `${pos.maxHeight}px`;
+    }
+  }
+
+  function syncOpenSubmenus({ focusFirst = false, anchorPoint = null, preserveLockedAim = false } = {}) {
+    let openedKey = null;
+    let openedEntry = null;
+    for (const [key, entry] of activeMenuSubmenus.entries()) {
+      const isOpen = Boolean(openSubmenuKey && openSubmenuKey === key);
+      entry.wrapEl?.setAttribute?.('data-submenu-open', isOpen ? 'true' : 'false');
+      entry.triggerEl?.setAttribute?.('aria-expanded', isOpen ? 'true' : 'false');
+      entry.submenuEl?.setAttribute?.('data-submenu-open', isOpen ? 'true' : 'false');
+      if (isOpen) {
+        openedKey = key;
+        openedEntry = entry;
+        positionSubmenuEntry(entry);
+      }
+    }
+    if (openedKey && openedEntry) {
+      const keepLocked = Boolean(
+        preserveLockedAim
+        && submenuAimState
+        && submenuAimState.submenuKey === openedKey
+        && submenuAimState.locked
+      );
+      rebuildSafeTriangleForEntry(openedKey, openedEntry, {
+        anchorPoint: keepLocked ? submenuAimState.anchorPoint : (anchorPoint || lastMenuPointerPos),
+        locked: keepLocked,
+        enteredSubmenu: keepLocked ? Boolean(submenuAimState?.enteredSubmenu) : false
+      });
+    } else {
+      submenuAimState = null;
+      syncSafeTriangleAttrs();
+    }
+    if (openedEntry && focusFirst) {
+      const firstEnabled = Array.from(openedEntry.submenuEl.querySelectorAll?.('button.agy-sb-menu-item') || [])
+        .find((btn) => !btn.disabled);
+      if (firstEnabled && typeof firstEnabled.focus === 'function') {
+        try { firstEnabled.focus(); } catch {}
+      }
+    }
+  }
+
+  function setOpenSubmenu(submenuKey, { focusFirst = false, anchorPoint = null } = {}) {
+    clearSubmenuTimers();
+    const next = submenuKey || null;
+    if (openSubmenuKey === next && !focusFirst) {
+      if (next) {
+        const entry = activeMenuSubmenus.get(next);
+        if (entry) {
+          positionSubmenuEntry(entry);
+          rebuildSafeTriangleForEntry(next, entry, {
+            anchorPoint: anchorPoint || lastMenuPointerPos,
+            locked: false,
+            enteredSubmenu: false
+          });
+        }
+      }
+      return;
+    }
+    openSubmenuKey = next;
+    syncOpenSubmenus({ focusFirst, anchorPoint });
+  }
+
+  function scheduleSubmenuOpen(submenuKey) {
+    clearSubmenuTimers();
+    if (!submenuKey) return;
+    if (openSubmenuKey === submenuKey) return;
+    submenuOpenTimer = setTimeout(() => {
+      submenuOpenTimer = null;
+      if (disposed || !openMenuKey || !activeMenuSubmenus.has(submenuKey)) return;
+      openSubmenuKey = submenuKey;
+      syncOpenSubmenus({ anchorPoint: lastMenuPointerPos });
+    }, 80);
+  }
+
+  function scheduleSubmenuClose(targetKey = null, delayMs = 80) {
+    if (submenuOpenTimer) {
+      clearTimeout(submenuOpenTimer);
+      submenuOpenTimer = null;
+    }
+    if (submenuCloseTimer) {
+      clearTimeout(submenuCloseTimer);
+      submenuCloseTimer = null;
+    }
+    submenuCloseTimer = setTimeout(() => {
+      submenuCloseTimer = null;
+      if (disposed || !openMenuKey) return;
+      if (targetKey && openSubmenuKey !== targetKey) return;
+      if (!openSubmenuKey) return;
+      openSubmenuKey = null;
+      syncOpenSubmenus();
+    }, delayMs);
+  }
+
+  function clearMenuPortalContent() {
+    clearSubmenuTimers();
+    activeMenuSubmenus.clear();
+    activeMenuEl = null;
+    activeMenuStableRect = null;
+    submenuAimState = null;
+    lastMenuPointerPos = null;
+    if (menuShadowRoot) {
+      const nodes = Array.from(menuShadowRoot.querySelectorAll?.('.agy-sb-menu, .agy-sb-submenu') || []);
+      for (const n of nodes) {
+        n.remove?.();
+      }
+    }
+  }
+
+  function dismissOpenMenusInDom({ restoreFocus = false } = {}) {
+    const prevAnchor = activeMenuAnchorEl;
     openMenuKey = null;
     openSubmenuKey = null;
-    if (!shadowRoot?.querySelectorAll) return;
-    for (const menuEl of Array.from(shadowRoot.querySelectorAll('.agy-sb-menu'))) {
-      menuEl.remove?.();
+    pendingRenderMenuSpec = null;
+    clearMenuPortalContent();
+    activeMenuAnchorEl = null;
+    activeMenuRowEl = null;
+    if (menuHostEl) {
+      try { menuHostEl.remove?.(); } catch {}
     }
-    for (const openRow of Array.from(shadowRoot.querySelectorAll('[data-menu-open="true"]'))) {
-      openRow.setAttribute?.('data-menu-open', 'false');
+    menuHostEl = null;
+    menuShadowRoot = null;
+    if (shadowRoot?.querySelectorAll) {
+      for (const menuEl of Array.from(shadowRoot.querySelectorAll('.agy-sb-menu'))) {
+        menuEl.remove?.();
+      }
+      for (const openRow of Array.from(shadowRoot.querySelectorAll('[data-menu-open="true"]'))) {
+        openRow.setAttribute?.('data-menu-open', 'false');
+      }
+      for (const openBtn of Array.from(shadowRoot.querySelectorAll('button[aria-expanded="true"][data-action$="-menu"]'))) {
+        openBtn.setAttribute?.('aria-expanded', 'false');
+      }
+    }
+    if (restoreFocus && prevAnchor && typeof prevAnchor.focus === 'function') {
+      try { prevAnchor.focus(); } catch {}
+    }
+  }
+
+  /**
+   * Mounts a flyout menu into the top-level #agy-sidebar-menu-root portal and
+   * positions it to the right of the sidebar (with viewport edge clamping).
+   * @param {{ menuKey: string, menuType: string, anchorEl: any, rowEl: any, depth?: number, buildMenu: () => any, preserveSubmenu?: boolean }} opts
+   */
+  function openFlyoutMenu({ menuKey, menuType, anchorEl, rowEl, depth = 0, buildMenu, preserveSubmenu = false }) {
+    const savedSubmenu = preserveSubmenu ? openSubmenuKey : null;
+    dismissOpenMenusInDom();
+    if (!menuKey || typeof buildMenu !== 'function') return;
+    const sr = ensureMenuHost();
+    if (!sr) return;
+    openMenuKey = menuKey;
+    openSubmenuKey = savedSubmenu;
+    activeMenuAnchorEl = anchorEl || null;
+    activeMenuRowEl = rowEl || null;
+    rowEl?.setAttribute?.('data-menu-open', 'true');
+    anchorEl?.setAttribute?.('aria-expanded', 'true');
+
+    const registrations = [];
+    collectingMenuSubmenus = registrations;
+    let menuEl = null;
+    try {
+      menuEl = buildMenu();
+    } finally {
+      collectingMenuSubmenus = null;
+    }
+    if (!menuEl) {
+      dismissOpenMenusInDom();
+      return;
+    }
+    menuEl.setAttribute('role', 'menu');
+    menuEl.setAttribute('data-flyout', 'true');
+    menuEl.setAttribute('data-menu-key', menuKey);
+    menuEl.setAttribute('data-menu-type', menuType || 'node');
+    menuEl.setAttribute('data-depth', String(depth));
+    menuEl.setAttribute('tabindex', '-1');
+    sr.appendChild(menuEl);
+    activeMenuEl = menuEl;
+
+    for (const reg of registrations) {
+      activeMenuSubmenus.set(reg.submenuKey, reg);
+      sr.appendChild(reg.submenuEl);
+    }
+
+    if (openSubmenuKey && !activeMenuSubmenus.has(openSubmenuKey)) {
+      openSubmenuKey = null;
+    }
+
+    positionActiveMenuEl();
+    syncOpenSubmenus();
+    if (typeof win?.requestAnimationFrame === 'function') {
+      win.requestAnimationFrame(() => {
+        if (disposed || openMenuKey !== menuKey || !activeMenuEl) return;
+        positionActiveMenuEl();
+        if (openSubmenuKey) syncOpenSubmenus({ preserveLockedAim: true });
+      });
     }
   }
 
@@ -4468,6 +4985,7 @@ async function mount(ctx) {
         cur.id === 'agy-sidebar-enhanced-root'
         || cur.id === 'agy-sidebar-native-toggle-root'
         || cur.id === 'agy-sidebar-modal-root'
+        || cur.id === 'agy-sidebar-menu-root'
         || cur.id === 'agy-sidebar-draft-target-root'
       ) {
         return true;
@@ -5221,11 +5739,16 @@ async function mount(ctx) {
       syncAnimationPauseState();
       if (syncSideQuestionState()) render();
     };
+    const onResize = () => {
+      if (openMenuKey) dismissOpenMenusInDom();
+    };
     win.addEventListener('blur', onBlur);
     win.addEventListener('focus', onFocus);
+    win.addEventListener('resize', onResize);
     disposers.push(() => {
       win.removeEventListener('blur', onBlur);
       win.removeEventListener('focus', onFocus);
+      win.removeEventListener('resize', onResize);
     });
   }
   if (doc && typeof doc.addEventListener === 'function') {
@@ -5234,8 +5757,152 @@ async function mount(ctx) {
       syncAnimationPauseState();
       if (!isWindowBlurred && syncSideQuestionState()) render();
     };
+    const isEventInsideActiveMenu = (e) => {
+      const path = typeof e?.composedPath === 'function' ? e.composedPath() : [];
+      if (path.length > 0) {
+        return path.some((node) => node === menuHostEl || node === menuShadowRoot || node === activeMenuAnchorEl);
+      }
+      const target = e?.target;
+      if (!target) return false;
+      if (target === menuHostEl || target === activeMenuAnchorEl) return true;
+      if (menuHostEl?.contains?.(target) || activeMenuAnchorEl?.contains?.(target)) return true;
+      return false;
+    };
+    const onGlobalMenuPointerMove = (e) => {
+      if (!openMenuKey || !e) return;
+      const cx = Number(e.clientX);
+      const cy = Number(e.clientY);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+      const pt = { x: cx, y: cy };
+      lastMenuPointerPos = pt;
+      if (!openSubmenuKey) return;
+      const openEntry = activeMenuSubmenus.get(openSubmenuKey);
+      if (!openEntry) return;
+
+      if (openEntry.stableRect && isPointInRect(pt, openEntry.stableRect, 1)) {
+        clearSubmenuTimers();
+        if (submenuAimState && submenuAimState.submenuKey === openSubmenuKey) {
+          submenuAimState.enteredSubmenu = true;
+          submenuAimState.locked = false;
+          syncSafeTriangleAttrs();
+        }
+        return;
+      }
+
+      const trigRect = readElementRect(openEntry.triggerEl);
+      if (trigRect && isPointInRect(pt, trigRect, 0)) {
+        clearSubmenuTimers();
+        if (openEntry.stableRect) {
+          rebuildSafeTriangleForEntry(openSubmenuKey, openEntry, {
+            anchorPoint: pt,
+            locked: false,
+            enteredSubmenu: false
+          });
+        }
+        return;
+      }
+
+      lockActiveSafeTriangle();
+
+      if (!activeMenuStableRect || !isPointInRect(pt, activeMenuStableRect, 0)) {
+        if (submenuDwellTimer) {
+          clearTimeout(submenuDwellTimer);
+          submenuDwellTimer = null;
+          submenuDwellTarget = null;
+        }
+        if (submenuCloseTimer) {
+          clearTimeout(submenuCloseTimer);
+          submenuCloseTimer = null;
+        }
+        return;
+      }
+
+      if (submenuAimState && !submenuAimState.enteredSubmenu && !isPointerProtectedBySafeTriangle(pt)) {
+        for (const [subKey, entry] of activeMenuSubmenus.entries()) {
+          if (subKey === openSubmenuKey) continue;
+          const r = readElementRect(entry.triggerEl);
+          if (r && isPointInRect(pt, r, 0)) {
+            setOpenSubmenu(subKey, { anchorPoint: pt });
+            return;
+          }
+        }
+        if (submenuDwellTarget === '__plain__') {
+          clearSubmenuTimers();
+          setOpenSubmenu(null);
+        }
+      }
+    };
+    const onGlobalMenuPointerDown = (e) => {
+      if (!openMenuKey) return;
+      if (isEventInsideActiveMenu(e)) return;
+      dismissOpenMenusInDom();
+    };
+    const onGlobalMenuKeyDown = (e) => {
+      if (!openMenuKey || !activeMenuEl) return;
+      const key = e?.key;
+      if (!key) return;
+      if (key === 'Escape') {
+        e._agyMenuHandled = true;
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        e?.stopImmediatePropagation?.();
+        if (openSubmenuKey) {
+          const entry = activeMenuSubmenus.get(openSubmenuKey);
+          setOpenSubmenu(null);
+          if (entry?.triggerEl && typeof entry.triggerEl.focus === 'function') {
+            try { entry.triggerEl.focus(); } catch {}
+          }
+        } else {
+          dismissOpenMenusInDom({ restoreFocus: true });
+        }
+        return;
+      }
+      if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'ArrowRight' && key !== 'ArrowLeft') return;
+      const activeEl = menuShadowRoot?.activeElement || doc?.activeElement || null;
+      const openSubEntry = openSubmenuKey ? activeMenuSubmenus.get(openSubmenuKey) : null;
+      const inSubmenu = Boolean(openSubEntry?.submenuEl && activeEl && openSubEntry.submenuEl.contains?.(activeEl));
+      const scopeEl = inSubmenu ? openSubEntry.submenuEl : activeMenuEl;
+      const items = Array.from(scopeEl.querySelectorAll?.('button.agy-sb-menu-item') || []).filter((btn) => !btn.disabled);
+      if (items.length === 0) return;
+      const curIdx = items.indexOf(activeEl);
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const delta = key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = curIdx < 0 ? (delta > 0 ? 0 : items.length - 1) : (curIdx + delta + items.length) % items.length;
+        try { items[nextIdx]?.focus?.(); } catch {}
+        return;
+      }
+      if (key === 'ArrowRight' && !inSubmenu && activeEl) {
+        const subKey = activeEl.getAttribute?.('data-submenu-trigger');
+        if (subKey && activeMenuSubmenus.has(subKey)) {
+          e?.preventDefault?.();
+          e?.stopPropagation?.();
+          setOpenSubmenu(subKey, { focusFirst: true });
+        }
+        return;
+      }
+      if (key === 'ArrowLeft' && inSubmenu && openSubEntry) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        setOpenSubmenu(null);
+        try { openSubEntry.triggerEl?.focus?.(); } catch {}
+      }
+    };
     doc.addEventListener('visibilitychange', onVis);
-    disposers.push(() => doc.removeEventListener('visibilitychange', onVis));
+    doc.addEventListener('pointermove', onGlobalMenuPointerMove, true);
+    doc.addEventListener('mousemove', onGlobalMenuPointerMove, true);
+    doc.addEventListener('pointerdown', onGlobalMenuPointerDown, true);
+    doc.addEventListener('mousedown', onGlobalMenuPointerDown, true);
+    doc.addEventListener('keydown', onGlobalMenuKeyDown, true);
+    disposers.push(() => {
+      doc.removeEventListener('visibilitychange', onVis);
+      doc.removeEventListener('pointermove', onGlobalMenuPointerMove, true);
+      doc.removeEventListener('mousemove', onGlobalMenuPointerMove, true);
+      doc.removeEventListener('pointerdown', onGlobalMenuPointerDown, true);
+      doc.removeEventListener('mousedown', onGlobalMenuPointerDown, true);
+      doc.removeEventListener('keydown', onGlobalMenuKeyDown, true);
+    });
   }
 
   function buildWorktreeSessionsMap() {
@@ -5912,14 +6579,23 @@ async function mount(ctx) {
   function buildMenuItemEl({ label = '', iconSvg = '', action = '', tone = '', disabled = false, title = '', onClick } = {}) {
     const btn = buildEl('button', 'agy-sb-menu-item');
     btn.type = 'button';
+    btn.setAttribute('role', 'menuitem');
     if (action) btn.setAttribute('data-action', action);
     if (tone) btn.setAttribute('data-tone', tone);
-    if (title) btn.setAttribute('title', title);
+    btn.setAttribute('title', title || label);
     if (disabled) btn.disabled = true;
     if (iconSvg) {
       btn.appendChild(buildIconEl('span', 'agy-sb-menu-icon', iconSvg));
     }
-    btn.appendChild(buildEl('span', '', label));
+    btn.appendChild(buildEl('span', 'agy-sb-menu-label', label));
+    if (collectingMenuSubmenus) {
+      btn.addEventListener('mouseenter', (e) => {
+        const pt = (Number.isFinite(Number(e?.clientX)) && Number.isFinite(Number(e?.clientY)))
+          ? { x: Number(e.clientX), y: Number(e.clientY) }
+          : null;
+        handleHoverPlainMenuItem(pt);
+      });
+    }
     if (typeof onClick === 'function') {
       btn.addEventListener('click', onClick);
     }
@@ -5935,25 +6611,72 @@ async function mount(ctx) {
 
     const trigger = buildEl('button', 'agy-sb-menu-item');
     trigger.type = 'button';
+    trigger.setAttribute('role', 'menuitem');
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('title', label);
     if (action) trigger.setAttribute('data-action', action);
+    if (submenuKey) trigger.setAttribute('data-submenu-trigger', submenuKey);
     trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     if (iconSvg) {
       trigger.appendChild(buildIconEl('span', 'agy-sb-menu-icon', iconSvg));
     }
-    trigger.appendChild(buildEl('span', '', label));
+    trigger.appendChild(buildEl('span', 'agy-sb-menu-label', label));
     trigger.appendChild(buildIconEl('span', 'agy-sb-menu-chevron', ICON_CHEVRON_SVG));
     trigger.addEventListener('click', (e) => {
       e?.stopPropagation?.();
-      openSubmenuKey = openSubmenuKey === submenuKey ? null : submenuKey;
-      render();
+      const pt = (Number.isFinite(Number(e?.clientX)) && Number.isFinite(Number(e?.clientY)))
+        ? { x: Number(e.clientX), y: Number(e.clientY) }
+        : lastMenuPointerPos;
+      if (activeMenuSubmenus.has(submenuKey)) {
+        setOpenSubmenu(openSubmenuKey === submenuKey ? null : submenuKey, { anchorPoint: pt });
+      } else {
+        openSubmenuKey = openSubmenuKey === submenuKey ? null : submenuKey;
+        render();
+      }
+    });
+    trigger.addEventListener('mouseenter', (e) => {
+      const pt = (Number.isFinite(Number(e?.clientX)) && Number.isFinite(Number(e?.clientY)))
+        ? { x: Number(e.clientX), y: Number(e.clientY) }
+        : null;
+      if (activeMenuSubmenus.has(submenuKey)) {
+        handleHoverSubmenuTrigger(submenuKey, pt);
+      }
+    });
+    trigger.addEventListener('mouseleave', () => {
+      if (openSubmenuKey === submenuKey) {
+        lockActiveSafeTriangle();
+      }
     });
     wrap.appendChild(trigger);
 
     const sub = buildEl('div', 'agy-sb-submenu');
-    for (const item of items) {
-      sub.appendChild(buildMenuItemEl(item));
+    sub.setAttribute('role', 'menu');
+    sub.setAttribute('data-flyout', 'true');
+    if (submenuKey) sub.setAttribute('data-submenu-for', submenuKey);
+    sub.setAttribute('data-submenu-open', isOpen ? 'true' : 'false');
+    sub.addEventListener('mouseenter', () => {
+      clearSubmenuTimers();
+      if (submenuAimState && submenuAimState.submenuKey === submenuKey) {
+        submenuAimState.enteredSubmenu = true;
+        submenuAimState.locked = false;
+        syncSafeTriangleAttrs();
+      }
+    });
+    const prevCollector = collectingMenuSubmenus;
+    collectingMenuSubmenus = null;
+    try {
+      for (const item of items) {
+        sub.appendChild(buildMenuItemEl(item));
+      }
+    } finally {
+      collectingMenuSubmenus = prevCollector;
     }
-    wrap.appendChild(sub);
+
+    if (collectingMenuSubmenus && submenuKey) {
+      collectingMenuSubmenus.push({ submenuKey, wrapEl: wrap, triggerEl: trigger, submenuEl: sub });
+    } else {
+      wrap.appendChild(sub);
+    }
     return wrap;
   }
 
@@ -6716,6 +7439,8 @@ async function mount(ctx) {
     const moreBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
     moreBtn.type = 'button';
     moreBtn.setAttribute('data-action', 'session-menu');
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.setAttribute('aria-expanded', isMenuOpen ? 'true' : 'false');
     moreBtn.setAttribute('aria-label', t('aria.sessionActions'));
     moreBtn.setAttribute('title', t('aria.sessionActions'));
     rowActions.appendChild(moreBtn);
@@ -6723,8 +7448,7 @@ async function mount(ctx) {
     row.appendChild(meta);
 
     row.addEventListener('click', () => {
-      openMenuKey = null;
-      openSubmenuKey = null;
+      dismissOpenMenusInDom();
       void activateSessionRow(session);
     });
 
@@ -6752,8 +7476,7 @@ async function mount(ctx) {
         iconSvg: ICON_EDIT_SVG,
         action: 'rename-session',
         onClick: () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           inlineDialog = {
             kind: 'rename-session',
             cascadeId: session.cascadeId,
@@ -6768,8 +7491,7 @@ async function mount(ctx) {
         iconSvg: ICON_PIN_SVG,
         action: 'pin-session',
         onClick: async () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           await (/** @type {any} */ (ctx.bridge)).post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
           await refreshBootstrap();
         }
@@ -6780,8 +7502,7 @@ async function mount(ctx) {
         iconSvg: ICON_UNREAD_SVG,
         action: 'toggle-unread-session',
         onClick: async () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           await toggleSessionUnread(session);
         }
       }));
@@ -6792,6 +7513,7 @@ async function mount(ctx) {
           iconSvg: ICON_SIDE_QUESTION_SVG,
           action: 'menu-jump-side-question',
           onClick: async (e) => {
+            dismissOpenMenusInDom();
             await triggerJumpSideQuestion(e);
           }
         }));
@@ -6801,8 +7523,7 @@ async function mount(ctx) {
             iconSvg: ICON_UNREAD_SVG,
             action: 'mark-side-question-read',
             onClick: () => {
-              openMenuKey = null;
-              openSubmenuKey = null;
+              dismissOpenMenusInDom();
               sideQuestionTracker.markRead(session.cascadeId, null);
               syncSideQuestionState();
               render();
@@ -6819,8 +7540,7 @@ async function mount(ctx) {
           label: t('action.copySessionTitle'),
           action: 'copy-session-title',
           onClick: () => {
-            openMenuKey = null;
-            openSubmenuKey = null;
+            dismissOpenMenusInDom();
             void copyTextToClipboard(titleText, t('toast.copiedText', { text: titleText }));
           }
         },
@@ -6828,8 +7548,7 @@ async function mount(ctx) {
           label: t('action.copySessionId'),
           action: 'copy-session-id',
           onClick: () => {
-            openMenuKey = null;
-            openSubmenuKey = null;
+            dismissOpenMenusInDom();
             void copyTextToClipboard(session.cascadeId, t('toast.copiedSessionId', { id: session.cascadeId }));
           }
         },
@@ -6838,8 +7557,7 @@ async function mount(ctx) {
           action: 'copy-session-project-name',
           disabled: !sessionProjName,
           onClick: () => {
-            openMenuKey = null;
-            openSubmenuKey = null;
+            dismissOpenMenusInDom();
             if (sessionProjName) {
               lastCopiedProjectName = sessionProjName;
               void copyTextToClipboard(sessionProjName, t('toast.copiedProjectName', { name: sessionProjName }));
@@ -6860,6 +7578,7 @@ async function mount(ctx) {
           label: t('action.splitRight'),
           action: 'split-session-right',
           onClick: () => {
+            dismissOpenMenusInDom();
             void openSessionSplit(session, 'right');
           }
         },
@@ -6868,6 +7587,7 @@ async function mount(ctx) {
           action: 'split-session-new-window',
           disabled: !(session.worktreePath || session.workspaceUri),
           onClick: () => {
+            dismissOpenMenusInDom();
             void openSessionSplit(session, 'window');
           }
         },
@@ -6876,6 +7596,7 @@ async function mount(ctx) {
               label: t('action.splitPcWeb'),
               action: 'split-session-pc-web',
               onClick: () => {
+                dismissOpenMenusInDom();
                 void openSessionSplit(session, 'pc-web');
               }
             }]
@@ -6891,8 +7612,7 @@ async function mount(ctx) {
 
       const canFork = Number(session.stepCount || 0) > 0;
       const runForkAction = async (target) => {
-        openMenuKey = null;
-        openSubmenuKey = null;
+        dismissOpenMenusInDom();
         const forkRes = await (/** @type {any} */ (ctx.bridge)).post('/session/fork', {
           cascadeId: session.cascadeId,
           target
@@ -6943,57 +7663,6 @@ async function mount(ctx) {
         ]
       }));
 
-      const activeMoveProjects = orgState.projects.filter((p) => !p.archived);
-      const moveProjectItems = activeMoveProjects.map((projItem) => {
-        const targetProjId = projItem.nativeProjectId || projItem.id;
-        const isCurrentProj = session.projectId === projItem.id || (session.nativeProjectId && session.nativeProjectId === targetProjId);
-        return {
-          label: `${isCurrentProj ? '✓ ' : ''}${projItem.name || projItem.id}`,
-          action: 'move-session-to-project',
-          onClick: async () => {
-            openMenuKey = null;
-            openSubmenuKey = null;
-            const moveRes = await (/** @type {any} */ (ctx.bridge)).post('/session/move-project', {
-              cascadeId: session.cascadeId,
-              projectId: targetProjId
-            });
-            if (moveRes?.ok) {
-              toastBanner = { tone: 'info', text: t('toast.movedToProject', { project: projItem.name || targetProjId }) };
-              await refreshBootstrap();
-            } else {
-              toastBanner = { tone: 'error', text: translateError(moveRes?.error, 'error.moveProjectFailed') };
-              render();
-            }
-          }
-        };
-      });
-      moveProjectItems.push({
-        label: `${!session.projectId ? '✓ ' : ''}${t('action.outsideOfProject')}`,
-        action: 'move-session-outside-project',
-        onClick: async () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
-          const moveRes = await (/** @type {any} */ (ctx.bridge)).post('/session/move-project', {
-            cascadeId: session.cascadeId,
-            projectId: 'outside-of-project'
-          });
-          if (moveRes?.ok) {
-            toastBanner = { tone: 'info', text: t('toast.movedToProject', { project: t('action.outsideOfProject') }) };
-            await refreshBootstrap();
-          } else {
-            toastBanner = { tone: 'error', text: translateError(moveRes?.error, 'error.moveProjectFailed') };
-            render();
-          }
-        }
-      });
-      menu.appendChild(buildSubmenuEl({
-        label: t('action.moveToProject'),
-        iconSvg: ICON_MOVE_FOLDER_SVG,
-        submenuKey: `${menuKey}:move-project`,
-        action: 'session-move-project-submenu',
-        items: moveProjectItems
-      }));
-
       menu.appendChild(buildEl('div', 'agy-sb-menu-divider'));
 
       // Group 3: Archive, Delete (aligned with native menu)
@@ -7002,8 +7671,7 @@ async function mount(ctx) {
         iconSvg: ICON_ARCHIVE_SVG,
         action: 'archive-session',
         onClick: async () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           await toggleSessionArchive(session);
         }
       }));
@@ -7014,8 +7682,7 @@ async function mount(ctx) {
         action: 'delete-session',
         tone: 'danger',
         onClick: async () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           await deleteSessionAction(session);
         }
       }));
@@ -7028,14 +7695,26 @@ async function mount(ctx) {
       const willOpen = openMenuKey !== menuKey;
       dismissOpenMenusInDom();
       if (willOpen) {
-        openMenuKey = menuKey;
-        row.setAttribute('data-menu-open', 'true');
-        wrap.appendChild(buildSessionMenu());
+        openFlyoutMenu({
+          menuKey,
+          menuType: 'session',
+          anchorEl: moreBtn,
+          rowEl: row,
+          depth: d,
+          buildMenu: buildSessionMenu
+        });
       }
     });
 
-    if (openMenuKey === `session:${containerId}:${session.cascadeId}`) {
-      wrap.appendChild(buildSessionMenu());
+    if (openMenuKey === menuKey) {
+      pendingRenderMenuSpec = {
+        menuKey,
+        menuType: 'session',
+        anchorEl: moreBtn,
+        rowEl: row,
+        depth: d,
+        buildMenu: buildSessionMenu
+      };
     }
 
     return wrap;
@@ -7337,17 +8016,14 @@ async function mount(ctx) {
       rowActions.appendChild(archWtBtn);
     }
 
+    const wtMenuKey = `wt:${wt.worktreeId}`;
     const menuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
     menuBtn.type = 'button';
     menuBtn.setAttribute('data-action', 'worktree-menu');
+    menuBtn.setAttribute('aria-haspopup', 'menu');
+    menuBtn.setAttribute('aria-expanded', openMenuKey === wtMenuKey ? 'true' : 'false');
     menuBtn.setAttribute('aria-label', t('aria.worktreeActions'));
     menuBtn.setAttribute('title', t('aria.worktreeActions'));
-    menuBtn.addEventListener('click', (e) => {
-      e?.stopPropagation?.();
-      const mk = `wt:${wt.worktreeId}`;
-      openMenuKey = openMenuKey === mk ? null : mk;
-      render();
-    });
     rowActions.appendChild(menuBtn);
     meta.appendChild(rowActions);
     row.appendChild(meta);
@@ -7356,7 +8032,7 @@ async function mount(ctx) {
       if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
         return;
       }
-      openMenuKey = null;
+      dismissOpenMenusInDom();
       if (wtRing.state === 'needs_approval' && !isExpanded) {
         void focusApprovalsOrToast();
         return;
@@ -7418,7 +8094,7 @@ async function mount(ctx) {
     });
     wtWrap.appendChild(row);
 
-    if (openMenuKey === `wt:${wt.worktreeId}`) {
+    const buildWorktreeMenu = () => {
       const menu = buildEl('div', 'agy-sb-menu');
       menu.setAttribute('data-depth', String(d));
       if (!isBare && !isMissing) {
@@ -7427,7 +8103,7 @@ async function mount(ctx) {
           iconSvg: ICON_PLUS_SVG,
           action: 'new-worktree-session-menu',
           onClick: () => {
-            openMenuKey = null;
+            dismissOpenMenusInDom();
             startDraftSession({
               projectId: proj.id,
               nativeProjectId: wt.nativeProjectId || (wt.isMain ? proj.nativeProjectId : null) || null,
@@ -7451,7 +8127,7 @@ async function mount(ctx) {
           iconSvg: ICON_WINDOW_SVG,
           action: 'open-worktree-window',
           onClick: () => {
-            openMenuKey = null;
+            dismissOpenMenusInDom();
             void openWorkspaceWindow(wt.path);
           }
         }));
@@ -7462,7 +8138,7 @@ async function mount(ctx) {
             iconSvg: ICON_FINDER_SVG,
             action: 'reveal-worktree-finder',
             onClick: () => {
-              openMenuKey = null;
+              dismissOpenMenusInDom();
               void revealInFinder(wt.path);
             }
           }));
@@ -7475,7 +8151,7 @@ async function mount(ctx) {
           iconSvg: ICON_PIN_SVG,
           action: 'pin-worktree',
           onClick: async () => {
-            openMenuKey = null;
+            dismissOpenMenusInDom();
             await (/** @type {any} */ (ctx.bridge)).post('/org/pin', {
               type: 'worktree',
               id: wt.worktreeId,
@@ -7490,7 +8166,7 @@ async function mount(ctx) {
           iconSvg: ICON_ARCHIVE_SVG,
           action: 'archive-worktree',
           onClick: () => {
-            openMenuKey = null;
+            dismissOpenMenusInDom();
             void archiveWorktreeAction(proj, wt, true);
           }
         }));
@@ -7508,7 +8184,7 @@ async function mount(ctx) {
           disabled: Boolean(wt.locked || hasRunning || isRemoving),
           title: removeDisabledTitle,
           onClick: () => {
-            openMenuKey = null;
+            dismissOpenMenusInDom();
             void triggerRemoveWorktree(proj.repoRootPath || proj.rootPath, wt, { force: false });
           }
         }));
@@ -7519,7 +8195,7 @@ async function mount(ctx) {
           iconSvg: ICON_REFRESH_SVG,
           action: 'prune-worktrees',
           onClick: async () => {
-            openMenuKey = null;
+            dismissOpenMenusInDom();
             const pruneRes = await (/** @type {any} */ (ctx.bridge)).post('/worktree/mutate', {
               root: proj.repoRootPath || proj.rootPath,
               action: 'prune'
@@ -7533,7 +8209,34 @@ async function mount(ctx) {
           }
         }));
       }
-      wtWrap.appendChild(menu);
+      return menu;
+    };
+
+    menuBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      const willOpen = openMenuKey !== wtMenuKey;
+      dismissOpenMenusInDom();
+      if (willOpen) {
+        openFlyoutMenu({
+          menuKey: wtMenuKey,
+          menuType: 'worktree',
+          anchorEl: menuBtn,
+          rowEl: row,
+          depth: d,
+          buildMenu: buildWorktreeMenu
+        });
+      }
+    });
+
+    if (openMenuKey === wtMenuKey) {
+      pendingRenderMenuSpec = {
+        menuKey: wtMenuKey,
+        menuType: 'worktree',
+        anchorEl: menuBtn,
+        rowEl: row,
+        depth: d,
+        buildMenu: buildWorktreeMenu
+      };
     }
 
     if (dirtyWorktreeBanner && dirtyWorktreeBanner.worktreeId === wt.worktreeId) {
@@ -7854,9 +8557,12 @@ async function mount(ctx) {
       }
     }
 
+    const projMenuKey = `proj:${proj.id}`;
     const menuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
     menuBtn.type = 'button';
     menuBtn.setAttribute('data-action', 'project-menu');
+    menuBtn.setAttribute('aria-haspopup', 'menu');
+    menuBtn.setAttribute('aria-expanded', openMenuKey === projMenuKey ? 'true' : 'false');
     menuBtn.setAttribute('aria-label', t('aria.projectActions'));
     menuBtn.setAttribute('title', t('aria.projectActions'));
     rowActions.appendChild(menuBtn);
@@ -7867,7 +8573,7 @@ async function mount(ctx) {
       if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
         return;
       }
-      openMenuKey = null;
+      dismissOpenMenusInDom();
       void toggleCollapse('project', proj.id, { currentExpanded: isExpanded });
     });
     pWrap.appendChild(row);
@@ -7882,8 +8588,7 @@ async function mount(ctx) {
         iconSvg: ICON_COPY_SVG,
         action: 'copy-project-name',
         onClick: () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           void copyProjectName(proj);
         }
       }));
@@ -7893,8 +8598,7 @@ async function mount(ctx) {
         iconSvg: ICON_CONFIG_SVG,
         action: 'project-config',
         onClick: () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           inlineDialog = {
             kind: 'project-config',
             projectId: proj.id,
@@ -7914,8 +8618,7 @@ async function mount(ctx) {
         action: 'reveal-in-finder',
         disabled: !proj.rootPath,
         onClick: () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           if (proj.rootPath) void revealInFinder(proj.rootPath);
         }
       }));
@@ -7926,8 +8629,7 @@ async function mount(ctx) {
         action: 'delete-project',
         tone: 'danger',
         onClick: () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           inlineDialog = {
             kind: 'delete-project',
             projectId: proj.id,
@@ -7948,8 +8650,7 @@ async function mount(ctx) {
           iconSvg: ICON_WORKTREE_SVG,
           action: 'new-worktree',
           onClick: () => {
-            openMenuKey = null;
-            openSubmenuKey = null;
+            dismissOpenMenusInDom();
             openNewWorktreeModal({
               projectId: proj.id,
               repoRoot: proj.repoRootPath || proj.rootPath,
@@ -7965,8 +8666,7 @@ async function mount(ctx) {
         iconSvg: ICON_PIN_SVG,
         action: 'pin-project',
         onClick: async () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           await (/** @type {any} */ (ctx.bridge)).post('/org/pin', {
             type: 'project',
             id: proj.id,
@@ -7983,6 +8683,7 @@ async function mount(ctx) {
         iconSvg: ICON_ARCHIVE_SVG,
         action: proj.archived ? 'unarchive-project' : 'archive-project',
         onClick: async () => {
+          dismissOpenMenusInDom();
           await archiveProjectAction(proj, !proj.archived);
         }
       }));
@@ -7992,8 +8693,7 @@ async function mount(ctx) {
         iconSvg: ICON_PALETTE_SVG,
         action: 'customize-project-icon',
         onClick: () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
+          dismissOpenMenusInDom();
           inlineDialog = {
             kind: 'icon-picker',
             targetType: 'project',
@@ -8013,50 +8713,66 @@ async function mount(ctx) {
           iconSvg: ICON_WINDOW_SVG,
           action: 'open-project-window',
           onClick: () => {
-            openMenuKey = null;
-            openSubmenuKey = null;
+            dismissOpenMenusInDom();
             void openWorkspaceWindow(proj.rootPath);
           }
         }));
       }
 
-      const moveHeader = buildEl('div', 'agy-sb-section-title', t('action.moveToGroup'));
-      menu.appendChild(moveHeader);
-      const ungroupedOpt = buildEl('button', 'agy-sb-menu-item', `${!proj.groupId ? '✓ ' : ''}${t('section.ungrouped')}`);
-      ungroupedOpt.type = 'button';
-      ungroupedOpt.addEventListener('click', () => void moveProjectToGroup(proj, null));
-      menu.appendChild(ungroupedOpt);
-      for (const g of orgState.groups) {
-        const opt = buildEl('button', 'agy-sb-menu-item', `${proj.groupId === g.id ? '✓ ' : ''}${g.name}`);
-        opt.type = 'button';
-        opt.addEventListener('click', () => void moveProjectToGroup(proj, g.id));
-        menu.appendChild(opt);
-      }
+      const moveGroupItems = [
+        {
+          label: `${!proj.groupId ? '✓ ' : ''}${t('section.ungrouped')}`,
+          action: 'move-project-to-ungrouped',
+          onClick: () => {
+            dismissOpenMenusInDom();
+            void moveProjectToGroup(proj, null);
+          }
+        },
+        ...orgState.groups.map((g) => ({
+          label: `${proj.groupId === g.id ? '✓ ' : ''}${g.name}`,
+          action: 'move-project-to-group',
+          onClick: () => {
+            dismissOpenMenusInDom();
+            void moveProjectToGroup(proj, g.id);
+          }
+        }))
+      ];
+      menu.appendChild(buildSubmenuEl({
+        label: t('action.moveToGroup'),
+        iconSvg: ICON_MOVE_FOLDER_SVG,
+        submenuKey: `${projMenuKey}:move-group`,
+        action: 'project-move-group-submenu',
+        items: moveGroupItems
+      }));
 
       return menu;
     };
 
     menuBtn.addEventListener('click', (e) => {
       e?.stopPropagation?.();
-      const mk = `proj:${proj.id}`;
-      const willOpen = openMenuKey !== mk;
+      const willOpen = openMenuKey !== projMenuKey;
       dismissOpenMenusInDom();
       if (willOpen) {
-        openMenuKey = mk;
-        row.setAttribute('data-menu-open', 'true');
-        const menuEl = buildProjectMenu();
-        const rowIdx = Array.isArray(pWrap.children) ? pWrap.children.indexOf(row) : -1;
-        const ref = (rowIdx >= 0 && pWrap.children[rowIdx + 1]) ? pWrap.children[rowIdx + 1] : (row.nextSibling || null);
-        if (ref && typeof pWrap.insertBefore === 'function') {
-          pWrap.insertBefore(menuEl, ref);
-        } else {
-          pWrap.appendChild(menuEl);
-        }
+        openFlyoutMenu({
+          menuKey: projMenuKey,
+          menuType: 'project',
+          anchorEl: menuBtn,
+          rowEl: row,
+          depth: d,
+          buildMenu: buildProjectMenu
+        });
       }
     });
 
-    if (openMenuKey === `proj:${proj.id}`) {
-      pWrap.appendChild(buildProjectMenu());
+    if (openMenuKey === projMenuKey) {
+      pendingRenderMenuSpec = {
+        menuKey: projMenuKey,
+        menuType: 'project',
+        anchorEl: menuBtn,
+        rowEl: row,
+        depth: d,
+        buildMenu: buildProjectMenu
+      };
     }
 
     if (isExpanded) {
@@ -8261,17 +8977,14 @@ async function mount(ctx) {
     });
     rowActions.appendChild(addGroupSessionBtn);
 
+    const groupMenuKey = `group:${group.id}`;
     const menuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
     menuBtn.type = 'button';
     menuBtn.setAttribute('data-action', 'group-menu');
+    menuBtn.setAttribute('aria-haspopup', 'menu');
+    menuBtn.setAttribute('aria-expanded', openMenuKey === groupMenuKey ? 'true' : 'false');
     menuBtn.setAttribute('aria-label', t('aria.groupActions'));
     menuBtn.setAttribute('title', t('aria.groupActions'));
-    menuBtn.addEventListener('click', (e) => {
-      e?.stopPropagation?.();
-      const mk = `group:${group.id}`;
-      openMenuKey = openMenuKey === mk ? null : mk;
-      render();
-    });
     rowActions.appendChild(menuBtn);
     meta.appendChild(rowActions);
     row.appendChild(meta);
@@ -8280,12 +8993,12 @@ async function mount(ctx) {
       if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
         return;
       }
-      openMenuKey = null;
+      dismissOpenMenusInDom();
       void toggleCollapse('group', group.id, { currentExpanded: isExpanded });
     });
     gWrap.appendChild(row);
 
-    if (openMenuKey === `group:${group.id}`) {
+    const buildGroupMenu = () => {
       const menu = buildEl('div', 'agy-sb-menu');
       menu.setAttribute('data-depth', '0');
 
@@ -8294,7 +9007,7 @@ async function mount(ctx) {
         iconSvg: ICON_PALETTE_SVG,
         action: 'customize-group-icon',
         onClick: () => {
-          openMenuKey = null;
+          dismissOpenMenusInDom();
           inlineDialog = {
             kind: 'icon-picker',
             targetType: 'group',
@@ -8311,7 +9024,7 @@ async function mount(ctx) {
         iconSvg: ICON_PIN_SVG,
         action: 'pin-group',
         onClick: async () => {
-          openMenuKey = null;
+          dismissOpenMenusInDom();
           await (/** @type {any} */ (ctx.bridge)).post('/org/pin', { type: 'group', id: group.id, pinned: !group.pinned });
           await refreshBootstrap();
         }
@@ -8322,7 +9035,7 @@ async function mount(ctx) {
         iconSvg: ICON_EDIT_SVG,
         action: 'rename-group',
         onClick: () => {
-          openMenuKey = null;
+          dismissOpenMenusInDom();
           inlineDialog = { kind: 'rename-group', groupId: group.id, currentName: group.name };
           render();
         }
@@ -8334,11 +9047,39 @@ async function mount(ctx) {
         action: 'delete-group',
         tone: 'danger',
         onClick: () => {
+          dismissOpenMenusInDom();
           void requestDeleteGroup(group, groupProjects);
         }
       }));
 
-      gWrap.appendChild(menu);
+      return menu;
+    };
+
+    menuBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      const willOpen = openMenuKey !== groupMenuKey;
+      dismissOpenMenusInDom();
+      if (willOpen) {
+        openFlyoutMenu({
+          menuKey: groupMenuKey,
+          menuType: 'group',
+          anchorEl: menuBtn,
+          rowEl: row,
+          depth: 0,
+          buildMenu: buildGroupMenu
+        });
+      }
+    });
+
+    if (openMenuKey === groupMenuKey) {
+      pendingRenderMenuSpec = {
+        menuKey: groupMenuKey,
+        menuType: 'group',
+        anchorEl: menuBtn,
+        rowEl: row,
+        depth: 0,
+        buildMenu: buildGroupMenu
+      };
     }
 
     if (isExpanded) {
@@ -8724,6 +9465,7 @@ async function mount(ctx) {
 
   function ensureModalHost() {
     if (!doc) return null;
+    if (openMenuKey) dismissOpenMenusInDom();
     if (!modalHostEl || (!modalHostEl.parentNode && !modalHostEl.parentElement)) {
       const existing = doc.getElementById?.('agy-sidebar-modal-root');
       if (existing) {
@@ -10597,6 +11339,7 @@ async function mount(ctx) {
     const prevScrollTop = bodyElRef ? (Number(bodyElRef.scrollTop) || 0) : 0;
     activeDropRowEl = null;
     dragSourceRowEl = null;
+    pendingRenderMenuSpec = null;
     contentEl.textContent = '';
 
     // 1. Banners (toast, inline confirm, cross-workspace guidance)
@@ -10746,10 +11489,12 @@ async function mount(ctx) {
     }
     body.addEventListener('click', (e) => {
       if (e?.target === body && openMenuKey) {
-        openMenuKey = null;
-        render();
+        dismissOpenMenusInDom();
       }
     });
+    body.addEventListener('scroll', () => {
+      if (openMenuKey) dismissOpenMenusInDom();
+    }, { passive: true });
 
     const classifySessionStatusBucket = (s) => {
       if (s?.needsAttention) return 'waiting';
@@ -11218,22 +11963,16 @@ async function mount(ctx) {
             void archiveWorktreeAction(ownerProj, wt, false);
           });
           wtActions.appendChild(restoreBtn);
+          const archWtMenuKey = `arch-wt:${wt.worktreeId}`;
+          row.setAttribute('data-menu-open', openMenuKey === archWtMenuKey ? 'true' : 'false');
           const archWtMenuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
           archWtMenuBtn.type = 'button';
           archWtMenuBtn.setAttribute('data-action', 'archived-worktree-menu');
+          archWtMenuBtn.setAttribute('aria-haspopup', 'menu');
+          archWtMenuBtn.setAttribute('aria-expanded', openMenuKey === archWtMenuKey ? 'true' : 'false');
           archWtMenuBtn.setAttribute('aria-label', t('aria.worktreeActions'));
           archWtMenuBtn.setAttribute('title', t('aria.worktreeActions'));
-          archWtMenuBtn.addEventListener('click', (e) => {
-            e?.stopPropagation?.();
-            const mk = `arch-wt:${wt.worktreeId}`;
-            openMenuKey = openMenuKey === mk ? null : mk;
-            render();
-          });
-          wtActions.appendChild(archWtMenuBtn);
-          wtMeta.appendChild(wtActions);
-          row.appendChild(wtMeta);
-          wtWrap.appendChild(row);
-          if (openMenuKey === `arch-wt:${wt.worktreeId}`) {
+          const buildArchivedWorktreeMenu = () => {
             const menu = buildEl('div', 'agy-sb-menu');
             menu.setAttribute('data-depth', '1');
             menu.appendChild(buildMenuItemEl({
@@ -11241,11 +11980,40 @@ async function mount(ctx) {
               iconSvg: ICON_ARCHIVE_SVG,
               action: 'unarchive-worktree',
               onClick: () => {
-                openMenuKey = null;
+                dismissOpenMenusInDom();
                 void archiveWorktreeAction(ownerProj, wt, false);
               }
             }));
-            wtWrap.appendChild(menu);
+            return menu;
+          };
+          archWtMenuBtn.addEventListener('click', (e) => {
+            e?.stopPropagation?.();
+            const willOpen = openMenuKey !== archWtMenuKey;
+            dismissOpenMenusInDom();
+            if (willOpen) {
+              openFlyoutMenu({
+                menuKey: archWtMenuKey,
+                menuType: 'archived-worktree',
+                anchorEl: archWtMenuBtn,
+                rowEl: row,
+                depth: 1,
+                buildMenu: buildArchivedWorktreeMenu
+              });
+            }
+          });
+          wtActions.appendChild(archWtMenuBtn);
+          wtMeta.appendChild(wtActions);
+          row.appendChild(wtMeta);
+          wtWrap.appendChild(row);
+          if (openMenuKey === archWtMenuKey) {
+            pendingRenderMenuSpec = {
+              menuKey: archWtMenuKey,
+              menuType: 'archived-worktree',
+              anchorEl: archWtMenuBtn,
+              rowEl: row,
+              depth: 1,
+              buildMenu: buildArchivedWorktreeMenu
+            };
           }
           archivedSec.appendChild(wtWrap);
         }
@@ -11299,6 +12067,15 @@ async function mount(ctx) {
     scrollWrap.appendChild(bottomFade);
     contentEl.appendChild(scrollWrap);
     body.scrollTop = prevScrollTop;
+    if (openMenuKey) {
+      if (pendingRenderMenuSpec) {
+        const spec = pendingRenderMenuSpec;
+        pendingRenderMenuSpec = null;
+        openFlyoutMenu({ ...spec, preserveSubmenu: true });
+      } else {
+        dismissOpenMenusInDom();
+      }
+    }
     hasRenderedOnce = true;
   }
 
@@ -11750,10 +12527,13 @@ async function mount(ctx) {
       }
       return;
     }
+    if (e._agyMenuHandled) return;
     if (e.key === 'Escape' && (openMenuKey || inlineDialog)) {
-      openMenuKey = null;
-      inlineDialog = null;
-      render();
+      if (openMenuKey) dismissOpenMenusInDom({ restoreFocus: true });
+      if (inlineDialog) {
+        inlineDialog = null;
+        render();
+      }
       return;
     }
     if ((e.key === 'Meta' || (e.metaKey && !e.key)) && !e.shiftKey && !e.ctrlKey && !e.altKey) {
@@ -12117,6 +12897,7 @@ async function mount(ctx) {
       }
       clearNativeHeaderMarker();
       clearHoverExpand();
+      dismissOpenMenusInDom();
       for (const fn of disposers.splice(0).reverse()) {
         try { if (typeof fn === 'function') fn(); } catch {}
       }
@@ -12267,10 +13048,185 @@ function findNativeSettingsButtonElement({
   return anchorEl && !isInsideOurHosts(anchorEl) ? anchorEl : null;
 }
 
+function computeFlyoutMenuPosition({
+  triggerRect = null,
+  rowRect = null,
+  sidebarRect = null,
+  menuWidth = 212,
+  menuHeight = 240,
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  padding = 8,
+  gap = 6
+} = {}) {
+  const vw = Math.max(240, Number(viewportWidth) || 1280);
+  const vh = Math.max(200, Number(viewportHeight) || 800);
+  const pad = Math.max(0, Number(padding) || 0);
+  const g = Math.max(0, Number(gap) || 0);
+  const mw = Math.max(120, Math.min(vw - pad * 2, Number(menuWidth) || 212));
+  const maxHeight = Math.max(120, vh - pad * 2);
+  const mh = Math.min(Math.max(36, Number(menuHeight) || 240), maxHeight);
+
+  const trigRight = Number(triggerRect?.right);
+  const sideRight = Number(sidebarRect?.right);
+  const anchorRight = Math.max(
+    Number.isFinite(trigRight) ? trigRight : 0,
+    Number.isFinite(sideRight) ? sideRight : 0
+  );
+  const preferredLeft = anchorRight > 0 ? anchorRight + g : pad;
+  let left = preferredLeft;
+  let placement = 'right';
+  if (preferredLeft + mw + pad > vw) {
+    placement = 'inside';
+    const fallbackRight = Number.isFinite(trigRight) && trigRight > 0 ? trigRight : vw - pad;
+    left = Math.max(pad, Math.min(fallbackRight - mw, vw - mw - pad));
+  }
+
+  const anchorTop = Number.isFinite(Number(rowRect?.top))
+    ? Number(rowRect.top)
+    : (Number.isFinite(Number(triggerRect?.top)) ? Number(triggerRect.top) : pad + 4);
+  const rawTop = anchorTop - 4;
+  let top = Math.max(pad, rawTop);
+  if (top + mh + pad > vh) {
+    top = Math.max(pad, vh - mh - pad);
+  }
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    maxHeight: Math.round(maxHeight),
+    placement
+  };
+}
+
+function computeSubmenuFlyoutPosition({
+  parentMenuRect = null,
+  triggerRect = null,
+  submenuWidth = 196,
+  submenuHeight = 160,
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  padding = 8,
+  gap = 4
+} = {}) {
+  const vw = Math.max(240, Number(viewportWidth) || 1280);
+  const vh = Math.max(200, Number(viewportHeight) || 800);
+  const pad = Math.max(0, Number(padding) || 0);
+  const g = Math.max(0, Number(gap) || 0);
+  const sw = Math.max(120, Math.min(vw - pad * 2, Number(submenuWidth) || 196));
+  const maxHeight = Math.max(120, vh - pad * 2);
+  const sh = Math.min(Math.max(36, Number(submenuHeight) || 160), maxHeight);
+
+  const parentRight = Number(parentMenuRect?.right);
+  const parentLeft = Number(parentMenuRect?.left);
+  const trigRight = Number(triggerRect?.right);
+  const baseRight = Number.isFinite(parentRight) && parentRight > 0
+    ? parentRight
+    : (Number.isFinite(trigRight) && trigRight > 0 ? trigRight : pad);
+  const baseLeft = Number.isFinite(parentLeft) && parentLeft > 0 ? parentLeft : pad;
+
+  let left = baseRight + g;
+  let placement = 'right';
+  if (left + sw + pad > vw) {
+    placement = 'left';
+    left = Math.max(pad, Math.min(baseLeft - sw - g, vw - sw - pad));
+  }
+
+  const anchorTop = Number.isFinite(Number(triggerRect?.top))
+    ? Number(triggerRect.top)
+    : (Number.isFinite(Number(parentMenuRect?.top)) ? Number(parentMenuRect.top) : pad + 5);
+  const rawTop = anchorTop - 5;
+  let top = Math.max(pad, rawTop);
+  if (top + sh + pad > vh) {
+    top = Math.max(pad, vh - sh - pad);
+  }
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    maxHeight: Math.round(maxHeight),
+    placement
+  };
+}
+
+const SUBMENU_SAFE_TRIANGLE_SPEC = Object.freeze({
+  apexBackoffPx: 6,
+  verticalPadPx: 8,
+  dwellSwitchMs: 320
+});
+
+function computeSubmenuSafeTriangle({
+  anchorPoint = null,
+  submenuRect = null,
+  placement = 'right',
+  spec = SUBMENU_SAFE_TRIANGLE_SPEC
+} = {}) {
+  const dir = placement === 'left' ? 'left' : 'right';
+  const backoff = Number.isFinite(Number(spec?.apexBackoffPx))
+    ? Number(spec.apexBackoffPx)
+    : SUBMENU_SAFE_TRIANGLE_SPEC.apexBackoffPx;
+  const padY = Number.isFinite(Number(spec?.verticalPadPx))
+    ? Number(spec.verticalPadPx)
+    : SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx;
+
+  const subLeft = Number(submenuRect?.left) || 0;
+  const subTop = Number(submenuRect?.top) || 0;
+  const subRight = Number.isFinite(Number(submenuRect?.right))
+    ? Number(submenuRect.right)
+    : subLeft + (Number(submenuRect?.width) || 0);
+  const subBottom = Number.isFinite(Number(submenuRect?.bottom))
+    ? Number(submenuRect.bottom)
+    : subTop + (Number(submenuRect?.height) || 0);
+
+  const edgeX = dir === 'left' ? subRight : subLeft;
+  const rawX = Number.isFinite(Number(anchorPoint?.x)) ? Number(anchorPoint.x) : (dir === 'left' ? edgeX + 24 : edgeX - 24);
+  const rawY = Number.isFinite(Number(anchorPoint?.y)) ? Number(anchorPoint.y) : Math.round((subTop + subBottom) / 2);
+
+  const apexX = dir === 'left'
+    ? Math.max(rawX + backoff, edgeX + 1)
+    : Math.min(rawX - backoff, edgeX - 1);
+  const topVertex = { x: Math.round(edgeX), y: Math.round(subTop - padY) };
+  const bottomVertex = { x: Math.round(edgeX), y: Math.round(subBottom + padY) };
+
+  return {
+    placement: dir,
+    apex: { x: Math.round(apexX), y: Math.round(rawY) },
+    topVertex,
+    bottomVertex,
+    edgeX: Math.round(edgeX),
+    verticalSpan: bottomVertex.y - topVertex.y,
+    apexBackoffPx: backoff,
+    verticalPadPx: padY
+  };
+}
+
+function isPointInSafeTriangle(point, triangle) {
+  if (!point || !triangle?.apex || !triangle?.topVertex || !triangle?.bottomVertex) return false;
+  const px = Number(point.x);
+  const py = Number(point.y);
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return false;
+  const a = triangle.apex;
+  const b = triangle.topVertex;
+  const c = triangle.bottomVertex;
+  const cross = (o, u, v) => (u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x);
+  const d1 = cross({ x: px, y: py }, a, b);
+  const d2 = cross({ x: px, y: py }, b, c);
+  const d3 = cross({ x: px, y: py }, c, a);
+  const eps = 1e-6;
+  const hasNeg = d1 < -eps || d2 < -eps || d3 < -eps;
+  const hasPos = d1 > eps || d2 > eps || d3 > eps;
+  return !(hasNeg && hasPos);
+}
+
 module.exports = {
   mount,
   dispose,
   findNativeSettingsButtonElement,
+  computeFlyoutMenuPosition,
+  computeSubmenuFlyoutPosition,
+  SUBMENU_SAFE_TRIANGLE_SPEC,
+  computeSubmenuSafeTriangle,
+  isPointInSafeTriangle,
   sortWorktreesForView,
   reorderArray,
   normalizePathForCompare,

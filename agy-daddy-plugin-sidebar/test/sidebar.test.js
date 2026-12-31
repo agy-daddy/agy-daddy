@@ -49,6 +49,16 @@ async function waitFor(predicate, timeoutMs = 2500, intervalMs = 20) {
   return predicate();
 }
 
+function getMenuRoot(doc) {
+  return doc?.getElementById?.('agy-sidebar-menu-root')?.shadowRoot
+    || doc?.querySelector?.('#agy-sidebar-menu-root')?.shadowRoot
+    || null;
+}
+
+function getOpenMenu(doc) {
+  return getMenuRoot(doc)?.querySelector?.('.agy-sb-menu[data-flyout="true"]') || null;
+}
+
 function clickRefreshWorktrees(sr) {
   const popover = sr.querySelector('[data-popover="customize-sidebar"]');
   const wasClosed = !popover || popover.hidden;
@@ -367,8 +377,8 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
 
     const g1MenuBtn = sr2.querySelector(`[data-node-type="group"][data-group-id="${g1.id}"] button[data-action="group-menu"]`);
     g1MenuBtn.click();
-    const g1WrapAfterMenu = sr2.querySelector(`.agy-sb-group-wrap[data-group-id="${g1.id}"]`);
-    const delBtn = Array.from(g1WrapAfterMenu.querySelectorAll('button.agy-sb-menu-item')).find((b) => b.textContent === '删除');
+    const g1Menu = await waitFor(() => getOpenMenu(doc));
+    const delBtn = Array.from(g1Menu.querySelectorAll('button.agy-sb-menu-item')).find((b) => b.textContent === '删除');
     assert.ok(delBtn);
     delBtn.click();
 
@@ -385,8 +395,8 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
     // Empty group deletes directly without confirmation dialog
     const g2MenuBtn = sr2.querySelector(`[data-node-type="group"][data-group-id="${g2.id}"] button[data-action="group-menu"]`);
     g2MenuBtn.click();
-    const g2Wrap = sr2.querySelector(`.agy-sb-group-wrap[data-group-id="${g2.id}"]`);
-    const g2DelBtn = Array.from(g2Wrap.querySelectorAll('button.agy-sb-menu-item')).find((b) => b.textContent === '删除');
+    const g2Menu = await waitFor(() => getOpenMenu(doc));
+    const g2DelBtn = Array.from(g2Menu.querySelectorAll('button.agy-sb-menu-item')).find((b) => b.textContent === '删除');
     g2DelBtn.click();
     await waitFor(() => !sr2.querySelector(`[data-node-type="group"][data-group-id="${g2.id}"]`));
     assert.equal(sr2.querySelector('[data-dialog="delete-group"]'), null);
@@ -879,7 +889,7 @@ test('multi-workspace: autoExpandActiveWorktree, normalizePathForCompare, curren
     assert.equal(featWtRow.getAttribute('data-active'), 'true');
     assert.ok(featWtRow.querySelector('[data-badge="current-window"]'));
     featWtRow.querySelector('button[data-action="worktree-menu"]').click();
-    assert.ok(sr.querySelector('button[data-action="open-worktree-window"]'));
+    assert.ok(getOpenMenu(doc)?.querySelector('button[data-action="open-worktree-window"]'));
 
     // Search input stays mounted as the exact same DOM instance across filtering & shows empty state on no match
     const searchInput = sr.querySelector('input.agy-sb-search');
@@ -1575,7 +1585,7 @@ test('custom icons, project ... menu (copy, config, reveal in finder, delete), a
     assert.ok(grpRow.querySelector('.agy-sb-node-icon[data-entity-icon="default"]'));
 
     grpRow.querySelector('button[data-action="group-menu"]').click();
-    sr.querySelector('button[data-action="customize-group-icon"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="customize-group-icon"]').click();
     const grpIconDlg = await waitFor(() => sr.querySelector('[data-dialog="icon-picker"]'));
     grpIconDlg.querySelector('button[data-action="group-icon-preset-layers"]').click();
     await waitFor(() => sr.querySelector(`[data-node-type="group"][data-group-id="${grpId}"] [data-entity-icon="preset:layers"]`));
@@ -1587,20 +1597,20 @@ test('custom icons, project ... menu (copy, config, reveal in finder, delete), a
 
     // Open project '...' menu and verify all 4 official items exist
     sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"] button[data-action="project-menu"]`).click();
-    const menuItems = Array.from(sr.querySelectorAll('.agy-sb-project-wrap .agy-sb-menu-item')).map((el) => el.textContent.trim());
+    const menuItems = Array.from(getOpenMenu(doc).querySelectorAll('.agy-sb-menu-item')).map((el) => el.textContent.trim());
     assert.ok(menuItems.includes('复制项目名称'));
     assert.ok(menuItems.includes('项目配置'));
     assert.ok(menuItems.includes('在访达中显示'));
     assert.ok(menuItems.includes('删除项目'));
 
     // 1. Copy project name
-    sr.querySelector('button[data-action="copy-project-name"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="copy-project-name"]').click();
     const copyToast = await waitFor(() => sr.querySelector('[data-banner="toast"]'));
     assert.match(copyToast.textContent, /已复制项目名称/);
 
     // 2. Project config: rename, assign emoji icon, assign to Design Systems group
     sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"] button[data-action="project-menu"]`).click();
-    sr.querySelector('button[data-action="project-config"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="project-config"]').click();
     const cfgDlg = await waitFor(() => sr.querySelector('[data-dialog="project-config"]'));
     const nameInput = cfgDlg.querySelector('input[data-field="project-name"]');
     const grpSelect = cfgDlg.querySelector('select[data-field="project-group"]');
@@ -1646,12 +1656,12 @@ test('custom icons, project ... menu (copy, config, reveal in finder, delete), a
 
     // Click '在访达中显示' in menu
     persistedProj.querySelector('button[data-action="project-menu"]').click();
-    sr2.querySelector('button[data-action="reveal-in-finder"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="reveal-in-finder"]').click();
     await new Promise((r) => setTimeout(r, 30));
 
     // 4. Delete project from sidebar -> removes record cleanly without deleting files on disk, stays deleted after reload
     persistedProj.querySelector('button[data-action="project-menu"]').click();
-    sr2.querySelector('button[data-action="delete-project"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="delete-project"]').click();
     const delDlg = await waitFor(() => sr2.querySelector('[data-dialog="delete-project"]'));
     delDlg.querySelector('button[data-action="confirm-delete-project"]').click();
     await waitFor(() => sr2.querySelector(`[data-node-type="project"][data-project-id="${projId}"]`) === null);
@@ -2228,7 +2238,7 @@ test('Sidebar Item 9: fixed 已归档 group, archive/unarchive preserving previo
       .querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`)
       .querySelector('button[data-action="project-menu"]')
       .click();
-    sr.querySelector('button[data-action="archive-project"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="archive-project"]').click();
     await waitFor(() => !sr.querySelector('[data-section="pinned-projects"]')?.querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`));
     assert.equal(sr.querySelector(`.agy-sb-group-wrap[data-group-id="${gid}"]`)?.querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`) || null, null);
 
@@ -2249,7 +2259,7 @@ test('Sidebar Item 9: fixed 已归档 group, archive/unarchive preserving previo
       .querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`)
       .querySelector('button[data-action="project-menu"]')
       .click();
-    sr2.querySelector('button[data-action="unarchive-project"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="unarchive-project"]').click();
     await waitFor(() => sr2.querySelector(`.agy-sb-group-wrap[data-group-id="${gid}"]`)?.querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`));
     assert.equal(sr2.querySelector('[data-section="archived-projects"]')?.querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`) || null, null);
 
@@ -2270,7 +2280,7 @@ test('Sidebar Item 9: fixed 已归档 group, archive/unarchive preserving previo
       .querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`)
       .querySelector('button[data-action="project-menu"]')
       .click();
-    sr2.querySelector('button[data-action="unarchive-project"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="unarchive-project"]').click();
     await waitFor(() => sr2.querySelector('[data-section="ungrouped-projects"]')?.querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`));
   } finally {
     if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
@@ -3915,8 +3925,11 @@ test('native sync, native project creation, draft image preservation, and native
     assert.ok(sesRow.querySelector('button[data-action="toggle-pin-session"]'), 'Quick pin button present on session row');
     sesRow.querySelector('button[data-action="session-menu"]').click();
 
-    const sesMenu = await waitFor(() => sr.querySelector('.agy-sb-session-wrap .agy-sb-menu'));
-    const sesActions = Array.from(sesMenu.querySelectorAll('button[data-action]')).map((b) => b.getAttribute('data-action'));
+    const sesMenuRoot = await waitFor(() => getMenuRoot(doc));
+    const sesMenu = sesMenuRoot.querySelector('.agy-sb-menu[data-menu-type="session"]');
+    assert.ok(sesMenu, 'Session menu must mount in top-level flyout portal');
+    assert.equal(sr.querySelector('.agy-sb-session-wrap .agy-sb-menu'), null, 'Session menu must not expand inline inside sidebar tree');
+    const sesActions = Array.from(sesMenuRoot.querySelectorAll('button[data-action]')).map((b) => b.getAttribute('data-action'));
     for (const expectedAction of [
       'rename-session',
       'pin-session',
@@ -3934,21 +3947,24 @@ test('native sync, native project creation, draft image preservation, and native
       assert.ok(sesActions.includes(expectedAction), `Session menu must include ${expectedAction}`);
     }
 
-    // Exercise Copy Session ID
-    sesMenu.querySelector('button[data-action="copy-session-id"]').click();
+    // Exercise Copy Session ID via cascading submenu
+    sesMenu.querySelector('button[data-action="session-copy-submenu"]').click();
+    const copySubmenu = sesMenuRoot.querySelector('.agy-sb-submenu[data-submenu-open="true"]');
+    assert.ok(copySubmenu, 'Clicking copy submenu must open right-hand cascading submenu');
+    copySubmenu.querySelector('button[data-action="copy-session-id"]').click();
     await waitFor(() => sr.querySelector('.agy-sb-banner[data-banner="toast"]')?.textContent?.includes('ses-sync-1'));
     const snapAfterCopy = await getSidebarSnapshot();
     assert.equal(snapAfterCopy.lastCopiedText, 'ses-sync-1');
 
     // Exercise Mark Unread
     sr.querySelector('[data-node-type="session"][data-session-id="ses-sync-1"] button[data-action="session-menu"]').click();
-    const sesMenu2 = await waitFor(() => sr.querySelector('.agy-sb-session-wrap .agy-sb-menu'));
+    const sesMenu2 = await waitFor(() => getOpenMenu(doc));
     sesMenu2.querySelector('button[data-action="toggle-unread-session"]').click();
     await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="ses-sync-1"] [data-unread="true"]'));
 
     // Exercise Rename Session -> syncs to ConversationService/UpdateConversation
     sr.querySelector('[data-node-type="session"][data-session-id="ses-sync-1"] button[data-action="session-menu"]').click();
-    const sesMenu3 = await waitFor(() => sr.querySelector('.agy-sb-session-wrap .agy-sb-menu'));
+    const sesMenu3 = await waitFor(() => getOpenMenu(doc));
     sesMenu3.querySelector('button[data-action="rename-session"]').click();
     const renameInput = await waitFor(() => sr.querySelector('[data-dialog="rename-session"] input[data-field="session-title"]'));
     renameInput.value = '重命名后的会话标题';
@@ -3957,7 +3973,7 @@ test('native sync, native project creation, draft image preservation, and native
 
     // 4. Project hover menu top-4 order strictly aligned with Fig 2
     sr.querySelector('.agy-sb-project-wrap[data-multi-worktree="true"] [data-node-type="project"] button[data-action="project-menu"]').click();
-    const projMenu = await waitFor(() => sr.querySelector('.agy-sb-project-wrap[data-multi-worktree="true"] > .agy-sb-menu'));
+    const projMenu = await waitFor(() => getOpenMenu(doc));
     const top4ProjActions = Array.from(projMenu.querySelectorAll('button[data-action]')).slice(0, 4).map((b) => b.getAttribute('data-action'));
     assert.deepEqual(
       top4ProjActions,
@@ -4195,14 +4211,14 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
       .find((r) => r.getAttribute('data-worktree-branch') === 'feat/alpha');
     assert.ok(featWtRow, 'Feature worktree row must exist');
     featWtRow.querySelector('button[data-action="worktree-menu"]').click();
-    const wtMenuZh = await waitFor(() => sr.querySelector('.agy-sb-worktree-wrap .agy-sb-menu'));
+    const wtMenuZh = await waitFor(() => getOpenMenu(doc));
     assert.equal(wtMenuZh.querySelector('button[data-action="remove-worktree"]')?.textContent, zhDict['action.removeWorktree']);
 
     // Switch host locale to English -> worktree toolbar & menu update dynamically
     sidebarApi.setLocale({ lang: 'en', bcp47: 'en-US', locale: 'en-US' });
     await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === enDict['action.newGroup']);
     assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, enDict['action.newGroup']);
-    const wtMenuEn = sr.querySelector('.agy-sb-worktree-wrap .agy-sb-menu');
+    const wtMenuEn = getOpenMenu(doc);
     assert.equal(wtMenuEn.querySelector('button[data-action="remove-worktree"]')?.textContent, enDict['action.removeWorktree']);
     await sidebarApi.refreshRelativeTimeLabels(plus2Min);
     const freshRowEn = sr.querySelector('[data-node-type="session"][data-session-id="ses-fresh"]');
@@ -4222,7 +4238,7 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
     await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === zhDict['action.newGroup']);
     assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, zhDict['action.newGroup']);
     assert.equal(
-      sr.querySelector('.agy-sb-worktree-wrap .agy-sb-menu button[data-action="remove-worktree"]')?.textContent,
+      getOpenMenu(doc)?.querySelector('button[data-action="remove-worktree"]')?.textContent,
       zhDict['action.removeWorktree']
     );
 
@@ -4362,7 +4378,7 @@ test('bidirectional archive/delete sync: not_found does not poison ConversationS
     // 5. Delete running session ses-b -> cancels first, calls DeleteConversation, removes from both views
     const rowB = sr.querySelector('[data-node-type="session"][data-session-id="ses-b"]');
     rowB.querySelector('button[data-action="session-menu"]').click();
-    const menuB = await waitFor(() => sr.querySelector('.agy-sb-session-wrap .agy-sb-menu'));
+    const menuB = await waitFor(() => getOpenMenu(doc));
     menuB.querySelector('button[data-action="delete-session"]').click();
     await waitFor(() => !sr.querySelector('[data-node-type="session"][data-session-id="ses-b"]'));
     assert.equal(rpcCalls.some((c) => c.method === 'CancelCascadeInvocation' && c.params?.cascadeId === 'ses-b'), true);
@@ -4819,7 +4835,7 @@ test('Task 3: project archive skips redundant RPC fetches, shows non-blocking tr
 
     // Open menu and click Archive Project
     sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"] button[data-action="project-menu"]`).click();
-    const archiveBtn = await waitFor(() => sr.querySelector('button[data-action="archive-project"]'));
+    const archiveBtn = await waitFor(() => getOpenMenu(doc)?.querySelector('button[data-action="archive-project"]'));
     archiveBtn.click();
 
     // Project moves to Archived section cleanly
@@ -4837,7 +4853,7 @@ test('Task 3: project archive skips redundant RPC fetches, shows non-blocking tr
     sr.querySelector('[data-node-type="archived-group"]').click();
     await waitFor(() => sr.querySelector(`[data-section="archived-projects"] [data-node-type="project"][data-project-id="${projId}"]`));
     sr.querySelector(`[data-section="archived-projects"] [data-node-type="project"][data-project-id="${projId}"] button[data-action="project-menu"]`).click();
-    const unarchiveBtn = await waitFor(() => sr.querySelector('button[data-action="unarchive-project"]'));
+    const unarchiveBtn = await waitFor(() => getOpenMenu(doc)?.querySelector('button[data-action="unarchive-project"]'));
     unarchiveBtn.click();
 
     await waitFor(() => sr.querySelector('[data-node-type="archived-group"] .agy-sb-count')?.textContent === '0');
@@ -4897,12 +4913,12 @@ test('Task 3: project archive skips redundant RPC fetches, shows non-blocking tr
       await waitFor(() => failSr.querySelector('[data-node-type="project"][data-project-id="proj-fail-1"]'));
 
       failSr.querySelector('[data-node-type="project"][data-project-id="proj-fail-1"] button[data-action="project-menu"]').click();
-      failSr.querySelector('button[data-action="archive-project"]').click();
+      getOpenMenu(failDoc).querySelector('button[data-action="archive-project"]').click();
 
       // While request is in flight: menu is closed, wrapper has data-archiving="archiving", badge shown
       const inFlightWrap = await waitFor(() => failSr.querySelector('.agy-sb-project-wrap[data-project-id="proj-fail-1"][data-archiving="archiving"]'));
       assert.ok(inFlightWrap, 'In-flight archive must apply data-archiving="archiving" transition state');
-      assert.equal(failSr.querySelector('.agy-sb-menu'), null, 'Context menu must close immediately on click');
+      assert.equal(getOpenMenu(failDoc), null, 'Context menu must close immediately on click');
       assert.ok(inFlightWrap.querySelector('[data-role="archiving-status"]'), 'Archiving progress label must render while in flight');
 
       // Reject/fail backend request -> UI must restore cleanly and display error banner
@@ -5265,15 +5281,15 @@ test('Optimistic session & project archive: zero redundant bootstrap, in-place h
     pWrap2.getBoundingClientRect = () => ({ height: 34 });
 
     pWrap1.querySelector('button[data-action="project-menu"]').click();
-    sr.querySelector('button[data-action="archive-project"]').click();
-    assert.equal(sr.querySelector('.agy-sb-menu'), null, 'Project context menu must close immediately in-place');
+    getOpenMenu(doc).querySelector('button[data-action="archive-project"]').click();
+    assert.equal(getOpenMenu(doc), null, 'Project context menu must close immediately in-place');
     assert.equal(sr.querySelector('.agy-sb-project-wrap[data-project-id="proj-1"]'), pWrap1, 'Project wrap must stay in-place for smooth transition');
     assert.equal(pWrap1.style.getPropertyValue('max-height'), '84px');
     assert.ok(pWrap1.querySelector('[data-role="archiving-status"]'), 'Archiving badge applied in-place');
 
     // Archive proj-2 immediately while proj-1 is still collapsing
     pWrap2.querySelector('button[data-action="project-menu"]').click();
-    sr.querySelector('button[data-action="archive-project"]').click();
+    getOpenMenu(doc).querySelector('button[data-action="archive-project"]').click();
 
     await waitFor(() => pWrap1.getAttribute('data-archive-phase') === 'collapsing');
     assert.equal(pWrap1.style.getPropertyValue('max-height'), '0px');
@@ -7399,7 +7415,7 @@ test('AGYD-153: data-agy-shared-dom-signal=1 replaces rootChildObserver with hos
   }
 });
 
-test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Move to Project、Pin 双向同步与官方 Worktree', async () => {
+test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Pin 双向同步与官方 Worktree（会话菜单不含移动到项目）', async () => {
   const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-v239-'));
   const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
   let harness = null;
@@ -7615,13 +7631,15 @@ test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Mo
     assert.equal(forkBlocked.ok, false);
     assert.equal(forkBlocked.error, 'FORK_NO_ELIGIBLE_STEP');
 
-    // 4. Move to Project via UpdateConversationAnnotations (including outside-of-project)
-    const moveRes = await callBridge('/session/move-project', {
-      cascadeId: cidForkable,
-      projectId: 'outside-of-project'
-    });
-    assert.equal(moveRes.ok, true);
-    assert.ok(rpcCalls.some((c) => c.method === 'UpdateConversationAnnotations' && c.body?.annotations?.projectId === 'outside-of-project'));
+    // 4. Enhanced session menu must NOT expose "Move to Project"
+    const forkableRow = sr.querySelector(`[data-node-type="session"][data-session-id="${cidForkable}"]`);
+    assert.ok(forkableRow);
+    forkableRow.querySelector('button[data-action="session-menu"]').click();
+    const openSesMenuRoot = await waitFor(() => getMenuRoot(doc));
+    assert.equal(openSesMenuRoot.querySelector('button[data-action="session-move-project-submenu"]'), null, 'Enhanced session menu must not expose Move to Project submenu');
+    assert.equal(openSesMenuRoot.querySelector('button[data-action="move-session-to-project"]'), null);
+    assert.equal(openSesMenuRoot.querySelector('button[data-action="move-session-outside-project"]'), null);
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} });
 
     // 5. Bidirectional annotations.pinned sync (native unpin -> enhanced unpin)
     assert.ok(sr.querySelector('[data-section="pinned-sessions"] [data-session-id="' + cidRunning + '"]'));
@@ -8455,7 +8473,7 @@ test('multi-worktree project omits right-side new-session button, new-worktree u
 
     // Also verify project ... menu -> new-worktree opens the exact same unified modal
     multiWrap.querySelector('[data-node-type="project"] button[data-action="project-menu"]').click();
-    const projMenu = await waitFor(() => multiWrap.querySelector('.agy-sb-menu'));
+    const projMenu = await waitFor(() => getOpenMenu(doc));
     projMenu.querySelector('button[data-action="new-worktree"]').click();
     const modalHost2 = await waitFor(() => doc.querySelector('#agy-sidebar-modal-root'));
     assert.ok(modalHost2.shadowRoot.querySelector('.agy-sb-modal-dialog[data-dialog="new-worktree"]'));
@@ -8504,5 +8522,344 @@ test('multi-worktree project omits right-side new-session button, new-worktree u
     else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
     if (harness) await harness.cleanup();
     fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('flyout more menu: positions right of sidebar, clamps bottom/narrow edges, cascades submenus right/left, and closes on Escape/outside/scroll', async () => {
+  const { computeFlyoutMenuPosition, computeSubmenuFlyoutPosition, mount, dispose } = require(path.join(PLUGIN_DIR, 'src', 'renderer.js'));
+
+  const posRight = computeFlyoutMenuPosition({
+    triggerRect: { left: 230, top: 180, right: 252, bottom: 202, width: 22, height: 22 },
+    rowRect: { left: 8, top: 176, right: 260, bottom: 206, width: 252, height: 30 },
+    sidebarRect: { left: 0, top: 0, right: 272, bottom: 800, width: 272, height: 800 },
+    menuWidth: 212,
+    menuHeight: 260,
+    viewportWidth: 1280,
+    viewportHeight: 800
+  });
+  assert.equal(posRight.placement, 'right');
+  assert.equal(posRight.left, 278, 'Primary flyout must align to sidebar right edge + 6px gap');
+  assert.equal(posRight.top, 172);
+  assert.ok(posRight.top >= 8 && posRight.top + 260 <= 800 - 8);
+
+  const posBottom = computeFlyoutMenuPosition({
+    triggerRect: { left: 230, top: 630, right: 252, bottom: 652, width: 22, height: 22 },
+    rowRect: { left: 8, top: 626, right: 260, bottom: 656, width: 252, height: 30 },
+    sidebarRect: { left: 0, top: 0, right: 272, bottom: 680, width: 272, height: 680 },
+    menuWidth: 212,
+    menuHeight: 320,
+    viewportWidth: 1024,
+    viewportHeight: 680
+  });
+  assert.equal(posBottom.placement, 'right');
+  assert.ok(posBottom.top >= 8 && posBottom.top + 320 <= 680 - 8, 'Bottom row flyout must stay strictly inside viewport');
+
+  const posInside = computeFlyoutMenuPosition({
+    triggerRect: { left: 340, top: 120, right: 368, bottom: 148, width: 28, height: 28 },
+    rowRect: { left: 8, top: 116, right: 376, bottom: 152, width: 368, height: 36 },
+    sidebarRect: { left: 0, top: 0, right: 382, bottom: 844, width: 382, height: 844 },
+    menuWidth: 212,
+    menuHeight: 240,
+    viewportWidth: 390,
+    viewportHeight: 844
+  });
+  assert.equal(posInside.placement, 'inside');
+  assert.ok(posInside.left >= 8 && posInside.left + 212 <= 390 - 8);
+
+  const subRight = computeSubmenuFlyoutPosition({
+    parentMenuRect: { left: 278, top: 172, right: 490, bottom: 432, width: 212, height: 260 },
+    triggerRect: { left: 283, top: 260, right: 485, bottom: 290, width: 202, height: 30 },
+    submenuWidth: 196,
+    submenuHeight: 140,
+    viewportWidth: 1280,
+    viewportHeight: 800
+  });
+  assert.equal(subRight.placement, 'right');
+  assert.equal(subRight.left, 494);
+  assert.ok(subRight.top >= 8 && subRight.top + 140 <= 800 - 8);
+
+  const subLeft = computeSubmenuFlyoutPosition({
+    parentMenuRect: { left: 1050, top: 172, right: 1262, bottom: 432, width: 212, height: 260 },
+    triggerRect: { left: 1055, top: 260, right: 1257, bottom: 290, width: 202, height: 30 },
+    submenuWidth: 196,
+    submenuHeight: 140,
+    viewportWidth: 1280,
+    viewportHeight: 800
+  });
+  assert.equal(subLeft.placement, 'left');
+  assert.equal(subLeft.left, 850);
+
+  const { doc, aside } = seedSidebarDocument([]);
+  const prevGlobalDoc = globalThis.document;
+  globalThis.document = doc;
+  let movedPayload = null;
+  const boot = {
+    ok: true,
+    version: 2,
+    revision: 1,
+    groups: [{ id: 'grp-design', name: 'Design', collapsed: false, pinned: false }],
+    projects: [{ id: 'proj-fly', name: 'Flyout Project', rootPath: '/tmp/proj-fly', archived: false, pinned: false, groupId: null, worktrees: [] }],
+    sessions: [],
+    collapsedNodes: { projects: {}, worktrees: {} },
+    pins: { sessions: [], projects: [], groups: [] },
+    groupOrder: { pinned: [], normal: ['grp-design'] },
+    projectOrder: {},
+    sessionOrder: {},
+    worktreeTombstones: {},
+    archivedProjects: {},
+    archivedProjectCount: 0
+  };
+
+  await mount({
+    settings: { get: () => ({ viewMode: 'enhanced' }), onChange: () => () => {} },
+    bridge: {
+      post: (route, payload) => {
+        if (route === '/bootstrap') return Promise.resolve(boot);
+        if (route === '/org/group' && payload?.action === 'assign') {
+          movedPayload = payload;
+          return Promise.resolve({ ok: true });
+        }
+        return Promise.resolve({ ok: true });
+      }
+    },
+    events: { on: () => () => {}, emit: () => {} },
+    state: { set: () => {}, get: () => null, subscribe: () => () => {} },
+    anchors: {
+      query: (name) => (name === 'sidebar.root' ? aside : null),
+      observe: () => () => {}
+    },
+    services: { provide: () => () => {} }
+  });
+
+  try {
+    const hostEl = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    hostEl.getBoundingClientRect = () => ({ left: 0, top: 0, right: 272, bottom: 800, width: 272, height: 800 });
+    const sr = hostEl.shadowRoot;
+    const projRow = await waitFor(() => sr.querySelector('[data-node-type="project"][data-project-id="proj-fly"]'));
+    projRow.getBoundingClientRect = () => ({ left: 8, top: 140, right: 264, bottom: 170, width: 256, height: 30 });
+    const projMenuBtn = projRow.querySelector('button[data-action="project-menu"]');
+    projMenuBtn.getBoundingClientRect = () => ({ left: 236, top: 144, right: 258, bottom: 166, width: 22, height: 22 });
+
+    projMenuBtn.click();
+    const portalSr = getMenuRoot(doc);
+    assert.ok(portalSr);
+    const menuEl = getOpenMenu(doc);
+    assert.ok(menuEl);
+    assert.equal(sr.querySelector('.agy-sb-menu'), null);
+    assert.equal(menuEl.getAttribute('data-placement'), 'right');
+    assert.equal(menuEl.style.left, '278px');
+    assert.equal(projRow.getAttribute('data-menu-open'), 'true');
+    assert.equal(projMenuBtn.getAttribute('aria-expanded'), 'true');
+
+    const moveTrigger = menuEl.querySelector('button[data-action="project-move-group-submenu"]');
+    assert.ok(moveTrigger);
+    moveTrigger.click();
+    const subEl = portalSr.querySelector('.agy-sb-submenu[data-submenu-open="true"]');
+    assert.ok(subEl);
+    assert.equal(subEl.getAttribute('data-placement'), 'right');
+
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.equal(portalSr.querySelector('.agy-sb-submenu[data-submenu-open="true"]'), null);
+    assert.ok(getOpenMenu(doc));
+
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.equal(getOpenMenu(doc), null);
+    assert.equal(projRow.getAttribute('data-menu-open'), 'false');
+    assert.equal(projMenuBtn.getAttribute('aria-expanded'), 'false');
+
+    projMenuBtn.click();
+    assert.ok(getOpenMenu(doc));
+    sr.querySelector('.agy-sb-body').dispatchEvent({ type: 'scroll' });
+    assert.equal(getOpenMenu(doc), null);
+
+    projMenuBtn.click();
+    getOpenMenu(doc).querySelector('button[data-action="project-move-group-submenu"]').click();
+    const moveBtn = getMenuRoot(doc).querySelector('.agy-sb-submenu[data-submenu-open="true"] button[data-action="move-project-to-group"]');
+    assert.ok(moveBtn);
+    moveBtn.click();
+    assert.equal(getOpenMenu(doc), null);
+    await waitFor(() => movedPayload?.groupId === 'grp-design');
+    assert.equal(movedPayload.projectId, 'proj-fly');
+  } finally {
+    dispose();
+    assert.equal(doc.getElementById('agy-sidebar-menu-root'), null);
+    globalThis.document = prevGlobalDoc;
+  }
+});
+
+test('submenu safe triangle: keeps consistent geometry across slide start, slide progression, exterior pointer movement without closing, and handoff to next submenu', async () => {
+  const {
+    SUBMENU_SAFE_TRIANGLE_SPEC,
+    computeSubmenuSafeTriangle,
+    isPointInSafeTriangle,
+    mount,
+    dispose
+  } = require(path.join(PLUGIN_DIR, 'src', 'renderer.js'));
+
+  const rightTri = computeSubmenuSafeTriangle({
+    anchorPoint: { x: 380, y: 240 },
+    submenuRect: { left: 494, top: 220, right: 690, bottom: 340, width: 196, height: 120 },
+    placement: 'right'
+  });
+  assert.equal(rightTri.apexBackoffPx, SUBMENU_SAFE_TRIANGLE_SPEC.apexBackoffPx);
+  assert.equal(rightTri.verticalPadPx, SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+  assert.equal(rightTri.apex.x, 380 - SUBMENU_SAFE_TRIANGLE_SPEC.apexBackoffPx);
+  assert.equal(rightTri.edgeX, 494);
+  assert.equal(rightTri.topVertex.y, 220 - SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+  assert.equal(rightTri.bottomVertex.y, 340 + SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+  assert.equal(isPointInSafeTriangle({ x: 440, y: 275 }, rightTri), true);
+  assert.equal(isPointInSafeTriangle({ x: 340, y: 310 }, rightTri), false);
+
+  const leftTri = computeSubmenuSafeTriangle({
+    anchorPoint: { x: 960, y: 240 },
+    submenuRect: { left: 654, top: 220, right: 850, bottom: 340, width: 196, height: 120 },
+    placement: 'left'
+  });
+  assert.equal(leftTri.verticalSpan, rightTri.verticalSpan);
+  assert.equal(isPointInSafeTriangle({ x: 900, y: 280 }, leftTri), true);
+  assert.equal(isPointInSafeTriangle({ x: 1000, y: 310 }, leftTri), false);
+
+  const { doc, aside } = seedSidebarDocument([
+    { cascadeId: 'ses-tri-1', title: 'Triangle Slide Session' }
+  ]);
+  const prevGlobalDoc = globalThis.document;
+  globalThis.document = doc;
+  const boot = {
+    ok: true,
+    version: 2,
+    revision: 1,
+    groups: [],
+    projects: [{ id: 'proj-tri', name: 'Tri Repo', rootPath: '/tmp/proj-tri', archived: false, pinned: false, groupId: null, worktrees: [] }],
+    sessions: [{
+      cascadeId: 'ses-tri-1',
+      title: 'Triangle Slide Session',
+      projectId: 'proj-tri',
+      workspaceUri: 'file:///tmp/proj-tri',
+      stepCount: 3,
+      archived: false,
+      pinned: false,
+      unread: false
+    }],
+    collapsedNodes: { projects: {}, worktrees: {} },
+    pins: { sessions: [], projects: [], groups: [] },
+    groupOrder: { pinned: [], normal: [] },
+    projectOrder: {},
+    sessionOrder: {},
+    worktreeTombstones: {},
+    archivedProjects: {},
+    archivedProjectCount: 0,
+    pcWebUrl: 'http://127.0.0.1:4199'
+  };
+
+  await mount({
+    settings: { get: () => ({ viewMode: 'enhanced' }), onChange: () => () => {} },
+    bridge: { post: (route) => Promise.resolve(route === '/bootstrap' ? boot : { ok: true }) },
+    events: { on: () => () => {}, emit: () => {} },
+    state: { set: () => {}, get: () => null, subscribe: () => () => {} },
+    anchors: { query: (name) => (name === 'sidebar.root' ? aside : null), observe: () => () => {} },
+    services: { provide: () => () => {} }
+  });
+
+  try {
+    const hostEl = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    hostEl.getBoundingClientRect = () => ({ left: 0, top: 0, right: 272, bottom: 800, width: 272, height: 800 });
+    const sr = hostEl.shadowRoot;
+    const sesRow = await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="ses-tri-1"]'));
+    sesRow.getBoundingClientRect = () => ({ left: 8, top: 140, right: 264, bottom: 170, width: 256, height: 30 });
+    const sesMenuBtn = sesRow.querySelector('button[data-action="session-menu"]');
+    sesMenuBtn.getBoundingClientRect = () => ({ left: 236, top: 144, right: 258, bottom: 166, width: 22, height: 22 });
+
+    sesMenuBtn.click();
+    const portalSr = getMenuRoot(doc);
+    const menuEl = getOpenMenu(doc);
+    menuEl.offsetWidth = 212;
+    menuEl.offsetHeight = 320;
+    menuEl.getBoundingClientRect = () => ({ left: 278, top: 136, right: 490, bottom: 456, width: 212, height: 320 });
+
+    const copyBtn = menuEl.querySelector('button[data-action="session-copy-submenu"]');
+    const splitBtn = menuEl.querySelector('button[data-action="session-split-submenu"]');
+    const forkBtn = menuEl.querySelector('button[data-action="session-fork-submenu"]');
+    copyBtn.getBoundingClientRect = () => ({ left: 283, top: 240, right: 485, bottom: 270, width: 202, height: 30 });
+    splitBtn.getBoundingClientRect = () => ({ left: 283, top: 272, right: 485, bottom: 302, width: 202, height: 30 });
+    forkBtn.getBoundingClientRect = () => ({ left: 283, top: 304, right: 485, bottom: 334, width: 202, height: 30 });
+
+    const copySubKey = copyBtn.getAttribute('data-submenu-trigger');
+    const splitSubKey = splitBtn.getAttribute('data-submenu-trigger');
+    const copySubEl = portalSr.querySelector(`.agy-sb-submenu[data-submenu-for="${copySubKey}"]`);
+    const splitSubEl = portalSr.querySelector(`.agy-sb-submenu[data-submenu-for="${splitSubKey}"]`);
+    copySubEl.offsetWidth = 196;
+    copySubEl.offsetHeight = 110;
+    splitSubEl.offsetWidth = 196;
+    splitSubEl.offsetHeight = 110;
+
+    const readTriAttrs = () => ({
+      key: menuEl.getAttribute('data-safe-triangle-key'),
+      locked: menuEl.getAttribute('data-safe-triangle-locked'),
+      placement: menuEl.getAttribute('data-safe-triangle-placement'),
+      apex: menuEl.getAttribute('data-safe-triangle-apex'),
+      edgeX: Number(menuEl.getAttribute('data-safe-triangle-edge-x')),
+      topY: Number(menuEl.getAttribute('data-safe-triangle-top-y')),
+      bottomY: Number(menuEl.getAttribute('data-safe-triangle-bottom-y')),
+      padY: Number(menuEl.getAttribute('data-safe-triangle-pad-y')),
+      backoff: Number(menuEl.getAttribute('data-safe-triangle-backoff'))
+    });
+
+    copyBtn.click();
+    doc.dispatchEvent({ type: 'pointermove', clientX: 390, clientY: 255 });
+    const startTri = readTriAttrs();
+    assert.equal(startTri.key, copySubKey);
+    assert.equal(startTri.locked, 'false');
+    assert.equal(startTri.edgeX, 494);
+
+    copyBtn.dispatchEvent({ type: 'mouseleave' });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 430, clientY: 284 });
+    splitBtn.dispatchEvent({ type: 'mouseenter', clientX: 430, clientY: 284 });
+    const midTriInside = readTriAttrs();
+    assert.equal(copySubEl.getAttribute('data-submenu-open'), 'true');
+    assert.equal(splitSubEl.getAttribute('data-submenu-open'), 'false');
+    assert.equal(midTriInside.locked, 'true');
+    assert.equal(midTriInside.apex, startTri.apex);
+    assert.equal(midTriInside.topY, startTri.topY);
+    assert.equal(midTriInside.bottomY, startTri.bottomY);
+
+    doc.dispatchEvent({ type: 'pointermove', clientX: 492, clientY: 292 });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 740, clientY: 500 });
+    await new Promise((r) => setTimeout(r, 240));
+    assert.ok(getOpenMenu(doc));
+    assert.equal(copySubEl.getAttribute('data-submenu-open'), 'true');
+    assert.deepEqual(readTriAttrs(), midTriInside);
+
+    doc.dispatchEvent({ type: 'pointermove', clientX: 540, clientY: 270 });
+    copySubEl.dispatchEvent({ type: 'mouseenter', clientX: 540, clientY: 270 });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 720, clientY: 420 });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(getOpenMenu(doc));
+    assert.equal(copySubEl.getAttribute('data-submenu-open'), 'true');
+
+    doc.dispatchEvent({ type: 'pointermove', clientX: 395, clientY: 286 });
+    splitBtn.dispatchEvent({ type: 'mouseenter', clientX: 395, clientY: 286 });
+    assert.equal(splitSubEl.getAttribute('data-submenu-open'), 'true');
+    const splitStartTri = readTriAttrs();
+    assert.equal(splitStartTri.key, splitSubKey);
+    assert.equal(splitStartTri.edgeX, startTri.edgeX);
+    assert.equal(splitStartTri.padY, startTri.padY);
+    assert.equal(splitStartTri.backoff, startTri.backoff);
+
+    splitBtn.dispatchEvent({ type: 'mouseleave' });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 440, clientY: 316 });
+    forkBtn.dispatchEvent({ type: 'mouseenter', clientX: 440, clientY: 316 });
+    const splitMidTri = readTriAttrs();
+    assert.equal(splitSubEl.getAttribute('data-submenu-open'), 'true');
+    assert.equal(splitMidTri.locked, 'true');
+    assert.equal(splitMidTri.apex, splitStartTri.apex);
+
+    doc.dispatchEvent({ type: 'pointermove', clientX: 820, clientY: 120 });
+    await new Promise((r) => setTimeout(r, 240));
+    assert.ok(getOpenMenu(doc));
+    assert.equal(splitSubEl.getAttribute('data-submenu-open'), 'true');
+    assert.deepEqual(readTriAttrs(), splitMidTri);
+  } finally {
+    dispose();
+    globalThis.document = prevGlobalDoc;
   }
 });

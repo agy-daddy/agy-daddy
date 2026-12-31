@@ -4789,8 +4789,9 @@ test('web #346: POST /api/v1/sessions supports group multi-workspace, repo targe
   fs.mkdirSync(repoA, { recursive: true });
   fs.mkdirSync(repoB, { recursive: true });
   fs.mkdirSync(defaultDir, { recursive: true });
-  const realA = fs.realpathSync(repoA);
-  const realB = fs.realpathSync(repoB);
+  const realpathNative = fs.realpathSync.native || fs.realpathSync;
+  const realA = realpathNative(repoA);
+  const realB = realpathNative(repoB);
   const uriA = url.pathToFileURL(realA).href;
   const uriB = url.pathToFileURL(realB).href;
 

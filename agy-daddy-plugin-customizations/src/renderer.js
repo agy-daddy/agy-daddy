@@ -28,7 +28,8 @@ const ICONS = Object.freeze({
   edit: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   folderOpen: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>',
   ban: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>',
-  arrowRight: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'
+  arrowRight: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+  gitRepo: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>'
 });
 
 const ASSET_KIND_BADGES = Object.freeze({
@@ -247,9 +248,187 @@ function filterItems(items = [], filters = {}) {
     if (!queryLower) return true;
     const toolNames = (item.mcp?.tools || []).map((t) => t.name).join(' ');
     const agentTools = (item.agent?.tools || []).join(' ');
-    const hay = `${item.id} ${item.name} ${item.displayName} ${item.description} ${item.sourcePath} ${item.kind} ${item.scope} ${item.pluginName || ''} ${item.pluginDisplayName || ''} ${item.mcp?.serverName || ''} ${toolNames} ${agentTools}`.toLowerCase();
+    const hay = `${item.id} ${item.name} ${item.displayName} ${item.description} ${item.sourcePath} ${item.repo || ''} ${item.kind} ${item.scope} ${item.pluginName || ''} ${item.pluginDisplayName || ''} ${item.mcp?.serverName || ''} ${toolNames} ${agentTools}`.toLowerCase();
     return hay.includes(queryLower);
   });
+}
+
+function compareTextNatural(a, b) {
+  return String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function sortSkillItems(items = [], sortBy = 'name') {
+  const mode = sortBy === 'repo' || sortBy === 'tokens' ? sortBy : 'name';
+  return [...items].sort((a, b) => {
+    const nameA = a?.displayName || a?.name || '';
+    const nameB = b?.displayName || b?.name || '';
+    if (mode === 'tokens') {
+      const diff = (Number(b?.tokens) || 0) - (Number(a?.tokens) || 0);
+      if (diff !== 0) return diff;
+      return compareTextNatural(nameA, nameB);
+    }
+    if (mode === 'repo') {
+      const repoA = String(a?.repo || '').trim();
+      const repoB = String(b?.repo || '').trim();
+      if (repoA && !repoB) return -1;
+      if (!repoA && repoB) return 1;
+      if (repoA && repoB) {
+        const repoDiff = compareTextNatural(repoA, repoB);
+        if (repoDiff !== 0) return repoDiff;
+      }
+      return compareTextNatural(nameA, nameB);
+    }
+    return compareTextNatural(nameA, nameB);
+  });
+}
+
+function groupSkillsByRepo(items = [], sortBy = 'name') {
+  const mode = sortBy === 'repo' || sortBy === 'tokens' ? sortBy : 'name';
+  const buckets = new Map();
+  for (const item of items) {
+    if (!item) continue;
+    const rawRepo = String(item.repo || '').trim();
+    const key = rawRepo ? rawRepo.toLowerCase() : '__unassigned__';
+    let group = buckets.get(key);
+    if (!group) {
+      group = {
+        key,
+        repo: rawRepo || null,
+        items: [],
+        enabledCount: 0,
+        totalTokens: 0
+      };
+      buckets.set(key, group);
+    }
+    group.items.push(item);
+    if (item.enabled && !item.workspaceDisabled) group.enabledCount += 1;
+    group.totalTokens += Math.max(0, Math.round(Number(item.tokens) || 0));
+  }
+
+  const itemSort = mode === 'tokens' ? 'tokens' : 'name';
+  const groups = Array.from(buckets.values()).map((g) => ({
+    ...g,
+    items: sortSkillItems(g.items, itemSort)
+  }));
+
+  groups.sort((a, b) => {
+    if (mode === 'tokens') {
+      const tokDiff = b.totalTokens - a.totalTokens;
+      if (tokDiff !== 0) return tokDiff;
+    }
+    if (a.repo && !b.repo) return -1;
+    if (!a.repo && b.repo) return 1;
+    return compareTextNatural(a.repo || '', b.repo || '');
+  });
+
+  return groups;
+}
+
+function cleanRepoSummaryText(raw, maxLen = 120) {
+  if (!raw || typeof raw !== 'string') return '';
+  let s = raw
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return '';
+  if (s.length > maxLen) {
+    const zhSentence = s.match(/^(.{12,120}?[。！？])/);
+    if (zhSentence) return zhSentence[1].trim();
+    const enSentence = s.match(/^(.{18,120}?[.!?])(?:\s|$)/);
+    if (enSentence) return enSentence[1].trim();
+    return `${s.slice(0, maxLen - 1).trimEnd()}…`;
+  }
+  return s;
+}
+
+function summarizeRepoGroup(group, tFn) {
+  const translate = typeof tFn === 'function' ? tFn : ((k) => k);
+  const items = Array.isArray(group?.items) ? group.items : [];
+  if (!group?.repo) {
+    return translate('skills.unassignedRepoDesc');
+  }
+
+  // 1. Explicit repoDescription (e.g. plugin manifest or repo root package.json) when covering majority of group
+  const descCounts = new Map();
+  for (const it of items) {
+    const d = typeof it?.repoDescription === 'string' ? it.repoDescription.trim() : '';
+    if (!d) continue;
+    descCounts.set(d, (descCounts.get(d) || 0) + 1);
+  }
+  if (descCounts.size > 0) {
+    let bestDesc = '';
+    let bestCount = 0;
+    for (const [d, c] of descCounts.entries()) {
+      if (c > bestCount) {
+        bestDesc = d;
+        bestCount = c;
+      }
+    }
+    if (bestDesc && bestCount * 2 >= items.length) {
+      return cleanRepoSummaryText(bestDesc);
+    }
+  }
+
+  // 2. Single-skill repo uses that skill's concise description
+  if (items.length === 1 && items[0]?.description) {
+    const single = cleanRepoSummaryText(items[0].description);
+    if (single) return single;
+  }
+
+  // 3. Multi-skill repo: look for root/anchor skill matching repo/owner name, common prefix, or router description
+  const [owner = '', repoName = ''] = String(group.repo).toLowerCase().split('/');
+  const genericTokens = new Set(['skills', 'skill', 'plugins', 'plugin', 'agent-skills', 'cli-skills', 'tools']);
+  const candidateTokens = new Set(
+    [
+      repoName,
+      owner,
+      repoName.replace(/-?(?:agent-|cli-)?skills?$/i, ''),
+      repoName.replace(/-?plugin$/i, ''),
+      repoName.split('-')[0]
+    ].filter((tok) => tok && tok.length >= 3 && !genericTokens.has(tok))
+  );
+
+  let anchor = items.find((it) => {
+    const n = String(it?.name || '').toLowerCase();
+    if (!n || !it?.description) return false;
+    if (candidateTokens.has(n)) return true;
+    for (const tok of candidateTokens) {
+      if (n === `${tok}-cli` || n === `${tok}-usage` || n === `${tok}-best-practices` || n === `${tok}-overview`) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  if (!anchor && items.length >= 2) {
+    anchor = items.find((it) => {
+      const n = String(it?.name || '').toLowerCase();
+      if (!n || n.length < 4 || !it?.description) return false;
+      const prefixed = items.filter((other) => {
+        const on = String(other?.name || '').toLowerCase();
+        return on === n || on.startsWith(`${n}-`);
+      }).length;
+      return prefixed * 2 >= items.length && prefixed >= 2;
+    });
+  }
+
+  if (!anchor) {
+    anchor = items.find((it) => it?.description && /router\s+(?:for|over)\s+/i.test(String(it.description)));
+  }
+
+  if (anchor?.description) {
+    const summary = cleanRepoSummaryText(anchor.description);
+    if (summary) return summary;
+  }
+
+  // 4. Fallback: concise preview of included skill names
+  const sep = translate('skills.repoSummaryIncludes', { names: '' }).includes('涵盖') ? '、' : ', ';
+  const previewNames = items.slice(0, 4).map((it) => it.displayName || it.name).filter(Boolean).join(sep);
+  if (!previewNames) return '';
+  return items.length > 4
+    ? translate('skills.repoSummaryIncludesMore', { names: previewNames, count: items.length })
+    : translate('skills.repoSummaryIncludes', { names: previewNames });
 }
 
 function normalizeMcpDetails(rawMcp, itemTokens) {
@@ -331,6 +510,8 @@ function normalizeAssetItem(raw, budgetLimit = DEFAULT_TOKEN_BUDGET) {
     version: String(raw.version || '1.0.0'),
     description: String(raw.description || ''),
     sourcePath: String(raw.sourcePath || raw.path || ''),
+    repo: raw.repo ? String(raw.repo).trim() : null,
+    repoDescription: raw.repoDescription ? String(raw.repoDescription).trim() : null,
     pluginName: raw.pluginName ? String(raw.pluginName) : null,
     pluginDisplayName: raw.pluginDisplayName ? String(raw.pluginDisplayName) : (raw.pluginName ? String(raw.pluginName) : null),
     pluginId: raw.pluginId ? String(raw.pluginId) : null,
@@ -646,6 +827,7 @@ function findNativeInstalledAnchor(container) {
   };
 
   const matchesInstalled = (el) => {
+    if (el.getAttribute?.('data-testid') === 'plugins-tab-installed') return true;
     const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
     const aria = String(el.getAttribute?.('aria-label') || '').replace(/\s+/g, ' ').trim();
     if (txt && installedLabelRe.test(txt)) return true;
@@ -654,6 +836,7 @@ function findNativeInstalledAnchor(container) {
   };
 
   const matchesMarketplace = (el) => {
+    if (el.getAttribute?.('data-testid') === 'plugins-tab-browse') return true;
     const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
     const aria = String(el.getAttribute?.('aria-label') || '').replace(/\s+/g, ' ').trim();
     return Boolean((txt && marketplaceLabelRe.test(txt)) || (aria && marketplaceLabelRe.test(aria)));
@@ -709,7 +892,32 @@ function findNativeInstalledAnchor(container) {
     best = pickBestFromList(fallbackCandidates, true);
   }
 
-  return best ? { installedEl: best.installedEl, anchorEl: best.anchorEl } : null;
+  if (!best) return null;
+
+  // Expand past segmented tabs (and any `display: contents` wrapper) to the full header right-control cluster
+  // (e.g. Antigravity 2.43+ places `customizations-environment-switcher` next to `plugins-tabs`)
+  // while stopping before the header row that contains the page heading (h1/h2) or search input.
+  const titleEl = findNativeHeaderTitle(container);
+  let cur = best.anchorEl;
+  let rightGroup = best.anchorEl;
+  for (let depth = 0; depth < 4; depth++) {
+    const parent = cur?.parentElement;
+    if (!parent || parent === container || isInsideOwnElement(parent)) break;
+    if (titleEl && typeof parent.contains === 'function' && parent.contains(titleEl)) break;
+    if (typeof parent.querySelector === 'function' && parent.querySelector('h1, h2, input, textarea')) break;
+    const children = Array.from(parent.children || []).filter((ch) => ch && !isInsideOwnElement(ch));
+    if (children.length === 0 || children.length > 8) break;
+    const cls = String(parent.className || '');
+    const isContents = /\bcontents\b/.test(cls);
+    const pr = typeof parent.getBoundingClientRect === 'function' ? parent.getBoundingClientRect() : null;
+    if (pr && pr.height > 96) break;
+    cur = parent;
+    if (!isContents && (!pr || (pr.width > 0 && pr.height > 0))) {
+      rightGroup = parent;
+    }
+  }
+
+  return { installedEl: best.installedEl, anchorEl: rightGroup };
 }
 
 function findNativeMarketplaceTab(container, doc) {
@@ -840,6 +1048,9 @@ async function mount(ctx) {
     scopeFilter: 'all',
     typeFilter: 'all',
     statusFilter: 'all',
+    skillSortBy: 'name',
+    skillGroupByRepo: true,
+    collapsedSkillRepos: new Set(),
     searchQuery: '',
     items: [],
     budgets: {
@@ -926,6 +1137,7 @@ async function mount(ctx) {
   let nativeToggleResizeObs = null;
   let nativeToggleObservedHost = null;
   let nativeToggleObservedAnchor = null;
+  let nativeToggleSpacerEl = null;
   let nativeToggleScrollCleanups = [];
   let nativeToggleWinResizeCleanup = null;
   let nativeTogglePositionRaf = null;
@@ -1129,6 +1341,27 @@ async function mount(ctx) {
     lastNativeTogglePosSig = null;
   }
 
+  function clearNativeToggleSpacer() {
+    if (nativeToggleSpacerEl) {
+      try { nativeToggleSpacerEl.removeAttribute('data-agy-custom-toggle-spacer'); } catch {}
+      nativeToggleSpacerEl = null;
+    }
+  }
+
+  function ensureNativeToggleSpacer(anchorEl) {
+    if (!anchorEl || isInsideOwnElement(anchorEl)) {
+      clearNativeToggleSpacer();
+      return;
+    }
+    if (nativeToggleSpacerEl && nativeToggleSpacerEl !== anchorEl) {
+      try { nativeToggleSpacerEl.removeAttribute('data-agy-custom-toggle-spacer'); } catch {}
+    }
+    nativeToggleSpacerEl = anchorEl;
+    if (anchorEl.getAttribute?.('data-agy-custom-toggle-spacer') !== '1') {
+      try { anchorEl.setAttribute('data-agy-custom-toggle-spacer', '1'); } catch {}
+    }
+  }
+
   function resetNativeTogglePosition() {
     if (!nativeToggleRootEl) return;
     nativeToggleRootEl.removeAttribute?.('data-anchored');
@@ -1183,7 +1416,7 @@ async function mount(ctx) {
     if (!hostRect || !installedRect || !anchorRect || hostRect.width <= 0 || installedRect.width <= 0 || installedRect.height <= 0) {
       return null;
     }
-    const useGroupRight = anchorRect.width > 0 && anchorRect.width <= 480 && anchorRect.height <= 64;
+    const useGroupRight = anchorRect.width > 0 && anchorRect.width < hostRect.width && anchorRect.height <= 96;
     const rightEdge = useGroupRight ? Math.max(anchorRect.right, installedRect.right) : installedRect.right;
     const centerY = installedRect.top + (installedRect.height / 2);
     const scrollLeft = Number(container.scrollLeft) || 0;
@@ -1238,6 +1471,7 @@ async function mount(ctx) {
       if (typeof titleEl.getBoundingClientRect !== 'function') {
         return nativeLayoutBaseline;
       }
+      ensureNativeToggleSpacer(found.anchorEl);
       const titleRect = titleEl.getBoundingClientRect();
       const swGeom = computeNativeSwitchGeometry(container, found.installedEl, found.anchorEl);
       if (!titleRect || titleRect.width <= 0 || !swGeom) {
@@ -1369,11 +1603,13 @@ async function mount(ctx) {
     const found = findNativeInstalledAnchor(container);
     if (!found || !found.installedEl || !found.anchorEl) {
       teardownNativeToggleAnchorListeners();
+      clearNativeToggleSpacer();
       resetNativeTogglePosition();
       return;
     }
 
     const { installedEl, anchorEl } = found;
+    ensureNativeToggleSpacer(anchorEl);
     nativeToggleRootEl.setAttribute?.('data-anchor-target', 'installed');
 
     const swGeom = computeNativeSwitchGeometry(container, installedEl, anchorEl);
@@ -1424,6 +1660,9 @@ async function mount(ctx) {
           nativeToggleResizeObs = new ResizeObserver(scheduleReposition);
           nativeToggleResizeObs.observe(container);
           nativeToggleResizeObs.observe(anchorEl);
+          if (anchorEl.parentElement && anchorEl.parentElement !== container) {
+            nativeToggleResizeObs.observe(anchorEl.parentElement);
+          }
           if (installedEl !== anchorEl) nativeToggleResizeObs.observe(installedEl);
         } catch {}
       }
@@ -1454,6 +1693,7 @@ async function mount(ctx) {
   function detachNativeReplacement() {
     teardownNativeToggleAnchorListeners();
     teardownEnhancedLayoutListeners();
+    clearNativeToggleSpacer();
     nativeLayoutBaseline = null;
     if (nativeHostContainerEl) {
       try {
@@ -2467,7 +2707,7 @@ async function mount(ctx) {
     return card;
   }
 
-  function renderAssetCard(item, handlers) {
+  function renderAssetCard(item, handlers, cardOpts = {}) {
     const hasBridge = typeof ctx?.bridge?.post === 'function';
     const isBusy = state.busyId === item.id;
     const budgetLimit = item.kind === 'rules' ? state.budgets.rules.limit : state.budgets.customizations.limit;
@@ -2532,6 +2772,19 @@ async function mount(ctx) {
     scopeChip.textContent = item.scope === 'workspace' ? t('badge.scope.workspace') : t('badge.scope.global');
     badges.appendChild(kindChip);
     badges.appendChild(scopeChip);
+
+    if (item.kind === 'skills' && item.repo && !cardOpts.hideRepoBadge) {
+      const rChip = doc.createElement('span');
+      rChip.className = 'cc-chip cc-chip-repo';
+      rChip.setAttribute('data-custom-skill-repo', item.repo);
+      rChip.setAttribute('title', item.repo);
+      rChip.appendChild(createIconEl(doc, ICONS.gitRepo));
+      const rTxt = doc.createElement('span');
+      rTxt.className = 'cc-chip-repo-text';
+      rTxt.textContent = item.repo;
+      rChip.appendChild(rTxt);
+      badges.appendChild(rChip);
+    }
 
     if (item.kind === 'skills' && item.pluginName) {
       const pChip = doc.createElement('span');
@@ -4351,12 +4604,19 @@ async function mount(ctx) {
     const scopeCounts = getScopeCounts(state.items);
     const typeCounts = getTypeCounts(state.items, state.scopeFilter);
     const statusCounts = getStatusCounts(state.items, state.scopeFilter, state.typeFilter);
-    const filteredItems = filterItems(state.items, {
+    const rawFilteredItems = filterItems(state.items, {
       scopeFilter: state.scopeFilter,
       typeFilter: state.typeFilter,
       statusFilter: state.statusFilter,
       queryLower: state.searchQuery.trim().toLowerCase()
     });
+    const isSkillsTab = state.typeFilter === 'skills';
+    const filteredItems = isSkillsTab
+      ? sortSkillItems(rawFilteredItems, state.skillSortBy)
+      : rawFilteredItems;
+    const skillRepoGroups = isSkillsTab && state.skillGroupByRepo
+      ? groupSkillsByRepo(filteredItems, state.skillSortBy)
+      : [];
     const toggleableFiltered = filteredItems.filter((it) => it && it.canToggle);
     const selectedFiltered = toggleableFiltered.filter((it) => state.selectedIds.has(it.id));
 
@@ -4512,6 +4772,88 @@ async function mount(ctx) {
     }
     assetsSec.appendChild(subToolbar);
 
+    if (isSkillsTab) {
+      const skillsBar = doc.createElement('div');
+      skillsBar.id = 'agy-custom-skills-controls';
+      skillsBar.className = 'cc-skills-controls';
+
+      const sortGroup = doc.createElement('div');
+      sortGroup.className = 'cc-skills-sort-group';
+
+      const sortLbl = doc.createElement('span');
+      sortLbl.className = 'cc-skills-sort-label';
+      sortLbl.textContent = t('skills.sortLabel');
+      sortGroup.appendChild(sortLbl);
+
+      const sortSeg = doc.createElement('div');
+      sortSeg.id = 'agy-custom-skills-sort';
+      sortSeg.className = 'cc-segmented';
+      sortSeg.setAttribute('role', 'group');
+      sortSeg.setAttribute('aria-label', t('skills.sortLabel'));
+      for (const opt of [
+        { id: 'name', label: t('skills.sortName') },
+        { id: 'repo', label: t('skills.sortRepo') },
+        { id: 'tokens', label: t('skills.sortTokens') }
+      ]) {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        const active = state.skillSortBy === opt.id;
+        btn.className = active ? 'cc-seg-btn active' : 'cc-seg-btn';
+        btn.setAttribute('data-skill-sort', opt.id);
+        btn.setAttribute('data-active', active ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => {
+          if (state.skillSortBy === opt.id) return;
+          state.skillSortBy = opt.id;
+          renderAll();
+        });
+        sortSeg.appendChild(btn);
+      }
+      sortGroup.appendChild(sortSeg);
+      skillsBar.appendChild(sortGroup);
+
+      const viewActions = doc.createElement('div');
+      viewActions.className = 'cc-skills-view-actions';
+
+      const groupBtn = doc.createElement('button');
+      groupBtn.type = 'button';
+      groupBtn.id = 'agy-custom-skills-group-repo';
+      groupBtn.className = 'cc-filter-chip cc-skills-group-toggle';
+      groupBtn.setAttribute('data-active', state.skillGroupByRepo ? 'true' : 'false');
+      groupBtn.setAttribute('aria-pressed', state.skillGroupByRepo ? 'true' : 'false');
+      groupBtn.appendChild(createIconEl(doc, ICONS.gitRepo));
+      const gLbl = doc.createElement('span');
+      gLbl.textContent = t('skills.groupByRepo');
+      groupBtn.appendChild(gLbl);
+      groupBtn.addEventListener('click', () => {
+        state.skillGroupByRepo = !state.skillGroupByRepo;
+        renderAll();
+      });
+      viewActions.appendChild(groupBtn);
+
+      if (state.skillGroupByRepo && skillRepoGroups.length >= 2) {
+        const allCollapsed = skillRepoGroups.every((g) => state.collapsedSkillRepos.has(g.key));
+        const toggleAllBtn = doc.createElement('button');
+        toggleAllBtn.type = 'button';
+        toggleAllBtn.id = 'agy-custom-skills-toggle-all-repos';
+        toggleAllBtn.className = 'cc-btn cc-btn-compact';
+        toggleAllBtn.textContent = allCollapsed ? t('skills.expandAllRepos') : t('skills.collapseAllRepos');
+        toggleAllBtn.addEventListener('click', () => {
+          if (allCollapsed) {
+            state.collapsedSkillRepos.clear();
+          } else {
+            for (const g of skillRepoGroups) state.collapsedSkillRepos.add(g.key);
+          }
+          renderAll();
+        });
+        viewActions.appendChild(toggleAllBtn);
+      }
+
+      skillsBar.appendChild(viewActions);
+      assetsSec.appendChild(skillsBar);
+    }
+
     if (state.scopeFilter === 'workspace') {
       const wsBanner = doc.createElement('div');
       wsBanner.id = 'agy-custom-workspace-banner';
@@ -4583,6 +4925,112 @@ async function mount(ctx) {
       }
       emptyCard.appendChild(box);
       assetsSec.appendChild(emptyCard);
+    } else if (isSkillsTab && state.skillGroupByRepo) {
+      const groupsWrap = doc.createElement('div');
+      groupsWrap.id = 'agy-custom-repo-groups';
+      groupsWrap.className = 'cc-repo-groups';
+
+      for (const grp of skillRepoGroups) {
+        const collapsed = state.collapsedSkillRepos.has(grp.key);
+        const groupSec = doc.createElement('section');
+        groupSec.className = 'cc-repo-group';
+        groupSec.setAttribute('data-repo-group', grp.key);
+        groupSec.setAttribute('data-collapsed', collapsed ? 'true' : 'false');
+
+        const head = doc.createElement('div');
+        head.className = 'cc-repo-group-head';
+
+        const toggleBtn = doc.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'cc-repo-group-toggle';
+        toggleBtn.setAttribute('data-repo-group-toggle', grp.key);
+        toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+
+        const titleRow = doc.createElement('div');
+        titleRow.className = 'cc-repo-group-title-row';
+        titleRow.appendChild(createIconEl(doc, ICONS.chevronDown, 'cc-repo-chevron'));
+        titleRow.appendChild(createIconEl(doc, ICONS.gitRepo, 'cc-repo-icon'));
+
+        const nameSpan = doc.createElement('span');
+        nameSpan.className = grp.repo ? 'cc-repo-group-name' : 'cc-repo-group-name cc-repo-group-name-unassigned';
+        nameSpan.textContent = grp.repo || t('skills.unassignedRepo');
+        nameSpan.setAttribute('title', grp.repo || t('skills.unassignedRepo'));
+        titleRow.appendChild(nameSpan);
+
+        const metaWrap = doc.createElement('div');
+        metaWrap.className = 'cc-repo-group-meta';
+        const cntChip = doc.createElement('span');
+        cntChip.className = 'cc-chip';
+        cntChip.setAttribute('data-tone', 'accent');
+        cntChip.textContent = grp.enabledCount < grp.items.length
+          ? t('skills.repoEnabledRatio', { enabled: grp.enabledCount, total: grp.items.length })
+          : t('skills.repoCount', { count: grp.items.length });
+        metaWrap.appendChild(cntChip);
+
+        const tokChip = doc.createElement('span');
+        tokChip.className = 'cc-chip';
+        tokChip.textContent = t('skills.repoTokens', { count: formatNumber(grp.totalTokens) });
+        metaWrap.appendChild(tokChip);
+        titleRow.appendChild(metaWrap);
+        toggleBtn.appendChild(titleRow);
+
+        const repoSummary = summarizeRepoGroup(grp, t);
+        if (repoSummary) {
+          const descEl = doc.createElement('div');
+          descEl.className = 'cc-repo-group-desc';
+          descEl.setAttribute('data-repo-group-desc', grp.key);
+          descEl.setAttribute('title', repoSummary);
+          descEl.textContent = repoSummary;
+          toggleBtn.appendChild(descEl);
+        }
+
+        toggleBtn.addEventListener('click', () => {
+          if (state.collapsedSkillRepos.has(grp.key)) {
+            state.collapsedSkillRepos.delete(grp.key);
+          } else {
+            state.collapsedSkillRepos.add(grp.key);
+          }
+          renderAll();
+        });
+        head.appendChild(toggleBtn);
+
+        const groupToggleables = grp.items.filter((it) => it && it.canToggle);
+        if (groupToggleables.length > 0) {
+          const allGrpSelected = groupToggleables.every((it) => state.selectedIds.has(it.id));
+          const selBtn = doc.createElement('button');
+          selBtn.type = 'button';
+          selBtn.className = 'cc-btn cc-btn-compact cc-repo-group-select';
+          selBtn.setAttribute('data-repo-group-select', grp.key);
+          selBtn.textContent = allGrpSelected ? t('skills.deselectRepoGroup') : t('skills.selectRepoGroup');
+          selBtn.addEventListener('click', () => {
+            if (allGrpSelected) {
+              for (const it of groupToggleables) state.selectedIds.delete(it.id);
+            } else {
+              for (const it of groupToggleables) state.selectedIds.add(it.id);
+            }
+            renderAll();
+          });
+          head.appendChild(selBtn);
+        }
+
+        groupSec.appendChild(head);
+
+        if (!collapsed) {
+          const body = doc.createElement('div');
+          body.className = 'cc-repo-group-body';
+          const grid = doc.createElement('div');
+          grid.className = 'cc-grid';
+          for (const item of grp.items) {
+            grid.appendChild(renderAssetCard(item, handlers, { hideRepoBadge: true }));
+          }
+          body.appendChild(grid);
+          groupSec.appendChild(body);
+        }
+
+        groupsWrap.appendChild(groupSec);
+      }
+
+      assetsSec.appendChild(groupsWrap);
     } else {
       const grid = doc.createElement('div');
       grid.id = 'agy-custom-asset-grid';
@@ -5316,6 +5764,9 @@ module.exports = {
   dispose,
   normalizePayload,
   filterItems,
+  sortSkillItems,
+  groupSkillsByRepo,
+  summarizeRepoGroup,
   resolveBudgetTone,
   getScopeCounts,
   getTypeCounts,

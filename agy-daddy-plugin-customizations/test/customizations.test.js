@@ -782,7 +782,7 @@ test('renderer i18n: 中英文标题、上下文预算、技能/全局/软链标
     await waitFor(() => sr.querySelector('[data-custom-card-id="global:skill:linked-skill"]'));
 
     // Default zh-CN assertions
-    assert.equal(sr.querySelector('.cc-page-title').textContent, '自定义');
+    assert.equal(sr.querySelector('.cc-page-title').textContent, '插件增强');
     assert.equal(sr.querySelector('#agy-custom-budget-card .cc-section-title').textContent, '上下文预算');
     assert.match(sr.querySelector('[data-custom-type="skills"]').textContent, /^技能 \(\d+\)$/);
     const zhCard = sr.querySelector('[data-custom-card-id="global:skill:linked-skill"]');
@@ -2097,4 +2097,304 @@ test('AGYD-166 v2.39 侧边栏兼容：缺失 sidebar-panel 时兜底定位容�
   const container = findNativeCustomizationsContainer(doc);
   assert.ok(container, 'Must resolve content pane sibling when aside[data-testid="sidebar-panel"] is absent');
   assert.equal(container.getAttribute('data-testid'), 'v239-content-pane');
+});
+
+test('renderer: Antigravity 2.43+ 原生头栏含环境切换按钮与 contents 包裹时，增强开关锚定到右侧控件组之后且零重叠', async () => {
+  const { findNativeInstalledAnchor } = require('../src/renderer');
+  const fx = createTempFixture();
+  const prevGeminiDir = process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+  process.env.AGY_DADDY_GEMINI_CONFIG_DIR = fx.geminiConfigDir;
+
+  const doc = createMockDocument();
+  const mainPage = createMockElement('main', doc);
+  mainPage.setAttribute('data-testid', 'customizations-page');
+  mainPage.getBoundingClientRect = () => ({ left: 257, top: 40, right: 1272, bottom: 700, width: 1015, height: 660 });
+
+  const headerRow = createMockElement('div', doc);
+  headerRow.className = 'flex flex-wrap items-center justify-between gap-2 sm:gap-4';
+  headerRow.getBoundingClientRect = () => ({ left: 349, top: 116, right: 1181, bottom: 148, width: 832, height: 32 });
+
+  const titleEl = createMockElement('h1', doc);
+  titleEl.textContent = '插件';
+  titleEl.getBoundingClientRect = () => ({ left: 349, top: 118, right: 408, bottom: 146, width: 59, height: 28 });
+
+  const rightGroup = createMockElement('div', doc);
+  rightGroup.className = 'flex flex-wrap items-center gap-2 sm:gap-3';
+  // Simulate CSS spacer shifting rightGroup left by 46px when data-agy-custom-toggle-spacer="1" is present
+  rightGroup.getBoundingClientRect = () => (
+    rightGroup.getAttribute('data-agy-custom-toggle-spacer') === '1'
+      ? { left: 863, top: 116, right: 1135, bottom: 148, width: 272, height: 32 }
+      : { left: 909, top: 116, right: 1181, bottom: 148, width: 272, height: 32 }
+  );
+
+  const contentsWrap = createMockElement('div', doc);
+  contentsWrap.className = 'contents';
+  contentsWrap.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
+
+  const tabsNav = createMockElement('nav', doc);
+  tabsNav.setAttribute('data-testid', 'plugins-tabs');
+  tabsNav.getBoundingClientRect = () => ({ left: 863, top: 116, right: 1001, bottom: 148, width: 138, height: 32 });
+
+  const browseTab = createMockElement('a', doc);
+  browseTab.setAttribute('data-testid', 'plugins-tab-browse');
+  browseTab.textContent = 'マーケットプレイス';
+  browseTab.getBoundingClientRect = () => ({ left: 866, top: 119, right: 938, bottom: 145, width: 72, height: 26 });
+
+  const installedTab = createMockElement('a', doc);
+  installedTab.setAttribute('data-testid', 'plugins-tab-installed');
+  installedTab.textContent = 'インストール済み';
+  installedTab.getBoundingClientRect = () => ({ left: 940, top: 119, right: 998, bottom: 145, width: 58, height: 26 });
+
+  const envSwitcherBtn = createMockElement('button', doc);
+  envSwitcherBtn.setAttribute('data-testid', 'customizations-environment-switcher');
+  envSwitcherBtn.textContent = '这台电脑';
+  envSwitcherBtn.getBoundingClientRect = () => (
+    rightGroup.getAttribute('data-agy-custom-toggle-spacer') === '1'
+      ? { left: 1013, top: 116, right: 1135, bottom: 148, width: 122, height: 32 }
+      : { left: 1059, top: 116, right: 1181, bottom: 148, width: 122, height: 32 }
+  );
+
+  tabsNav.appendChild(browseTab);
+  tabsNav.appendChild(installedTab);
+  contentsWrap.appendChild(tabsNav);
+  rightGroup.appendChild(contentsWrap);
+  rightGroup.appendChild(envSwitcherBtn);
+  headerRow.appendChild(titleEl);
+  headerRow.appendChild(rightGroup);
+  mainPage.appendChild(headerRow);
+  doc.body.appendChild(mainPage);
+
+  const detected = findNativeInstalledAnchor(mainPage);
+  assert.ok(detected, 'Should find native Installed tab even under non-zh/en locale via data-testid');
+  assert.equal(detected.installedEl, installedTab);
+  assert.equal(detected.anchorEl, rightGroup, 'Must expand past div.contents and plugins-tabs to full header rightGroup');
+
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: 'https://127.0.0.1:51410/customizations'
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR, { trustLevel: 'T0' });
+
+    const enhancedRoot = await waitFor(() => mainPage.querySelector('#agy-customizations-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    await waitFor(() => sr.querySelector('#agy-custom-exit-enhanced-btn'));
+
+    // Enhanced baseline must already align right edge with headerRow (1181 => padR = 1272 - 1181 = 91px)
+    const shell = sr.querySelector('[data-role="enhanced-mount"]');
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-left'), '92px');
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-right'), '91px');
+
+    // Switch to native mode -> toggle sits 10px to the right of envSwitcherBtn (1135 + 10 - 257 = 888px)
+    sr.querySelector('#agy-custom-exit-enhanced-btn').click();
+    await waitFor(() => mainPage.getAttribute('data-agy-custom-mode') === 'native');
+
+    assert.equal(rightGroup.getAttribute('data-agy-custom-toggle-spacer'), '1');
+    const toggleRoot = mainPage.querySelector('#agy-customizations-native-toggle-root');
+    assert.equal(toggleRoot.style.getPropertyValue('left'), '888px');
+    assert.equal(toggleRoot.style.getPropertyValue('top'), '92px');
+
+    // Clean unload must remove spacer attribute from native DOM
+    await harness.unloadPlugin('agy-daddy.customizations');
+    assert.equal(rightGroup.getAttribute('data-agy-custom-toggle-spacer'), null);
+    harness.assertCleanDispose('agy-daddy.customizations');
+  } finally {
+    if (prevGeminiDir === undefined) delete process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+    else process.env.AGY_DADDY_GEMINI_CONFIG_DIR = prevGeminiDir;
+    await harness.cleanup();
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('skills 排序与按 repo 合并分组: core repo 解析、sortSkillItems、groupSkillsByRepo 与渲染交互完整验证', async () => {
+  const { normalizeRepoName, scanCustomizations, buildUiPayload } = require('../src/core');
+  const { sortSkillItems, groupSkillsByRepo, summarizeRepoGroup } = require('../src/renderer');
+
+  // 1. normalizeRepoName coverage
+  assert.equal(normalizeRepoName('cloudflare/skills'), 'cloudflare/skills');
+  assert.equal(normalizeRepoName('github:mattpocock/skills'), 'mattpocock/skills');
+  assert.equal(normalizeRepoName('https://github.com/vercel-labs/agent-browser.git'), 'vercel-labs/agent-browser');
+  assert.equal(normalizeRepoName('https://github.com/Egonex-AI/Understand-Anything/tree/main/skills/foo'), 'Egonex-AI/Understand-Anything');
+  assert.equal(normalizeRepoName('git@github.com:WecomTeam/wecom-cli.git'), 'WecomTeam/wecom-cli');
+  assert.equal(normalizeRepoName('/Users/local/only'), null);
+  assert.equal(normalizeRepoName(''), null);
+
+  // 2. core repo detection from lockfile, magpie library.json, frontmatter, and .git/config
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-custom-repo-test-'));
+  const homeDir = path.join(root, 'home');
+  const geminiConfigDir = path.join(homeDir, '.gemini', 'config');
+  const wsRoot = path.join(root, 'my-repo');
+
+  try {
+    // Global skills
+    const mkSkill = (baseDir, name, md) => {
+      const dir = path.join(baseDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), md, 'utf8');
+    };
+    const globalSkillsDir = path.join(geminiConfigDir, 'skills');
+    mkSkill(globalSkillsDir, 'cf-workers', '---\nname: cf-workers\ndescription: Cloudflare Workers helper with detailed docs\n---\n');
+    mkSkill(globalSkillsDir, 'cf-d1', '---\nname: cf-d1\ndescription: D1 database\n---\n');
+    mkSkill(globalSkillsDir, 'fm-skill', '---\nname: fm-skill\ndescription: Frontmatter repo skill\nrepo: https://github.com/Acme/Custom-Skills.git\n---\n');
+    mkSkill(globalSkillsDir, 'local-only', '---\nname: local-only\ndescription: Standalone local skill without repo\n---\n');
+
+    // ~/.agents/.skill-lock.json -> cf-workers
+    fs.mkdirSync(path.join(homeDir, '.agents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(homeDir, '.agents', '.skill-lock.json'),
+      JSON.stringify({
+        version: 3,
+        skills: {
+          'cf-workers': { source: 'cloudflare/skills', sourceUrl: 'https://github.com/cloudflare/skills.git' }
+        }
+      }),
+      'utf8'
+    );
+
+    // ~/.config/magpie/library.json -> cf-d1 (different casing to test case-insensitive merge!)
+    fs.mkdirSync(path.join(homeDir, '.config', 'magpie'), { recursive: true });
+    fs.writeFileSync(
+      path.join(homeDir, '.config', 'magpie', 'library.json'),
+      JSON.stringify({
+        skills: [
+          { name: 'cf-d1', source: { kind: 'github', repo: 'Cloudflare/skills', path: 'skills/cf-d1' } }
+        ]
+      }),
+      'utf8'
+    );
+
+    // Workspace skill inside a git checkout with package.json description
+    fs.mkdirSync(path.join(wsRoot, '.git'), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsRoot, '.git', 'config'),
+      '[remote "origin"]\n\turl = git@github.com:agy-daddy/demo-ws.git\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(wsRoot, 'package.json'),
+      JSON.stringify({ name: 'demo-ws', description: 'Demo workspace repository description' }),
+      'utf8'
+    );
+    mkSkill(path.join(wsRoot, '.agents', 'skills'), 'ws-helper', '---\nname: ws-helper\ndescription: Workspace helper skill\n---\n');
+
+    const scan = await scanCustomizations({ homeDir, geminiConfigDir, workspaceRoot: wsRoot });
+    const ui = buildUiPayload(scan);
+    const byName = new Map(ui.items.filter((i) => i.kind === 'skills').map((s) => [s.name, s]));
+
+    assert.equal(byName.get('cf-workers')?.repo, 'cloudflare/skills');
+    assert.equal(byName.get('cf-d1')?.repo, 'Cloudflare/skills');
+    assert.equal(byName.get('fm-skill')?.repo, 'Acme/Custom-Skills');
+    assert.equal(byName.get('ws-helper')?.repo, 'agy-daddy/demo-ws');
+    assert.equal(byName.get('ws-helper')?.repoDescription, 'Demo workspace repository description');
+    assert.equal(byName.get('local-only')?.repo, null);
+
+    // 3. Pure sort, group & repo summary invariants
+    const sampleSkills = [
+      { id: '1', name: 'zeta', displayName: 'Zeta', kind: 'skills', repo: 'cloudflare/skills', tokens: 120, enabled: true, canToggle: true, description: 'Zeta detail' },
+      { id: '2', name: 'alpha', displayName: 'Alpha', kind: 'skills', repo: 'Cloudflare/skills', tokens: 450, enabled: true, canToggle: true, description: 'Alpha detail' },
+      { id: '3', name: 'beta', displayName: 'Beta', kind: 'skills', repo: 'acme/tools', repoDescription: 'Acme official toolkit', tokens: 800, enabled: false, canToggle: true, description: 'Beta detail' },
+      { id: '4', name: 'local', displayName: 'Local', kind: 'skills', repo: null, tokens: 300, enabled: true, canToggle: true, description: 'Local detail' }
+    ];
+
+    assert.deepEqual(sortSkillItems(sampleSkills, 'name').map((s) => s.name), ['alpha', 'beta', 'local', 'zeta']);
+    assert.deepEqual(sortSkillItems(sampleSkills, 'repo').map((s) => s.name), ['beta', 'alpha', 'zeta', 'local']);
+    assert.deepEqual(sortSkillItems(sampleSkills, 'tokens').map((s) => s.name), ['beta', 'alpha', 'local', 'zeta']);
+
+    const groupedByRepo = groupSkillsByRepo(sampleSkills, 'repo');
+    assert.deepEqual(groupedByRepo.map((g) => g.key), ['acme/tools', 'cloudflare/skills', '__unassigned__']);
+    assert.equal(groupedByRepo[1].items.length, 2, 'Case-insensitive repo names must merge into one group');
+    assert.deepEqual(groupedByRepo[1].items.map((s) => s.name), ['alpha', 'zeta']);
+
+    const groupedByTokens = groupSkillsByRepo(sampleSkills, 'tokens');
+    assert.deepEqual(groupedByTokens.map((g) => g.key), ['acme/tools', 'cloudflare/skills', '__unassigned__']);
+    assert.equal(groupedByTokens[0].totalTokens, 800);
+    assert.equal(groupedByTokens[1].totalTokens, 570);
+    assert.deepEqual(groupedByTokens[1].items.map((s) => s.name), ['alpha', 'zeta']);
+
+    const mockT = (k, v = {}) => (k === 'skills.unassignedRepoDesc' ? '本地独立技能' : k === 'skills.repoSummaryIncludes' ? `涵盖 ${v.names}` : k);
+    assert.equal(summarizeRepoGroup(groupedByRepo[0], mockT), 'Acme official toolkit');
+    assert.equal(summarizeRepoGroup(groupedByRepo[1], mockT), '涵盖 Alpha、Zeta');
+    assert.equal(summarizeRepoGroup(groupedByRepo[2], mockT), '本地独立技能');
+
+    // 4. Full renderer interaction on Skills tab
+    const prevGeminiDir = process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+    process.env.AGY_DADDY_GEMINI_CONFIG_DIR = geminiConfigDir;
+    const doc = createMockDocument();
+    const mainPage = createMockElement('main', doc);
+    mainPage.setAttribute('data-testid', 'customizations-page');
+    doc.body.appendChild(mainPage);
+
+    const harness = createMockHostHarness({
+      document: doc,
+      pageUrl: 'https://127.0.0.1:51410/customizations'
+    });
+    try {
+      const { port } = await harness.bridge.start(0);
+      harness.rendererHost.configure({ bridgePort: port });
+      await harness.loadAndRunPlugin(PLUGIN_DIR, { trustLevel: 'T0' });
+
+      const enhancedRoot = await waitFor(() => mainPage.querySelector('#agy-customizations-enhanced-root'));
+      const sr = enhancedRoot.shadowRoot;
+      await waitFor(() => sr.querySelector('[data-custom-card-id="global:skill:cf-workers"]'));
+
+      // Controls only appear on Skills tab
+      assert.equal(sr.querySelector('#agy-custom-skills-controls'), null);
+
+      // Switch to Skills tab -> grouped by repo by default
+      sr.querySelector('[data-custom-type="skills"]').click();
+      await waitFor(() => sr.querySelector('#agy-custom-skills-controls'));
+      assert.equal(sr.querySelector('#agy-custom-skills-group-repo').getAttribute('data-active'), 'true');
+      assert.ok(sr.querySelector('#agy-custom-repo-groups'), 'Skills tab must default to repo-grouped view');
+
+      // Sort by tokens descending while grouped, then toggle off grouping to verify flat list & repo badge
+      sr.querySelector('[data-skill-sort="tokens"]').click();
+      await waitFor(() => sr.querySelector('[data-skill-sort="tokens"][data-active="true"]'));
+      sr.querySelector('#agy-custom-skills-group-repo').click();
+      await waitFor(() => sr.querySelector('#agy-custom-asset-grid'));
+      const tokenOrderCards = Array.from(sr.querySelectorAll('#agy-custom-asset-grid .cc-asset-card'));
+      assert.equal(tokenOrderCards.length, 4);
+      const fmCard = sr.querySelector('[data-custom-card-id="global:skill:fm-skill"]');
+      assert.equal(fmCard.querySelectorAll('[data-custom-skill-repo]').length, 1, 'Flat skill card must show exactly one repo badge');
+
+      // Toggle Group by Repo back on
+      sr.querySelector('#agy-custom-skills-group-repo').click();
+      await waitFor(() => sr.querySelector('#agy-custom-repo-groups'));
+      const groups = Array.from(sr.querySelectorAll('.cc-repo-group'));
+      assert.ok(groups.length >= 2, 'Must render merged repo groups');
+      const firstKey = groups[0].getAttribute('data-repo-group');
+      const firstDesc = sr.querySelector(`[data-repo-group-desc="${firstKey}"]`);
+      assert.ok(firstDesc && firstDesc.textContent.trim().length > 0, 'Repo group header must render a brief description');
+
+      // Collapse first repo group and verify cards inside it hide while description stays visible
+      sr.querySelector(`[data-repo-group-toggle="${firstKey}"]`).click();
+      await waitFor(() => sr.querySelector(`[data-repo-group="${firstKey}"][data-collapsed="true"]`));
+      assert.equal(sr.querySelector(`[data-repo-group="${firstKey}"] .cc-repo-group-body`), null);
+      assert.ok(sr.querySelector(`[data-repo-group-desc="${firstKey}"]`), 'Repo description must remain visible when group is collapsed');
+
+      // Per-group select all toggles batch selection
+      const selBtn = sr.querySelector(`[data-repo-group-select="${firstKey}"]`);
+      assert.ok(selBtn, 'Repo group select button must exist');
+      selBtn.click();
+      await waitFor(() => sr.querySelector('#agy-custom-batch-enable'));
+
+      // Search by repo name matches skills in that repo
+      const searchInput = sr.querySelector('#agy-custom-search-input');
+      searchInput.value = 'Acme/Custom-Skills';
+      searchInput.dispatchEvent({ type: 'input' });
+      await waitFor(() => sr.querySelectorAll('.cc-repo-group').length === 1);
+      assert.equal(sr.querySelector('.cc-repo-group').getAttribute('data-repo-group'), 'acme/custom-skills');
+
+      await harness.unloadPlugin('agy-daddy.customizations');
+      harness.assertCleanDispose('agy-daddy.customizations');
+    } finally {
+      if (prevGeminiDir === undefined) delete process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+      else process.env.AGY_DADDY_GEMINI_CONFIG_DIR = prevGeminiDir;
+      await harness.cleanup();
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

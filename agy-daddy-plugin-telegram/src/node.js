@@ -282,7 +282,8 @@ async function activate(host, options = {}) {
     if (!host?.storage || typeof host.storage.readJson !== 'function') return false;
     try {
       const res = host.storage.readJson(LEGACY_MIGRATION_STATE_FILE, {});
-      return Boolean(res?.ok && res?.data?.migratedLegacyConfig === true);
+      const data = /** @type {Record<string, any>} */ (res?.data && typeof res.data === 'object' ? res.data : {});
+      return Boolean(res?.ok && data.migratedLegacyConfig === true);
     } catch {
       return false;
     }

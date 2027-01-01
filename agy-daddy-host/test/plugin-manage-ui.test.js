@@ -441,6 +441,34 @@ test('原生扩展插件详情页：可配置注入开关、Rules 备份撤回�
       assert.equal(fs.existsSync(path.join(targetNativeDir, 'skills')), false);
       assert.equal(shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]').checked, false);
 
+      // 当后端因缺少 native:install 权限拒绝注入时，路由必须保留 ok:false 且 UI 显示错误提示（禁止假报成功）
+      const { readInstalledIndex, writeInstalledIndex } = require('../src/core/installer');
+      const idxBefore = readInstalledIndex({ stateDir });
+      idxBefore.plugins['agy-daddy.nativedemo'].trustLevel = 'T2';
+      idxBefore.plugins['agy-daddy.nativedemo'].grantedPermissions = [];
+      writeInstalledIndex(idxBefore, { stateDir });
+
+      const retryToggle = shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]');
+      retryToggle.checked = true;
+      retryToggle.dispatchEvent({ type: 'change' });
+      await waitFor(() => {
+        const toast = shadow.querySelector('.ag-toast[data-tone="error"], [data-tone="error"]');
+        return Boolean(toast && /MISSING_NATIVE_INSTALL_PERMISSION/.test(toast.textContent || ''));
+      });
+      assert.equal(shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]').checked, false);
+
+      // 恢复 T0 信任级别后再次开启 skills，即使历史 grantedPermissions 缺失 native:install 也自动补齐并保持开启状态
+      const idxRestore = readInstalledIndex({ stateDir });
+      idxRestore.plugins['agy-daddy.nativedemo'].trustLevel = 'T0';
+      idxRestore.plugins['agy-daddy.nativedemo'].grantedPermissions = [];
+      writeInstalledIndex(idxRestore, { stateDir });
+
+      const enableToggle = shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]');
+      enableToggle.checked = true;
+      enableToggle.dispatchEvent({ type: 'change' });
+      await waitFor(() => fs.existsSync(path.join(targetNativeDir, 'skills', 'demo-skill', 'SKILL.md')) && shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]')?.checked === true);
+      assert.equal(shadow.querySelector('[data-native-toggle="agy-daddy.nativedemo:skills"]').checked, true);
+
       // 2. 点击「撤回 Rules」恢复用户原始规则文件内容
       const rbRulesBtn = shadow.querySelector('[data-native-rules-rollback="agy-daddy.nativedemo"]');
       assert.ok(rbRulesBtn);

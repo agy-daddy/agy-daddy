@@ -139,7 +139,7 @@ agy-daddy launcher
 | Layer 1 | `agy-daddy.cli` | [`@agy-daddy/plugin-cli`](./agy-daddy-plugin-cli/README.md) | 跨平台终端启动器与 Rex / WezTerm / tmux 多路复用器拉起（顶栏 `cli` 胶囊） |
 | Layer 1 | `agy-daddy.approvals` | [`@agy-daddy/plugin-approvals`](./agy-daddy-plugin-approvals/README.md) | 桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列与快照回滚 |
 | Layer 1 | `agy-daddy.github` | [`@agy-daddy/plugin-github`](./agy-daddy-plugin-github/README.md) | 按项目支持 `gh` CLI 与 PAT（钥匙串 / 环境变量）双模认证，提供 `github` v1 服务与合并门禁 |
-| Layer 1 | `agy-daddy.lifecycle` | [`@agy-daddy/plugin-lifecycle`](./agy-daddy-plugin-lifecycle/README.md) | 串联 Issue/任务、Worktree 并行分支、Headless 调度、审批门禁与 PR/CI/发布的项目全生命周期控制台 |
+| Layer 1 | `agy-daddy.lifecycle` | [`@agy-daddy/plugin-lifecycle`](./agy-daddy-plugin-lifecycle/README.md) | 串联 Issue/任务、Worktree 并行分支、Headless 调度、审批门禁与 PR/CI/发布的项目工作流 |
 | Layer 2 | `agy-daddy.context` | [`@agy-daddy/plugin-context`](./agy-daddy-plugin-context/README.md) | 上下文窗口遥测、累计 Token、实时速率与 240K/328K 悬崖预警（顶栏 / 输入框胶囊） |
 | Layer 2 | `agy-daddy.usage` | [`@agy-daddy/plugin-usage`](./agy-daddy-plugin-usage/README.md) | 累计用量账本、API 参考费用折算、订阅套餐管理与 52 周热力图（顶栏 `usage` 胶囊） |
 | Layer 2 | `agy-daddy.chat-nav` | [`@agy-daddy/plugin-chat-nav`](./agy-daddy-plugin-chat-nav/README.md) | 右侧悬浮轮次导航、全文/正则检索、多格式导出（MD/PNG/HTML/PDF）与内联文件编辑器 |

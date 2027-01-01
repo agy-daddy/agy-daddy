@@ -1,4 +1,4 @@
-# Project Lifecycle Console (`agy-daddy.lifecycle`)
+# Project Workflow (`agy-daddy.lifecycle`)
 
 `agy-daddy.lifecycle` (`@agy-daddy/plugin-lifecycle`, `T0`) adds a lightweight engineering orchestration layer inside Antigravity Desktop, connecting **Issues → Worktrees & Sessions → Diff Review → PR / CI / Release** without requiring an external database server.
 
@@ -24,8 +24,13 @@ The drawer opens at `420px` (narrow) or `820px` (expanded, clamped to viewport) 
 - **Headless Scheduler**: Runs background CLI sessions (`agy -p` or `ExternalAgentManager`) up to `maxConcurrency` (default `2`, `1–16`), queuing excess tasks in FIFO order. Pausing terminates the child process while keeping the Worktree and context intact for GUI takeover.
 - **New Issue Watcher**: Off by default (`watchEnabled: false`). When enabled, polls for new issues matching the author allowlist (defaults to `github.getAuthStatus` login) and `watchLabel` (default `agy:auto`), requesting human confirmation via `ApprovalQueue` + `notificationManager` before starting auto-coding.
 
-## `main` Native Conversation MCP Control & Safety
+## `/workflow` Slash Command & `main` Native Conversation MCP Control
 
-`native/mcp-server.js` exposes 12 MCP tools (`lifecycle_list_tasks`, `lifecycle_derive_worktree`, `lifecycle_batch_derive_worktrees`, `lifecycle_start_session`, `lifecycle_pause_session`, `lifecycle_list_sessions`, `lifecycle_submit_review`, `lifecycle_list_pulls`, `lifecycle_create_pull`, `lifecycle_get_pull_checks`, `lifecycle_merge_pull`, `lifecycle_list_releases`).
+- **Built-in `/workflow` Skill (`native/skills/workflow/SKILL.md`)**: Synced automatically via `contributes.native.skills` so you can invoke `/workflow` directly in chat to list tasks, derive worktrees, start/pause headless sessions, submit reviews, open/merge PRs, inspect CI failures, and run local `.agents/TASKS.md` flows.
+- **`native/mcp-server.js` exposes 21 MCP tools**:
+  - Tasks & Issues: `lifecycle_list_tasks`, `lifecycle_create_issue`, `lifecycle_update_issue`, `lifecycle_comment_issue`
+  - Worktrees & Sessions: `lifecycle_derive_worktree`, `lifecycle_batch_derive_worktrees`, `lifecycle_start_session`, `lifecycle_pause_session`, `lifecycle_list_sessions`
+  - Review, PR, CI & Release: `lifecycle_submit_review`, `lifecycle_list_pulls`, `lifecycle_create_pull`, `lifecycle_get_pull_diff`, `lifecycle_comment_pull`, `lifecycle_review_pull`, `lifecycle_get_pull_checks`, `lifecycle_get_failed_check_logs`, `lifecycle_merge_pull`, `lifecycle_merge_local`, `lifecycle_list_releases`
+  - Watcher Automation: `lifecycle_configure_watcher`
 
 High-risk writes (`push`, `merge`, `removeWorktree`, `mergePull`) always enforce Host `ApprovalQueue`, and bypass flags (`--no-verify`, `--force`, `skipApproval`) are rejected.

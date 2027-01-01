@@ -77,6 +77,8 @@ function renderTaskPipeline({
   const wrap = doc.createElement('div');
   wrap.className = 'agy-lc-pipeline';
 
+  const stageShortLabel = (stageName) => t(`stage.short.${String(stageName || 'Plan').toLowerCase()}`);
+
   // Task selector
   const select = doc.createElement('select');
   select.className = 'agy-lc-select';
@@ -93,7 +95,7 @@ function renderTaskPipeline({
               : (item.kind === 'agent'
                   ? `[${item.externalSession?.adapterName || item.externalSession?.adapterId || t('card.kind.agent')}] `
                   : '')));
-    opt.textContent = `${prefix}${item.title || item.id} [${item.stage || 'Plan'}]`;
+    opt.textContent = `${prefix}${item.title || item.id} [${stageShortLabel(item.stage || 'Plan')}]`;
     if (String(item.id) === String(task.id)) opt.selected = true;
     select.appendChild(opt);
   }
@@ -116,7 +118,7 @@ function renderTaskPipeline({
     stepEl.setAttribute('role', 'listitem');
     if (idx < currentIdx) stepEl.classList.add('is-done');
     else if (idx === currentIdx) stepEl.classList.add('is-current');
-    stepEl.textContent = `${idx + 1}. ${stepName}`;
+    stepEl.textContent = `${idx + 1}. ${stageShortLabel(stepName)}`;
     stepper.appendChild(stepEl);
   });
   wrap.appendChild(stepper);

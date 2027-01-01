@@ -77,6 +77,43 @@ test('lifecycle settings.schema.json has complete zh-CN and en translations', ()
   }
 });
 
+test('lifecycle naming is unified as 项目工作流 / Project Workflow across manifest, settings schema, locales, and panel registration', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'agy-plugin.json'), 'utf8'));
+  const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'settings.schema.json'), 'utf8'));
+  const zh = JSON.parse(fs.readFileSync(path.join(ROOT, 'locales/zh-CN.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(ROOT, 'locales/en.json'), 'utf8'));
+  const rendererSrc = fs.readFileSync(RENDERER_PATH, 'utf8');
+
+  const rsEntry = manifest.contributes?.['rightSidebar.entries']?.[0];
+  assert.ok(rsEntry, 'rightSidebar.entries[0] must exist');
+
+  assert.equal(manifest.displayName['zh-CN'], '项目工作流');
+  assert.equal(manifest.displayName.en, 'Project Workflow');
+  assert.equal(schema.title['zh-CN'], '项目工作流');
+  assert.equal(schema.title.en, 'Project Workflow');
+  assert.equal(zh['plugin.name'], '项目工作流');
+  assert.equal(en['plugin.name'], 'Project Workflow');
+  assert.equal(rsEntry.label['zh-CN'], '项目工作流');
+  assert.equal(rsEntry.label.en, 'Project Workflow');
+  assert.equal(rsEntry.panelTitle['zh-CN'], '项目工作流');
+  assert.equal(rsEntry.panelTitle.en, 'Project Workflow');
+  assert.equal(rsEntry.title['zh-CN'], '打开项目工作流');
+  assert.equal(rsEntry.title.en, 'Open Project Workflow');
+
+  const legacyPattern = /项目全生命周期控制台|Project Lifecycle Console/i;
+  assert.doesNotMatch(JSON.stringify(manifest), legacyPattern);
+  assert.doesNotMatch(JSON.stringify(schema), legacyPattern);
+  assert.doesNotMatch(JSON.stringify(zh), legacyPattern);
+  assert.doesNotMatch(JSON.stringify(en), legacyPattern);
+  assert.doesNotMatch(rendererSrc, legacyPattern);
+  assert.equal('drawer.tab.ganttSoon' in zh, false, 'Deprecated drawer.tab.ganttSoon key must be removed');
+  assert.equal('drawer.tab.ganttSoon' in en, false, 'Deprecated drawer.tab.ganttSoon key must be removed');
+  assert.ok(
+    Array.isArray(manifest.provides?.events) && manifest.provides.events.includes('lifecycle:pr-ci-changed@1'),
+    'manifest provides.events must declare lifecycle:pr-ci-changed@1'
+  );
+});
+
 test('lifecycle UI dynamically switches between zh-CN and en across board, pipeline, and gantt via state:host.locale@1 without registering a topbar capsule', async (t) => {
   const pw = loadPlaywright();
   if (!pw) {
@@ -110,6 +147,7 @@ test('lifecycle UI dynamically switches between zh-CN and en across board, pipel
       let currentLocaleState = { locale: 'zh-CN', bcp47: 'zh-CN' };
       const topbarPayloads = [];
       let renderFn = null;
+      let registeredEntry = null;
 
       const snapshot = {
         ok: true,
@@ -136,6 +174,7 @@ test('lifecycle UI dynamically switches between zh-CN and en across board, pipel
         ]
       };
 
+      let currentSnapshot = snapshot;
       const ctx = {
         state: {
           get(k) {
@@ -157,13 +196,19 @@ test('lifecycle UI dynamically switches between zh-CN and en across board, pipel
         },
         rightSidebar: {
           registerEntry(entry) {
+            registeredEntry = {
+              id: entry.id,
+              label: entry.label,
+              title: entry.title,
+              panelTitle: entry.panelTitle
+            };
             renderFn = entry.render;
             return { update() {}, close() {}, dispose() {} };
           }
         },
         bridge: {
           async post(url) {
-            if (url === '/snapshot') return snapshot;
+            if (url === '/snapshot') return currentSnapshot;
             if (url === '/pull-checks') return { ok: true, checks: [{ status: 'completed', conclusion: 'success' }] };
             return { ok: true };
           }
@@ -182,6 +227,14 @@ test('lifecycle UI dynamically switches between zh-CN and en across board, pipel
 
       const zhBoardText = hostEl.textContent || '';
 
+      hostEl.querySelector('[data-tab="pipeline"]').click();
+      const zhPipelineText = hostEl.textContent || '';
+
+      hostEl.querySelector('[data-tab="gantt"]').click();
+      const zhGanttInitialText = hostEl.textContent || '';
+
+      hostEl.querySelector('[data-tab="board"]').click();
+
       currentLocaleState = { locale: 'en', bcp47: 'en' };
       for (const cb of localeListeners) cb(currentLocaleState);
       await new Promise((r) => setTimeout(r, 10));
@@ -198,25 +251,70 @@ test('lifecycle UI dynamically switches between zh-CN and en across board, pipel
       for (const cb of localeListeners) cb(currentLocaleState);
       const zhGanttText = hostEl.textContent || '';
 
+      currentSnapshot = {
+        ...snapshot,
+        tasks: [],
+        tasksError: { code: 'GITHUB_SERVICE_UNAVAILABLE', message: 'raw error' }
+      };
+      hostEl.querySelector('[data-action="refresh"]').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const zhErrorBanner = hostEl.querySelector('.agy-lc-banner-error')?.textContent || '';
+
+      currentLocaleState = { locale: 'en', bcp47: 'en' };
+      for (const cb of localeListeners) cb(currentLocaleState);
+      await new Promise((r) => setTimeout(r, 10));
+      const enErrorBanner = hostEl.querySelector('.agy-lc-banner-error')?.textContent || '';
+
+      currentSnapshot = snapshot;
+      hostEl.querySelector('[data-action="refresh"]').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const bannerAfterRecovery = hostEl.querySelector('.agy-lc-banner-error')?.textContent || '';
+
       inst.dispose();
-      return { zhBoardText, enBoardText, enPipelineText, enGanttText, zhGanttText, topbarCount: topbarPayloads.length };
+      return {
+        zhBoardText,
+        zhPipelineText,
+        zhGanttInitialText,
+        enBoardText,
+        enPipelineText,
+        enGanttText,
+        zhGanttText,
+        zhErrorBanner,
+        enErrorBanner,
+        bannerAfterRecovery,
+        topbarCount: topbarPayloads.length,
+        registeredEntry
+      };
     });
 
     assert.equal(res.topbarCount, 0, 'Lifecycle plugin must not register a topbar capsule unit');
+    assert.equal(res.registeredEntry?.label?.['zh-CN'], '项目工作流');
+    assert.equal(res.registeredEntry?.label?.en, 'Project Workflow');
+    assert.equal(res.registeredEntry?.panelTitle?.['zh-CN'], '项目工作流');
+    assert.equal(res.registeredEntry?.panelTitle?.en, 'Project Workflow');
+    assert.equal(res.registeredEntry?.title?.['zh-CN'], '打开项目工作流');
+    assert.equal(res.registeredEntry?.title?.en, 'Open Project Workflow');
     assert.match(res.zhBoardText, /泳道看板/);
     assert.match(res.zhBoardText, /自动编码: 开启/);
     assert.doesNotMatch(res.zhBoardText, /\b(drawer|board|pipeline|gantt)\.[a-z]+/);
+    assert.match(res.zhPipelineText, /1\. 规划/);
+    assert.match(res.zhPipelineText, /2\. 开发/);
+    assert.match(res.zhGanttInitialText, /开发/);
 
     assert.match(res.enBoardText, /Auto-Code: ON/);
     assert.doesNotMatch(res.enBoardText, /[\u4e00-\u9fff]/);
     assert.match(res.enPipelineText, /Status/);
     assert.match(res.enPipelineText, /Uncommitted changes/);
+    assert.match(res.enPipelineText, /1\. Plan/);
     assert.doesNotMatch(res.enPipelineText, /[\u4e00-\u9fff]/);
     assert.match(res.enGanttText, /All Stages/);
     assert.doesNotMatch(res.enGanttText, /[\u4e00-\u9fff]/);
 
     assert.match(res.zhGanttText, /全部阶段/);
     assert.doesNotMatch(res.zhGanttText, /\b(drawer|board|pipeline|gantt)\.[a-z]+/);
+    assert.match(res.zhErrorBanner, /agy-daddy\.github 服务不可用/);
+    assert.match(res.enErrorBanner, /agy-daddy\.github service is unavailable/);
+    assert.equal(res.bannerAfterRecovery, '');
 
     await context.close();
   } finally {

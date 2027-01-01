@@ -67,6 +67,9 @@ function formatTasksError(tasksError, t) {
   if (tasksError.code === 'GITHUB_SERVICE_UNAVAILABLE') {
     return t('error.githubUnavailable');
   }
+  if (tasksError.code === 'TASKS_FILE_CONFLICT') {
+    return t('error.tasksConflict');
+  }
   return String(tasksError.message || tasksError.code || '');
 }
 
@@ -211,7 +214,10 @@ async function mount(ctx) {
       });
       if (!res || !res.ok) {
         revertedTaskId = task.id;
-        const reason = res?.message || t('board.approvalRejected');
+        const reason = formatTasksError(
+          res?.errorCode ? { code: res.errorCode, message: res.message } : null,
+          t
+        ) || res?.message || t('board.approvalRejected');
         setNotice(reason, true);
       } else {
         setNotice('');
@@ -616,11 +622,11 @@ async function mount(ctx) {
   if (ctx?.rightSidebar?.registerEntry) {
     rsHandle = ctx.rightSidebar.registerEntry({
       id: 'console',
-      label: { 'zh-CN': '生命周期', en: 'Lifecycle' },
-      title: { 'zh-CN': '打开项目全生命周期控制台', en: 'Open Project Lifecycle Console' },
+      label: { 'zh-CN': '项目工作流', 'zh-TW': '專案工作流', en: 'Project Workflow' },
+      title: { 'zh-CN': '打开项目工作流', 'zh-TW': '開啟專案工作流', en: 'Open Project Workflow' },
       icon: '◈',
       order: 35,
-      panelTitle: { 'zh-CN': '项目全生命周期控制台', en: 'Project Lifecycle Console' },
+      panelTitle: { 'zh-CN': '项目工作流', 'zh-TW': '專案工作流', en: 'Project Workflow' },
       panelWidth: isCompactViewport(win, doc) ? undefined : (isExpanded ? computeExpandedWidth(win) : NARROW_PANEL_WIDTH),
       render: (bodyEl, entryCtx) => {
         if (entryCtx) {

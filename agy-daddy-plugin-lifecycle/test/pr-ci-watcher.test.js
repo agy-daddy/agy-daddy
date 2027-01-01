@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 const { PrCiWatcher } = require('../src/pr-ci-watcher');
 const { LifecycleEngine } = require('../src/lifecycle-engine');
+const { activate, deactivate } = require('../src/node');
 
 test('PrCiWatcher detects pending->passing/failing transitions, deduplicates per headSha, re-triggers on new SHA, and fires codex_review', async () => {
   let prState = {
@@ -222,4 +223,48 @@ test('PrCiWatcher isolates pollAll errors, persists reviewed keys, and skips PRs
   const third = await w2.pollProject('/good-repo');
   assert.equal(third.events[0].reviewTriggered, false);
   assert.equal(calls, 2);
+});
+
+test('activate syncs PrCiWatcher on host:worktree-sessions-changed@1 even when IssueWatcher is disabled', async (t) => {
+  const eventHandlers = new Map();
+  let workspaceRepos = [{ repoRoot: '/repo/initial' }];
+
+  const host = {
+    settings: {
+      get: () => ({ watchEnabled: false, prWatchEnabled: true, prWatchAction: 'notify' }),
+      onChange: () => () => {}
+    },
+    events: {
+      on(topic, fn) {
+        eventHandlers.set(topic, fn);
+        return () => eventHandlers.delete(topic);
+      },
+      emit: async () => {}
+    },
+    workspace: {
+      async listWorktreeSessions() {
+        return workspaceRepos;
+      }
+    },
+    services: { provide: async () => {} }
+  };
+
+  t.after(async () => {
+    await deactivate();
+  });
+
+  const { engine } = await activate(host, { disableMcpBridge: true, pollIntervalMs: 60_000 });
+  assert.equal(engine.watcher.defaults.enabled, false);
+  assert.equal(engine.prWatcher.defaults.enabled, true);
+  assert.equal(engine.prWatcher.projects.has('/repo/initial'), true);
+  assert.equal(engine.prWatcher.projects.has('/repo/newly-opened'), false);
+
+  workspaceRepos = [{ repoRoot: '/repo/initial' }, { repoRoot: '/repo/newly-opened' }];
+  const wsHandler = eventHandlers.get('host:worktree-sessions-changed@1');
+  assert.equal(typeof wsHandler, 'function');
+  wsHandler();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(engine.prWatcher.projects.has('/repo/newly-opened'), true);
+  assert.equal(engine.prWatcher.getProjectConfig('/repo/newly-opened').enabled, true);
 });

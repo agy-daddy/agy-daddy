@@ -899,7 +899,7 @@
       "publisher": "agy-daddy",
       "name": "项目工作流",
       "description": {
-        "zh-CN": "任务、分支与发布控制台",
+        "zh-CN": "任务、分支与发布工作流",
         "en": "Tasks, branches & releases"
       },
       "layer": 1,
@@ -922,7 +922,8 @@
         "fs:plugin-data",
         "fs:user-files",
         "agents:adapter",
-        "bridge:route"
+        "bridge:route",
+        "native:install"
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
@@ -931,7 +932,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-lifecycle",
       "localRepo": "agy-daddy-plugin-lifecycle",
-      "manifestSha512": "sha512-Ss2fWQ58xEUrBADzgFY6tt94YSYdTZXkda7KWM4W5r2qWwFgKiYmUxIfztWZTwEkGrIPlG/0VTxZwoRC5W1eKw==",
+      "manifestSha512": "sha512-QSuyLYzBVQyYOPmz5KtrJeMKguVFFXvIDmPw36svK4ak2rhyyOmsjxan+AxPx3khbx0hIpWzMm0Pvj1D/iY/gg==",
       "displayName": {
         "zh-CN": "项目工作流",
         "zh-TW": "專案工作流",

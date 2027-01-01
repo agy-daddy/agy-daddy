@@ -9,8 +9,9 @@ const { execFileSync } = require('node:child_process');
 
 const { ApprovalQueue } = require('../../agy-daddy-host/src/core/approval-queue');
 const { HostGitService } = require('../../agy-daddy-host/src/core/git-service');
+const { extractDeclaredNativeSpec, syncPluginNativeArtifacts } = require('../../agy-daddy-host/src/core/native-sync');
 const { activate, deactivate } = require('../src/node');
-const { handleRpcMessage, readBridgeInfo } = require('../native/mcp-server');
+const { TOOLS, handleRpcMessage, readBridgeInfo } = require('../native/mcp-server');
 
 function makeTempGitRepo(remoteUrl) {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lc-mcp-'));
@@ -328,4 +329,113 @@ test('MCP server exposes Issue CRUD and PR review tools plus role-scoped start_s
   );
   assert.equal(captured.find((c) => c.method === 'updateIssue').params.state, 'closed');
   assert.equal(captured.find((c) => c.method === 'reviewPull').params.event, 'comment');
+});
+
+test('MCP server exposes all 21 lifecycle tools including failed logs, local merge, and watcher configuration', async (t) => {
+  const { baseDir, repoDir } = makeTempGitRepo('https://github.com/agy-daddy/demo.git');
+  const dataDir = path.join(baseDir, 'plugin-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const mergeCalls = [];
+
+  t.after(async () => {
+    await deactivate();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const host = {
+    git: {
+      async merge(params) {
+        mergeCalls.push(params);
+        return { ok: true, merged: true };
+      }
+    },
+    settings: { get: () => ({ maxConcurrency: 2 }), onChange: () => () => {} },
+    storage: {
+      async writeJson(name, data) { fs.writeFileSync(path.join(dataDir, name), JSON.stringify(data), 'utf8'); },
+      async remove(name) { fs.rmSync(path.join(dataDir, name), { force: true }); }
+    },
+    services: {
+      async provide() {},
+      async call(_svc, method, params) {
+        if (method === 'getFailedCheckLogs') {
+          return { ok: true, number: params.number, runId: params.runId || 101, logs: 'AssertionError' };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  await activate(host, { cliCommand: process.execPath, disableMcpBridge: false });
+
+  assert.equal(TOOLS.length, 21);
+  const toolNames = new Set(TOOLS.map((item) => item.name));
+  for (const name of ['lifecycle_get_failed_check_logs', 'lifecycle_merge_local', 'lifecycle_configure_watcher']) {
+    assert.ok(toolNames.has(name), `TOOLS must expose ${name}`);
+  }
+
+  const logsRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 301,
+    method: 'tools/call',
+    params: { name: 'lifecycle_get_failed_check_logs', arguments: { repoPath: repoDir, number: 55, runId: 909, maxLines: 50 } }
+  }, { dataDir });
+  assert.equal(logsRes.result.isError, false);
+  assert.equal(logsRes.result.structuredContent.result.runId, 909);
+
+  const mergeLocalRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 302,
+    method: 'tools/call',
+    params: { name: 'lifecycle_merge_local', arguments: { repoPath: repoDir, sourceBranch: 'feat/local-1', targetBranch: 'main' } }
+  }, { dataDir });
+  assert.equal(mergeLocalRes.result.isError, false);
+  assert.equal(mergeCalls.length, 1);
+  assert.equal(mergeCalls[0].sourceBranch, 'feat/local-1');
+
+  const watchRes = await handleRpcMessage({
+    jsonrpc: '2.0',
+    id: 303,
+    method: 'tools/call',
+    params: { name: 'lifecycle_configure_watcher', arguments: { repoPath: repoDir, enabled: true, requiredLabel: 'agy:auto', requireConfirmation: true } }
+  }, { dataDir });
+  assert.equal(watchRes.result.isError, false);
+  assert.equal(watchRes.result.structuredContent.result.config.enabled, true);
+});
+
+test('bundled /workflow native skill declares valid frontmatter, references real MCP tools, and syncs via native-sync', (t) => {
+  const pluginDir = path.resolve(__dirname, '..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'agy-plugin.json'), 'utf8'));
+  const skillPath = path.join(pluginDir, 'native', 'skills', 'workflow', 'SKILL.md');
+  assert.equal(fs.existsSync(skillPath), true, 'native/skills/workflow/SKILL.md must exist');
+
+  const skillText = fs.readFileSync(skillPath, 'utf8');
+  assert.match(skillText, /^---\r?\n[\s\S]*?\bname:\s*workflow\b[\s\S]*?\bdescription:/);
+
+  const validTools = new Set(TOOLS.map((item) => item.name));
+  const referencedTools = Array.from(new Set(skillText.match(/\blifecycle_[a-z0-9_]+\b/g) || []));
+  assert.ok(referencedTools.length >= 15, 'SKILL.md should route the lifecycle MCP tools');
+  for (const name of referencedTools) {
+    assert.ok(validTools.has(name), `SKILL.md referenced unknown MCP tool: ${name}`);
+  }
+
+  const declared = extractDeclaredNativeSpec(manifest, pluginDir);
+  assert.deepEqual(declared.skills, ['workflow']);
+  assert.ok(manifest.permissions.includes('native:install'), 'manifest permissions must include native:install');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lc-skill-sync-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const syncRes = syncPluginNativeArtifacts(pluginDir, manifest, {
+    grantedPermissions: manifest.permissions,
+    nativePluginsDir: path.join(tmpDir, 'native-plugins'),
+    stateDir: path.join(tmpDir, 'state')
+  });
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.synced, true);
+  assert.ok(syncRes.assets.skills.includes('skills/workflow'));
+  assert.equal(syncRes.assets.mcp, 'mcp.json');
+  const syncedSkill = path.join(syncRes.targetDir, 'skills', 'workflow', 'SKILL.md');
+  const syncedMcp = path.join(syncRes.targetDir, 'mcp.json');
+  assert.equal(fs.existsSync(syncedSkill), true, 'synced skills/workflow/SKILL.md must exist');
+  assert.equal(fs.existsSync(syncedMcp), true, 'synced mcp.json must exist');
 });

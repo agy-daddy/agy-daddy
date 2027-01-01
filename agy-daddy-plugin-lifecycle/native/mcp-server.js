@@ -272,6 +272,54 @@ const TOOLS = [
       required: ['repoPath', 'number', 'event'],
       additionalProperties: false
     }
+  },
+  {
+    name: 'lifecycle_get_failed_check_logs',
+    description: 'Fetch failed CI check logs for a Pull Request via agy-daddy.github service.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        number: { type: 'number' },
+        runId: { type: 'number' },
+        maxLines: { type: 'number' },
+        maxBytes: { type: 'number' }
+      },
+      required: ['repoPath', 'number'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_merge_local',
+    description: 'Merge a local task branch into the target branch (ApprovalQueue-protected) and mark local task done.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        taskId: { type: 'string' },
+        sourceBranch: { type: 'string' },
+        targetBranch: { type: 'string' }
+      },
+      required: ['repoPath', 'sourceBranch'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'lifecycle_configure_watcher',
+    description: 'Configure new Issue watcher settings for a repository (defaults to requireConfirmation=true).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repoPath: { type: 'string' },
+        enabled: { type: 'boolean' },
+        requireConfirmation: { type: 'boolean' },
+        requiredLabel: { type: 'string' },
+        allowAuthors: { type: 'array', items: { type: 'string' } },
+        ttlMs: { type: 'number' }
+      },
+      required: ['repoPath'],
+      additionalProperties: false
+    }
   }
 ];
 

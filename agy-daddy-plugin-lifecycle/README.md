@@ -1,6 +1,6 @@
 # agy-daddy.lifecycle
 
-Official `T0` **Project Lifecycle Console** (`@agy-daddy/plugin-lifecycle`) for Agy-Daddy — lightweight engineering orchestration inside Antigravity Desktop connecting **Issue → Worktree & Session → Diff Review → PR / CI / Release**.
+Official `T0` **Project Workflow** (`@agy-daddy/plugin-lifecycle`) for Agy-Daddy — lightweight engineering orchestration inside Antigravity Desktop connecting **Issue → Worktree & Session → Diff Review → PR / CI / Release**.
 
 ## Key Capabilities
 
@@ -22,12 +22,13 @@ Official `T0` **Project Lifecycle Console** (`@agy-daddy/plugin-lifecycle`) for 
 - **Headless Concurrency**: Runs background coding sessions (`agy -p` or `ExternalAgentManager`) up to `maxConcurrency` (default `2`, range `1–16`); excess tasks enter a FIFO queue. Pausing terminates the child process while preserving the Worktree and `.agents/CURRENT_TASK.md` for seamless GUI takeover.
 - **New Issue Watcher**: Disabled by default (`watchEnabled: false`). When enabled, polls for new issues matching the author allowlist (defaults to `github.getAuthStatus` login) and `watchLabel` (default `agy:auto`), triggering a multi-surface `ApprovalQueue` + `notificationManager` confirmation hook before starting background coding (`watchRequireConfirmation: true` by default).
 
-### 4. `main` Native Conversation MCP Control & Security Boundaries
-Exposes 12 MCP tools via `native/mcp-server.js` connected to the live host bridge:
-- `lifecycle_list_tasks`, `lifecycle_derive_worktree`, `lifecycle_batch_derive_worktrees`
-- `lifecycle_start_session`, `lifecycle_pause_session`, `lifecycle_list_sessions`
-- `lifecycle_submit_review`, `lifecycle_list_pulls`, `lifecycle_create_pull`
-- `lifecycle_get_pull_checks`, `lifecycle_merge_pull`, `lifecycle_list_releases`
+### 4. `/workflow` Slash Command Skill & `main` Native Conversation MCP Control
+- **Built-in `/workflow` Skill (`native/skills/workflow/SKILL.md`)**: Synced automatically via `contributes.native.skills` so users can type `/workflow` in Antigravity chat to inspect tasks, derive worktrees, start/pause background sessions, review diffs, open/merge PRs, diagnose CI failures, or manage local `.agents/TASKS.md` workflows.
+- **21 MCP Tools (`native/mcp-server.js`)** connected to the live host bridge:
+- Tasks & Issues: `lifecycle_list_tasks`, `lifecycle_create_issue`, `lifecycle_update_issue`, `lifecycle_comment_issue`
+- Worktrees & Sessions: `lifecycle_derive_worktree`, `lifecycle_batch_derive_worktrees`, `lifecycle_start_session`, `lifecycle_pause_session`, `lifecycle_list_sessions`
+- Review, PR, CI & Release: `lifecycle_submit_review`, `lifecycle_list_pulls`, `lifecycle_create_pull`, `lifecycle_get_pull_diff`, `lifecycle_comment_pull`, `lifecycle_review_pull`, `lifecycle_get_pull_checks`, `lifecycle_get_failed_check_logs`, `lifecycle_merge_pull`, `lifecycle_merge_local`, `lifecycle_list_releases`
+- Watcher Automation: `lifecycle_configure_watcher`
 
 **Security Boundaries**:
 - High-risk writes (`push`, `merge`, `removeWorktree`, `mergePull`) always enforce Host `ApprovalQueue` (with `mergePull` gated by `agy-daddy.github`).

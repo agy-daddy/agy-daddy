@@ -52,6 +52,11 @@ function renderGanttView({
   }
   leftGroup.appendChild(zoomSeg);
 
+  const stageLabel = (stage, short = false) => {
+    const key = String(stage || 'Plan').toLowerCase();
+    return t(short ? `stage.short.${key}` : `stage.${key}`);
+  };
+
   // Stage filter select
   const filterSelect = doc.createElement('select');
   filterSelect.className = 'agy-lc-select agy-lc-gantt-filter';
@@ -59,12 +64,12 @@ function renderGanttView({
   const filterOpts = [
     ['all', t('gantt.filter.all')],
     ['active', t('gantt.filter.active')],
-    ['Plan', 'Plan'],
-    ['Work', 'Work'],
-    ['Review', 'Review'],
-    ['Ship', 'Ship'],
-    ['Verify', 'Verify'],
-    ['Done', 'Done']
+    ['Plan', stageLabel('Plan')],
+    ['Work', stageLabel('Work')],
+    ['Review', stageLabel('Review')],
+    ['Ship', stageLabel('Ship')],
+    ['Verify', stageLabel('Verify')],
+    ['Done', stageLabel('Done')]
   ];
   for (const [val, label] of filterOpts) {
     const opt = doc.createElement('option');
@@ -289,7 +294,7 @@ function renderGanttView({
     metaLine.className = 'agy-lc-gantt-task-meta';
     const stageSpan = doc.createElement('span');
     stageSpan.className = `agy-lc-gantt-stage-tag stage-${String(interval.stage).toLowerCase()}`;
-    stageSpan.textContent = interval.stage;
+    stageSpan.textContent = stageLabel(interval.stage, true);
     metaLine.appendChild(stageSpan);
 
     if (deps.length > 0) {
@@ -313,13 +318,14 @@ function renderGanttView({
     bar.setAttribute('data-stage', interval.stage);
     bar.style.left = `${row.startX}px`;
     bar.style.width = `${row.barWidth}px`;
+    const stageText = stageLabel(interval.stage, true);
     bar.setAttribute(
       'title',
-      `${idPrefix} ${task.title || ''}\n${interval.stage} (${formatShortDate(interval.startMs)} → ${
+      `${idPrefix} ${task.title || ''}\n${stageText} (${formatShortDate(interval.startMs)} → ${
         interval.isOngoing ? t('gantt.now') : formatShortDate(interval.endMs)
       })\n${t('gantt.clickToPipeline')}`
     );
-    bar.setAttribute('aria-label', `${idPrefix} ${task.title || ''} ${interval.stage}`);
+    bar.setAttribute('aria-label', `${idPrefix} ${task.title || ''} ${stageText}`);
     bar.addEventListener('click', () => onSelectTask?.(task.id, { openPipeline: true }));
 
     if (row.workStartX !== null && row.workStartX > row.startX && row.workStartX < row.endX) {

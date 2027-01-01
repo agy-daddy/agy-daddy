@@ -17,7 +17,7 @@
     "it": "Flusso progetto"
   },
   "description": {
-    "zh-CN": "任务、分支与发布控制台",
+    "zh-CN": "任务、分支与发布工作流",
     "en": "Tasks, branches & releases"
   },
   "engines": {
@@ -53,7 +53,8 @@
     "events": [
       "lifecycle:tasks-changed@1",
       "lifecycle:session-changed@1",
-      "lifecycle:auto-code-requested@1"
+      "lifecycle:auto-code-requested@1",
+      "lifecycle:pr-ci-changed@1"
     ],
     "states": [
       "state:lifecycle.snapshot@1"
@@ -70,25 +71,29 @@
     "fs:plugin-data",
     "fs:user-files",
     "agents:adapter",
-    "bridge:route"
+    "bridge:route",
+    "native:install"
   ],
   "contributes": {
     "rightSidebar.entries": [
       {
         "id": "console",
         "label": {
-          "zh-CN": "生命周期",
-          "en": "Lifecycle"
+          "zh-CN": "项目工作流",
+          "zh-TW": "專案工作流",
+          "en": "Project Workflow"
         },
         "title": {
-          "zh-CN": "打开项目全生命周期控制台",
-          "en": "Open Project Lifecycle Console"
+          "zh-CN": "打开项目工作流",
+          "zh-TW": "開啟專案工作流",
+          "en": "Open Project Workflow"
         },
         "icon": "◈",
         "order": 35,
         "panelTitle": {
-          "zh-CN": "项目全生命周期控制台",
-          "en": "Project Lifecycle Console"
+          "zh-CN": "项目工作流",
+          "zh-TW": "專案工作流",
+          "en": "Project Workflow"
         },
         "panelWidth": 420
       }
@@ -97,12 +102,15 @@
       "schema": "./settings.schema.json"
     },
     "native": {
-      "mcp": "./native/mcp.json"
+      "mcp": "./native/mcp.json",
+      "skills": [
+        "./native/skills"
+      ]
     },
     "locales": "./locales"
   },
   "detailDescription": {
-    "zh-CN": "串联 Issue/任务、Worktree 并行分支、Headless 后台调度、审批门禁与 PR/CI/发布的项目全生命周期控制台",
-    "en": "Project lifecycle console connecting issues/tasks, parallel worktrees, headless background scheduling, approval gates, and PR/CI/releases"
+    "zh-CN": "串联 Issue/任务、Worktree 并行分支、Headless 后台调度、审批门禁与 PR/CI/发布的项目工作流",
+    "en": "Project workflow connecting issues/tasks, parallel worktrees, headless background scheduling, approval gates, and PR/CI/releases"
   }
 }

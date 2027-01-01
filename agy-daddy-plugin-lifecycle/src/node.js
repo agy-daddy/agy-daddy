@@ -186,7 +186,7 @@ async function activate(host, options = {}) {
 
   if (host?.events && typeof host.events.on === 'function') {
     const unsubWs = host.events.on('host:worktree-sessions-changed@1', () => {
-      if (engine.watcher.defaults.enabled) {
+      if (engine.watcher.defaults.enabled || engine.prWatcher.defaults.enabled) {
         void engine.syncWatcherFromWorkspace().catch(() => {});
       }
     });

@@ -1,4 +1,4 @@
-# 项目全生命周期控制台（`agy-daddy.lifecycle`）
+# 项目工作流（`agy-daddy.lifecycle`）
 
 `agy-daddy.lifecycle`（`@agy-daddy/plugin-lifecycle`，`T0`）在 Antigravity 桌面端内提供轻量化工程编排层，串联 **Issue → Worktree 与会话 → Diff 审查 → PR / CI / 发布** 全流程，无需引入外部数据库服务端。
 
@@ -24,8 +24,13 @@
 - **Headless 后台并发**：支持通过 `agy -p` 或 `ExternalAgentManager` 后台并发执行多任务编码，最大并发数 `maxConcurrency` 可配（默认 `2`，支持 `1–16`），超额任务进入 FIFO 队列自动补位。暂停时终止子进程但完整保留 Worktree 与上下文，随时可切换 GUI 会话接管。
 - **新 Issue 监听与确认 Hook**：默认关闭（`watchEnabled: false`）。开启后按作者白名单（默认取 `github.getAuthStatus` 当前登录账号）与触发标签（默认 `agy:auto`）轮询新 Issue，并在启动自动编码前默认通过 `ApprovalQueue` + `notificationManager` 发起多端人工确认。
 
-## `main` 原生对话 MCP 总控与安全边界
+## `/workflow` 斜杠命令与 `main` 原生对话 MCP 总控
 
-`native/mcp-server.js` 提供 12 个内置 MCP 工具：`lifecycle_list_tasks`、`lifecycle_derive_worktree`、`lifecycle_batch_derive_worktrees`、`lifecycle_start_session`、`lifecycle_pause_session`、`lifecycle_list_sessions`、`lifecycle_submit_review`、`lifecycle_list_pulls`、`lifecycle_create_pull`、`lifecycle_get_pull_checks`、`lifecycle_merge_pull`、`lifecycle_list_releases`。
+- **内置 `/workflow` 技能包（`native/skills/workflow/SKILL.md`）**：通过 `contributes.native.skills` 自动同步到 Antigravity，在对话中直接输入 `/workflow` 即可按子意图驱动任务看板、派生 Worktree、启停后台会话、提交审查、开 PR / 排障 CI 与合并收尾。
+- **`native/mcp-server.js` 提供 21 个内置 MCP 工具**：
+  - 任务与 Issue：`lifecycle_list_tasks`、`lifecycle_create_issue`、`lifecycle_update_issue`、`lifecycle_comment_issue`
+  - Worktree 与会话：`lifecycle_derive_worktree`、`lifecycle_batch_derive_worktrees`、`lifecycle_start_session`、`lifecycle_pause_session`、`lifecycle_list_sessions`
+  - 审查、PR、CI 与发布：`lifecycle_submit_review`、`lifecycle_list_pulls`、`lifecycle_create_pull`、`lifecycle_get_pull_diff`、`lifecycle_comment_pull`、`lifecycle_review_pull`、`lifecycle_get_pull_checks`、`lifecycle_get_failed_check_logs`、`lifecycle_merge_pull`、`lifecycle_merge_local`、`lifecycle_list_releases`
+  - 监听配置：`lifecycle_configure_watcher`
 
 **安全边界**：高危写操作（`push`、`merge`、`removeWorktree`、`mergePull`）强制走 Host `ApprovalQueue` 把关（其中 `mergePull` 由 `agy-daddy.github` 统一审批），严禁任何 `--no-verify`、`--force` 或跳过审批参数。

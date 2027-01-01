@@ -179,7 +179,10 @@ function buildRecordDigest(record) {
     forkedFrom: record.forkedFrom || null,
     status: record.status,
     pendingApprovalIds: record.pendingApprovalIds,
-    recoveryPointId: record.recoveryPointId || null
+    recoveryPointId: record.recoveryPointId || null,
+    preparing: Boolean(record.preparing),
+    preparePercent: Number.isFinite(Number(record.preparePercent)) ? Number(record.preparePercent) : null,
+    prepareError: record.prepareError || null
   });
 }
 
@@ -208,6 +211,7 @@ class WorktreeSessionRegistry {
     this._compiledRules = this._compileExposureRules(this._exposureConfig);
     this._trackedRoots = new Set();
     this._recoveryPointsByWorktreeKey = new Map();
+    this._preparingByWorktreeKey = new Map();
     this._records = [];
     this._recordDigests = new Map();
     this._exposureDigest = JSON.stringify(this._exposureConfig);
@@ -269,15 +273,41 @@ class WorktreeSessionRegistry {
       this._unsubscribers.push(this.gitService.onWorktreeChanged((evt) => {
         const wtPath = evt?.worktreePath ? (canonicalizePath(evt.worktreePath) || normalizeLocalPath(evt.worktreePath)) : '';
         const wtKey = wtPath ? canonicalKey(wtPath) : '';
-        if (evt?.action === 'create' && wtKey && evt.recoveryPointId) {
-          this._recoveryPointsByWorktreeKey.set(wtKey, String(evt.recoveryPointId));
+        if (evt?.action === 'create' && wtKey) {
+          if (evt.recoveryPointId) {
+            this._recoveryPointsByWorktreeKey.set(wtKey, String(evt.recoveryPointId));
+          }
+          if (evt.preparing) {
+            this._preparingByWorktreeKey.set(wtKey, {
+              preparing: true,
+              percent: Number.isFinite(Number(evt.percent)) ? Number(evt.percent) : 0,
+              error: null
+            });
+          } else {
+            this._preparingByWorktreeKey.delete(wtKey);
+          }
+        } else if (evt?.action === 'prepare-progress' && wtKey) {
+          this._preparingByWorktreeKey.set(wtKey, {
+            preparing: true,
+            percent: Number.isFinite(Number(evt.percent)) ? Number(evt.percent) : 0,
+            error: null
+          });
+        } else if (evt?.action === 'prepare-done' && wtKey) {
+          this._preparingByWorktreeKey.delete(wtKey);
+        } else if (evt?.action === 'prepare-error' && wtKey) {
+          this._preparingByWorktreeKey.set(wtKey, {
+            preparing: false,
+            percent: null,
+            error: String(evt.error || 'WORKTREE_CHECKOUT_FAILED')
+          });
         } else if (evt?.action === 'remove' && wtKey) {
           this._recoveryPointsByWorktreeKey.delete(wtKey);
+          this._preparingByWorktreeKey.delete(wtKey);
         }
         if (evt?.repoRoot) {
           this.registerRoot(evt.repoRoot, { schedule: false });
         }
-        this.scheduleRefresh({ forceProbe: true });
+        this.scheduleRefresh({ forceProbe: evt?.action === 'create' || evt?.action === 'remove' });
       }));
     }
 
@@ -480,6 +510,7 @@ class WorktreeSessionRegistry {
         : (winner ? winner.status : 'idle');
       const wtKey = wt.canonicalKey || canonicalKey(wt.path);
       const recoveryPointId = this._recoveryPointsByWorktreeKey.get(wtKey) || null;
+      const prepInfo = this._preparingByWorktreeKey.get(wtKey) || null;
       const prevDigest = this._recordDigests.get(wt.worktreeId);
       const prevRecord = this._records.find((r) => r.id === wt.worktreeId) || null;
 
@@ -497,6 +528,8 @@ class WorktreeSessionRegistry {
         status,
         pendingApprovalIds,
         ...(recoveryPointId ? { recoveryPointId } : {}),
+        ...(prepInfo?.preparing ? { preparing: true, ...(Number.isFinite(prepInfo.percent) ? { preparePercent: prepInfo.percent } : {}) } : {}),
+        ...(prepInfo?.error ? { prepareError: prepInfo.error } : {}),
         updatedAt: nowIso
       };
       if (prevRecord && prevDigest === buildRecordDigest(candidate)) {

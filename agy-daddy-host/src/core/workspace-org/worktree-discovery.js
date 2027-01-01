@@ -360,6 +360,74 @@ function probeColdWorktreePathsSync(seedPath) {
 }
 
 /**
+ * Computes a lightweight synchronous filesystem topology fingerprint for a Git
+ * repository's worktrees (`.git/worktrees/*` pointers, directory existence, and
+ * per-worktree HEAD refs) without spawning `git`. Any external `git worktree add`,
+ * `git worktree remove`, directory deletion, or branch checkout changes this
+ * fingerprint immediately.
+ */
+function computeWorktreeTopologyFingerprintSync(repoRoot, cachedWorktrees = []) {
+  const canon = canonicalizePath(repoRoot) || normalizeLocalPath(repoRoot);
+  if (!canon || isForbiddenSystemRoot(canon)) return '';
+  const gitdir = readGitdirLinkSync(canon);
+  if (!gitdir) return '';
+
+  let commonGitDir = gitdir;
+  const commondirFile = path.join(gitdir, 'commondir');
+  try {
+    if (fs.existsSync(commondirFile)) {
+      const rel = fs.readFileSync(commondirFile, 'utf8').trim();
+      if (rel) commonGitDir = path.resolve(gitdir, rel);
+    }
+  } catch {}
+
+  const parts = [];
+  let mainHead = '';
+  try {
+    mainHead = fs.readFileSync(path.join(commonGitDir, 'HEAD'), 'utf8').trim();
+  } catch {}
+  parts.push(`main:${fs.existsSync(canon) ? 1 : 0}:${mainHead}`);
+
+  const worktreesMetaDir = path.join(commonGitDir, 'worktrees');
+  try {
+    if (fs.existsSync(worktreesMetaDir)) {
+      const ents = fs.readdirSync(worktreesMetaDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort();
+      for (const name of ents) {
+        const entryDir = path.join(worktreesMetaDir, name);
+        let targetDir = '';
+        let exists = 0;
+        let head = '';
+        try {
+          const ptr = fs.readFileSync(path.join(entryDir, 'gitdir'), 'utf8').trim();
+          if (ptr) {
+            targetDir = path.dirname(path.resolve(entryDir, ptr));
+            exists = fs.existsSync(targetDir) ? 1 : 0;
+          }
+        } catch {}
+        try {
+          head = fs.readFileSync(path.join(entryDir, 'HEAD'), 'utf8').trim();
+        } catch {}
+        parts.push(`wt:${name}:${targetDir}:${exists}:${head}`);
+      }
+    }
+  } catch {}
+
+  if (Array.isArray(cachedWorktrees) && cachedWorktrees.length > 0) {
+    for (const wt of cachedWorktrees) {
+      if (!wt?.path) continue;
+      let ex = 0;
+      try { ex = fs.existsSync(wt.path) ? 1 : 0; } catch {}
+      parts.push(`c:${wt.canonicalKey || wt.path}:${ex}`);
+    }
+  }
+
+  return parts.join('|');
+}
+
+/**
  * Deterministic ordering for Worktree subgroups within an aggregated multi-worktree project:
  *   1. Non-bare main worktree first
  *   2. Active/ready/detached/locked worktrees with running/needsAttention sessions
@@ -490,9 +558,15 @@ function createWorktreeDiscoveryService({
 
   function storeSnapshot(queryKey, snapshot) {
     const repoKey = canonicalKey(snapshot.repoRoot);
-    repoCache.set(repoKey, snapshot);
+    const enrichedSnap = snapshot.isGitRepo
+      ? {
+          ...snapshot,
+          topologyFingerprint: computeWorktreeTopologyFingerprintSync(snapshot.repoRoot, snapshot.worktrees)
+        }
+      : snapshot;
+    repoCache.set(repoKey, enrichedSnap);
     pathToRepoKey.set(queryKey, repoKey);
-    for (const wt of snapshot.worktrees) {
+    for (const wt of enrichedSnap.worktrees) {
       if (wt.canonicalKey) {
         pathToRepoKey.set(wt.canonicalKey, repoKey);
       }
@@ -732,6 +806,46 @@ function createWorktreeDiscoveryService({
     return Array.from(byId.values());
   }
 
+  function hasPendingProbes() {
+    return inflight.size > 0;
+  }
+
+  function detectChangedCachedRepos() {
+    if (disposed) return [];
+    const changed = [];
+    for (const snap of repoCache.values()) {
+      if (!snap || !snap.isGitRepo || !snap.repoRoot) continue;
+      const nextFp = computeWorktreeTopologyFingerprintSync(snap.repoRoot, snap.worktrees);
+      if (nextFp !== (snap.topologyFingerprint || '')) {
+        changed.push(snap.repoRoot);
+      }
+    }
+    return changed;
+  }
+
+  async function refreshChangedRepos({ softTimeoutMs = 400 } = {}) {
+    if (disposed) return { changedRoots: [], pending: false };
+    const changedRoots = detectChangedCachedRepos();
+    if (changedRoots.length === 0) {
+      return { changedRoots: [], pending: inflight.size > 0 };
+    }
+    const allPromise = Promise.allSettled(
+      changedRoots.map((root) => probeRepository(root, { refresh: true }))
+    );
+    if (!Number.isFinite(Number(softTimeoutMs)) || softTimeoutMs <= 0) {
+      await allPromise;
+    } else {
+      await Promise.race([
+        allPromise,
+        new Promise((resolve) => {
+          const timer = setTimeout(resolve, softTimeoutMs);
+          timer.unref?.();
+        })
+      ]);
+    }
+    return { changedRoots, pending: inflight.size > 0 };
+  }
+
   function onWorktreeUpdated(fn) {
     if (typeof fn !== 'function') return () => {};
     emitter.on('worktree.updated', fn);
@@ -754,6 +868,9 @@ function createWorktreeDiscoveryService({
     probeRepository,
     listWorktrees,
     warmRoots,
+    detectChangedCachedRepos,
+    refreshChangedRepos,
+    hasPendingProbes,
     invalidate,
     getCachedSnapshot,
     getCachedWorktrees,
@@ -777,5 +894,6 @@ module.exports = {
   isNativeWorktreePath,
   classifyWorktreeOrigin,
   normalizeForkedFrom,
+  computeWorktreeTopologyFingerprintSync,
   createWorktreeDiscoveryService
 };

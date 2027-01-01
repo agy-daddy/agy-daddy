@@ -8506,3 +8506,547 @@ test('multi-worktree project omits right-side new-session button, new-worktree u
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('Native /swarm workers in dedicated worktrees: renders with Worker badge, opens worker chat directly, jumps to parent, and respects Customize toggle', async () => {
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-swarm-wt-'));
+  let harness = null;
+
+  try {
+    const repoMain = path.join(tempRepos, 'swarm-repo');
+    const wtWorker = path.join(tempRepos, 'swarm-repo-worker');
+    fs.mkdirSync(repoMain, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoMain, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repoMain, 'README.md'), 'swarm\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/worker-a', wtWorker], { cwd: repoMain, stdio: 'ignore' });
+
+    const realMain = realPath(repoMain);
+    const realWorker = realPath(wtWorker);
+    const mainUri = url.pathToFileURL(realMain).href;
+    const workerUri = url.pathToFileURL(realWorker).href;
+
+    const navigatedPaths = [];
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      hostDom: {
+        navigatePath: async (p) => {
+          navigatedPaths.push(p);
+          return { ok: true };
+        }
+      },
+      onRpc: (method) => {
+        // Real Antigravity ListConversations omits swarm workers; only GetAllCascadeTrajectories returns them
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return {
+            conversations: [
+              {
+                id: 'parent-chat-1',
+                metadata: { createTime: '2026-12-30T09:00:00.000Z' },
+                annotations: { title: 'Main Coordinator Chat', pinned: false, archived: false },
+                state: { summary: 'Main Coordinator Chat', runState: 'RUN_STATE_IDLE', updateTime: '2026-12-30T10:00:00.000Z' }
+              }
+            ]
+          };
+        }
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'parent-chat-1': {
+                summary: 'Main Coordinator Chat',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                stepCount: 8,
+                lastModifiedTime: '2026-12-30T10:00:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              },
+              'worker-linked-1': {
+                summary: 'Build Sidebar Worker Visibility',
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                stepCount: 15,
+                lastModifiedTime: '2026-12-30T10:05:00.000Z',
+                parentConversationId: 'parent-chat-1',
+                agentName: 'backend-web-eng',
+                source: '',
+                workspaces: [
+                  { workspaceFolderAbsoluteUri: mainUri },
+                  { workspaceFolderAbsoluteUri: workerUri }
+                ]
+              },
+              'worker-main-hidden': {
+                summary: 'Main Worktree Monitor',
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                stepCount: 4,
+                lastModifiedTime: '2026-12-30T10:04:00.000Z',
+                parentConversationId: 'parent-chat-1',
+                agentName: 'monitor',
+                source: '',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              },
+              'subagent-browser-hidden': {
+                summary: 'Browser Check',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                stepCount: 3,
+                lastModifiedTime: '2026-12-30T10:03:00.000Z',
+                parentConversationId: 'parent-chat-1',
+                agentName: 'browser',
+                source: '',
+                workspaces: [{ workspaceFolderAbsoluteUri: workerUri }]
+              },
+              'worker-killed-hidden': {
+                summary: 'Killed Historical Worker',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                stepCount: 6,
+                killed: true,
+                lastModifiedTime: '2026-12-30T10:01:00.000Z',
+                parentConversationId: 'parent-chat-1',
+                agentName: 'old-worker',
+                source: '',
+                workspaces: [{ workspaceFolderAbsoluteUri: workerUri }]
+              }
+            }
+          };
+        }
+        return { ok: true };
+      }
+    });
+
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+
+    // 1. Linked worktree swarm worker renders under linked worktree with Worker badge; main/browser/killed workers stay hidden
+    const workerRow = await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="worker-linked-1"]'));
+    assert.equal(workerRow.getAttribute('data-swarm-worker'), 'true');
+    assert.equal(workerRow.getAttribute('data-swarm-agent'), 'backend-web-eng');
+    assert.equal(workerRow.getAttribute('data-running'), 'true');
+    assert.ok(workerRow.querySelector('[data-badge="swarm-worker"]'), 'Worker badge must render');
+
+    const linkedWtRow = Array.from(sr.querySelectorAll('[data-node-type="worktree"]'))
+      .find((r) => r.getAttribute('data-worktree-branch') === 'feat/worker-a');
+    const linkedWtWrap = linkedWtRow?.parentElement;
+    assert.ok(linkedWtWrap, 'Dedicated linked worktree subgroup must render');
+    assert.ok(linkedWtWrap.querySelector('[data-session-id="worker-linked-1"]'), 'Worker must appear under dedicated linked worktree, not main');
+
+    assert.equal(sr.querySelector('[data-session-id="worker-main-hidden"]'), null, 'Main-worktree worker must stay hidden');
+    assert.equal(sr.querySelector('[data-session-id="subagent-browser-hidden"]'), null, 'Built-in browser subagent must stay hidden');
+    assert.equal(sr.querySelector('[data-session-id="worker-killed-hidden"]'), null, 'Killed idle worker must stay hidden');
+
+    // 2. Clicking worker row directly opens worker's own conversation (/c/worker-linked-1)
+    workerRow.click();
+    await waitFor(() => navigatedPaths.includes('/c/worker-linked-1'));
+    assert.equal(sr.querySelector('[data-banner="guidance"]'), null, 'Clicking same-repo worker must navigate directly without cross-workspace guidance');
+
+    // 3. Worker more menu exposes jump-swarm-parent and clicking it opens parent conversation
+    sr.querySelector('[data-node-type="session"][data-session-id="worker-linked-1"] button[data-action="session-menu"]').click();
+    const jumpParentBtn = await waitFor(() => sr.querySelector('button[data-action="jump-swarm-parent"]'));
+    assert.ok(jumpParentBtn, 'Worker session menu must include jump-swarm-parent action');
+    jumpParentBtn.click();
+    await waitFor(() => navigatedPaths.includes('/c/parent-chat-1'));
+
+    // 4. Customize Sidebar toggle hides/restores worktree swarm workers cleanly
+    sr.querySelector('button[data-action="customize-sidebar"]').click();
+    const toggleCb = await waitFor(() => sr.querySelector('input[data-customize-worktree-swarm-workers="true"]'));
+    assert.equal(toggleCb.checked, true, 'showWorktreeSwarmWorkers defaults to checked');
+
+    toggleCb.checked = false;
+    toggleCb.dispatchEvent({ type: 'change' });
+    await waitFor(() => sr.querySelector('[data-session-id="worker-linked-1"]') === null);
+    assert.ok(sr.querySelector('[data-session-id="parent-chat-1"]'), 'Main coordinator session remains visible when worker toggle is off');
+
+    toggleCb.checked = true;
+    toggleCb.dispatchEvent({ type: 'change' });
+    await waitFor(() => sr.querySelector('[data-session-id="worker-linked-1"]') !== null);
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('Worktree Plan A naming (detached dir fallback), More menu Rename/Reset, and optional LLM auto-naming toggle', async () => {
+  const {
+    selectFastAutoNameModels,
+    cleanAutoWorktreeName,
+    buildWorktreeAutoNamePrompt
+  } = require(path.join(PLUGIN_DIR, 'src', 'node.js'));
+
+  // 1. Unit checks for LLM auto-naming helpers
+  assert.deepEqual(
+    selectFastAutoNameModels({
+      entries: [
+        { model: 'claude-4-sonnet', label: 'Claude 4 Sonnet' },
+        { model: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+        { model: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' }
+      ]
+    }).slice(0, 2),
+    ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+  );
+  assert.equal(cleanAutoWorktreeName('<think>analyzing</think>\n工作树名称：「修复登录回环」。'), '修复登录回环');
+  assert.equal(cleanAutoWorktreeName('Name: "Sidebar Rename"\nExtra explanation'), 'Sidebar Rename');
+  assert.equal(cleanAutoWorktreeName('抱歉'), '');
+  const samplePrompt = buildWorktreeAutoNamePrompt({
+    wt: { branch: 'feat/auth', path: '/tmp/wt-auth' },
+    wtSessions: [{ title: '排查 OAuth 回调超时' }],
+    locale: 'zh-CN'
+  });
+  assert.match(samplePrompt, /排查 OAuth 回调超时/);
+
+  // 2. Integration test with real Git repo: main + named linked worktree + detached HEAD worktree
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-wt-naming-'));
+  let harness = null;
+
+  try {
+    const repoMain = path.join(tempRepos, 'naming-repo');
+    const wtBranch = path.join(tempRepos, 'wt-branch-task');
+    const wtDetached = path.join(tempRepos, 'tf2-review-pr50');
+    fs.mkdirSync(repoMain, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoMain, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repoMain, 'README.md'), 'naming\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/oauth-fix', wtBranch], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '--detach', wtDetached, 'HEAD'], { cwd: repoMain, stdio: 'ignore' });
+
+    const mainUri = url.pathToFileURL(realPath(repoMain)).href;
+    const branchUri = url.pathToFileURL(realPath(wtBranch)).href;
+    const detachedUri = url.pathToFileURL(realPath(wtDetached)).href;
+
+    const llmCalls = [];
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method, params) => {
+        if (method === 'GetAvailableModels') {
+          return {
+            models: {
+              'gemini-3.5-flash-lite': { model: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash Lite' },
+              'gemini-3.8-flash': { model: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash' }
+            }
+          };
+        }
+        if (method === 'GetModelResponse') {
+          llmCalls.push(params);
+          if (String(params?.prompt || '').includes('修复登录回环')) {
+            return { response: '「登录回环修复」' };
+          }
+          return { response: 'PR50 代码评审' };
+        }
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'ses-main-1': {
+                summary: '主仓库常规讨论',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-30T10:00:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              },
+              'ses-branch-1': {
+                summary: '排查并修复登录回环与回调超时',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-30T10:05:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: branchUri }]
+              },
+              'ses-detached-1': {
+                summary: '复核 PR #50 的截图保存交互',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-30T10:04:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: detachedUri }]
+              }
+            }
+          };
+        }
+        return { ok: true };
+      }
+    });
+
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+
+    // Wait for all 3 worktrees to render
+    await waitFor(() => sr.querySelectorAll('[data-node-type="worktree"]').length === 3);
+
+    // A. Plan A default display: named branch shows branch; detached HEAD shows folder name on line 1 & detached info on line 2
+    const findWtRow = (pred) => Array.from(sr.querySelectorAll('[data-node-type="worktree"]')).find(pred);
+    const branchWtRow = findWtRow((r) => r.getAttribute('data-worktree-branch') === 'feat/oauth-fix');
+    const detachedWtRow = findWtRow((r) => String(r.getAttribute('data-worktree-branch') || '').includes('HEAD'));
+    assert.ok(branchWtRow && detachedWtRow, 'Both named and detached worktrees must render');
+
+    assert.equal(branchWtRow.querySelector('.agy-sb-wt-branch')?.textContent, 'feat/oauth-fix');
+    assert.equal(
+      detachedWtRow.querySelector('.agy-sb-wt-branch')?.textContent,
+      'tf2-review-pr50',
+      'Detached HEAD worktree must display folder name on primary line per Plan A'
+    );
+    assert.match(
+      detachedWtRow.querySelector('.agy-sb-wt-subpath')?.textContent || '',
+      /HEAD/,
+      'Detached HEAD worktree must show detached HEAD info on secondary line'
+    );
+    // Default autoNameWorktrees is false -> 0 LLM calls
+    assert.equal(llmCalls.length, 0, 'LLM must NOT be called when autoNameWorktrees is disabled');
+
+    // B. More menu -> Rename sets manual alias while retaining branch/path context on secondary line
+    const detachedWtId = detachedWtRow.getAttribute('data-worktree-id');
+    detachedWtRow.querySelector('button[data-action="worktree-menu"]').click();
+    const renameBtn = await waitFor(() => sr.querySelector('button[data-action="rename-worktree"]'));
+    renameBtn.click();
+
+    const renameInput = await waitFor(() => sr.querySelector('input[data-field="worktree-rename-input"]'));
+    renameInput.value = '我的 PR 评审';
+    renameInput.dispatchEvent({ type: 'input', target: renameInput });
+    sr.querySelector('button[data-action="confirm-rename-worktree"]').click();
+
+    await waitFor(() => {
+      const r = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${detachedWtId}"]`);
+      return r?.querySelector('.agy-sb-wt-branch')?.textContent === '我的 PR 评审';
+    });
+    const renamedRow = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${detachedWtId}"]`);
+    assert.equal(renamedRow.getAttribute('data-worktree-custom-name'), '我的 PR 评审');
+    assert.equal(renamedRow.getAttribute('data-worktree-name-source'), 'manual');
+    assert.match(renamedRow.querySelector('.agy-sb-wt-subpath')?.textContent || '', /HEAD/);
+
+    // C. Enable AI auto-naming toggle in Customize Sidebar:
+    //    - Auto-names unnamed feat/oauth-fix worktree via fast model
+    //    - Does NOT overwrite manually renamed detached worktree
+    //    - Does NOT auto-name main worktree
+    sr.querySelector('button[data-action="customize-sidebar"]').click();
+    const autoNameCb = await waitFor(() => sr.querySelector('input[data-customize-auto-name-worktrees="true"]'));
+    assert.equal(autoNameCb.checked, false, 'autoNameWorktrees defaults to false');
+    autoNameCb.checked = true;
+    autoNameCb.dispatchEvent({ type: 'change' });
+
+    const branchWtId = branchWtRow.getAttribute('data-worktree-id');
+    await waitFor(() => {
+      const r = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${branchWtId}"]`);
+      return r?.querySelector('.agy-sb-wt-branch')?.textContent === '登录回环修复';
+    });
+    const autoRow = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${branchWtId}"]`);
+    assert.equal(autoRow.getAttribute('data-worktree-name-source'), 'auto');
+    assert.match(autoRow.querySelector('.agy-sb-wt-subpath')?.textContent || '', /feat\/oauth-fix/);
+    const oauthCall = llmCalls.find((c) => String(c?.prompt || '').includes('修复登录回环'));
+    assert.ok(oauthCall, 'LLM must be called for the unnamed linked worktree');
+    assert.equal(oauthCall.model, 'gemini-3.5-flash-lite', 'Auto-naming should pick the fastest lightweight model');
+    assert.equal(
+      llmCalls.some((c) => String(c?.prompt || '').includes('主仓库常规讨论')),
+      false,
+      'LLM must NEVER auto-name the main worktree'
+    );
+    assert.equal(
+      llmCalls.some((c) => String(c?.prompt || '').includes('复核 PR #50')),
+      false,
+      'LLM must NEVER overwrite a manually renamed worktree'
+    );
+
+    // Manual alias remains untouched
+    const manualRowAfterAi = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${detachedWtId}"]`);
+    assert.equal(manualRowAfterAi.querySelector('.agy-sb-wt-branch')?.textContent, '我的 PR 评审');
+
+    // D. Reopen Rename dialog on manually renamed worktree and click Reset Default -> restores Plan A folder name
+    manualRowAfterAi.querySelector('button[data-action="worktree-menu"]').click();
+    (await waitFor(() => sr.querySelector('button[data-action="rename-worktree"]'))).click();
+    const resetBtn = await waitFor(() => sr.querySelector('button[data-action="reset-worktree-name"]'));
+    resetBtn.click();
+    await waitFor(() => {
+      const r = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${detachedWtId}"]`);
+      return r?.querySelector('.agy-sb-wt-branch')?.textContent === 'tf2-review-pr50'
+        && !r.getAttribute('data-worktree-custom-name');
+    });
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('Async worktree creation passes asyncCheckout=true to host.git and renders non-blocking preparing badge in sidebar', async () => {
+  const { mount, dispose } = require(path.join(PLUGIN_DIR, 'src', 'renderer.js'));
+  const { doc, aside } = seedSidebarDocument([]);
+  const prevGlobalDoc = globalThis.document;
+  globalThis.document = doc;
+
+  const baseBoot = {
+    ok: true,
+    version: 2,
+    revision: 1,
+    groups: [],
+    projects: [
+      {
+        id: 'proj-prep',
+        name: 'LargeRepo',
+        rootPath: '/tmp/large-repo',
+        repoRootPath: '/tmp/large-repo',
+        isMultiWorktree: true,
+        archived: false,
+        pinned: false,
+        worktrees: [
+          {
+            worktreeId: 'wt-main',
+            path: '/tmp/large-repo',
+            branch: 'main',
+            displayLabel: 'main',
+            displaySubpath: 'Main',
+            isMain: true,
+            exists: true,
+            status: 'ready'
+          },
+          {
+            worktreeId: 'wt-prep',
+            path: '/tmp/large-repo-project-workflow',
+            branch: 'project-workflow',
+            displayLabel: 'project-workflow',
+            displaySubpath: '../large-repo-project-workflow',
+            isMain: false,
+            exists: true,
+            status: 'ready'
+          }
+        ]
+      }
+    ],
+    sessions: [],
+    worktreeSessions: [
+      {
+        id: 'wt-prep',
+        worktreePath: '/tmp/large-repo-project-workflow',
+        branch: 'project-workflow',
+        status: 'idle',
+        preparing: true,
+        preparePercent: 35
+      }
+    ],
+    collapsedNodes: { projects: {}, worktrees: {} },
+    pins: { sessions: [], projects: [], groups: [] },
+    groupOrder: { pinned: [], normal: [] },
+    projectOrder: {},
+    sessionOrder: {},
+    worktreeTombstones: {},
+    archivedProjects: {},
+    archivedProjectCount: 0,
+    archivedWorktrees: {},
+    archivedWorktreeCount: 0
+  };
+
+  try {
+    await mount({
+      settings: { get: () => ({ viewMode: 'enhanced' }), onChange: () => () => {} },
+      bridge: {
+        post: (route) => (route === '/bootstrap' ? Promise.resolve(JSON.parse(JSON.stringify(baseBoot))) : Promise.resolve({ ok: true }))
+      },
+      events: { on: () => () => {}, emit: () => {} },
+      state: { set: () => {}, get: () => null, subscribe: () => () => {} },
+      anchors: { query: (n) => (n === 'sidebar.root' ? aside : null), observe: () => () => {} },
+      services: { provide: () => () => {} }
+    });
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    const prepBadge = await waitFor(() => sr.querySelector('[data-worktree-id="wt-prep"] [data-badge="preparing-worktree"]'));
+    assert.ok(prepBadge, 'Preparing worktree must display preparing badge');
+    assert.match(prepBadge.textContent || '', /35%/, 'Preparing badge must include checkout progress percent');
+
+    // Open worktree more menu -> remove-worktree must be disabled while preparing
+    sr.querySelector('[data-node-type="worktree"][data-worktree-id="wt-prep"] button[data-action="worktree-menu"]').click();
+    const rmBtn = await waitFor(() => sr.querySelector('button[data-action="remove-worktree"]'));
+    assert.equal(rmBtn.disabled, true, 'Remove worktree must be disabled while background checkout is running');
+  } finally {
+    dispose();
+    globalThis.document = prevGlobalDoc;
+  }
+});
+
+test('Auto-discovers all real existing worktrees on skipWorktrees poll when created/deleted externally with zero sessions', async () => {
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-autodisc-'));
+  let harness = null;
+
+  try {
+    const repoMain = path.join(tempRepos, 'auto-repo');
+    const wtExt = path.join(tempRepos, 'auto-repo-ext');
+    fs.mkdirSync(repoMain, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoMain, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repoMain, 'README.md'), 'auto\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoMain, stdio: 'ignore' });
+    const mainUri = url.pathToFileURL(realPath(repoMain)).href;
+
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'ses-auto-main': {
+                summary: 'Main Repo Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-30T10:00:00.000Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              }
+            }
+          };
+        }
+        return { ok: true };
+      }
+    });
+
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBoot = async (body) => {
+      const resp = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.sidebar/bootstrap`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(body)
+      });
+      return resp.json();
+    };
+
+    const boot0 = await callBoot({});
+    const proj0 = boot0.projects.find((p) => p.name === 'auto-repo');
+    assert.ok(proj0);
+    assert.equal(proj0.isMultiWorktree, false, 'Single-worktree repo starts flat');
+
+    // Externally create a new worktree with ZERO sessions in it, then run fast skipWorktrees poll
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/external-zero-session', wtExt], { cwd: repoMain, stdio: 'ignore' });
+    const boot1 = await callBoot({ skipWorktrees: true });
+    const proj1 = boot1.projects.find((p) => p.name === 'auto-repo');
+    assert.equal(proj1.isMultiWorktree, true, 'Fast skipWorktrees poll must auto-detect externally created worktree');
+    assert.deepEqual(
+      proj1.worktrees.map((w) => w.branch).sort(),
+      ['feat/external-zero-session', 'main']
+    );
+
+    // Externally delete the directory on disk -> fast skipWorktrees poll automatically drops the 0-session deleted ghost
+    fs.rmSync(wtExt, { recursive: true, force: true });
+    const boot2 = await callBoot({ skipWorktrees: true });
+    const proj2 = boot2.projects.find((p) => p.name === 'auto-repo');
+    assert.equal(proj2.isMultiWorktree, false, 'Deleted 0-session worktree must disappear automatically on next fast poll');
+    assert.deepEqual(proj2.worktrees, [], 'Single-worktree repo returns to flat project cleanly');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

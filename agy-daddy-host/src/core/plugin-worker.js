@@ -1134,7 +1134,7 @@ if (require.main === module) {
             resolveApprovalIpcTimeoutMs(params?.approvalTimeoutMs)
           ),
           listWorktrees: (params = {}) => callParent('git:listWorktrees', params || {}),
-          createWorktree: (params = {}) => callParent('git:createWorktree', params || {}),
+          createWorktree: (params = {}) => callParent('git:createWorktree', params || {}, 185_000),
           removeWorktree: (params = {}) => callParent(
             'git:removeWorktree',
             params || {},

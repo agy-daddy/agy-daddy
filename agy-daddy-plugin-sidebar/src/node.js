@@ -210,6 +210,121 @@ function resolveModelFromCatalog(catalog, { explicitModelId = '', modelLabel = '
   return picked?.model || '';
 }
 
+const DEFAULT_AUTO_NAME_FALLBACK_MODELS = Object.freeze([
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-4-argon'
+]);
+const AUTO_NAME_RPC_TIMEOUT_MS = 12_000;
+const AUTO_NAME_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
+const AUTO_NAME_MAX_CONCURRENT = 2;
+
+function selectFastAutoNameModels(catalog) {
+  const entries = Array.isArray(catalog?.entries) ? catalog.entries : [];
+  const scored = [];
+  const seen = new Set();
+  for (const e of entries) {
+    const modelId = String(e?.model || e?.modelId || '').trim();
+    if (!modelId || e?.disabled || seen.has(modelId)) continue;
+    seen.add(modelId);
+    const lower = `${modelId} ${e?.label || ''} ${e?.displayName || ''}`.toLowerCase();
+    let score = 10;
+    if (/flash[-_ ]?lite|lite/i.test(lower)) score += 100;
+    else if (/flash/i.test(lower)) score += 85;
+    else if (/argon/i.test(lower)) score += 70;
+    else if (/carbon/i.test(lower)) score += 60;
+    else if (/mini|haiku/i.test(lower)) score += 50;
+    else if (/hydrogen|pro/i.test(lower)) score += 30;
+    scored.push({ model: modelId, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.model.localeCompare(b.model));
+  if (scored.length > 0) {
+    return scored.map((s) => s.model);
+  }
+  return [...DEFAULT_AUTO_NAME_FALLBACK_MODELS];
+}
+
+function buildWorktreeAutoNameSignature(wt, wtSessions = []) {
+  const parts = [
+    String(wt?.worktreeId || '').trim(),
+    String(wt?.branch || '').trim(),
+    ...(Array.isArray(wtSessions) ? wtSessions : [])
+      .slice(0, 5)
+      .map((s) => {
+        const cid = String(s?.cascadeId || '').trim();
+        const title = String(s?.title || s?.summary || '').trim().slice(0, 80);
+        const agent = String(s?.agentName || '').trim().slice(0, 40);
+        return `${cid}:${title}:${agent}`;
+      })
+  ];
+  return parts.join('|');
+}
+
+function buildWorktreeAutoNamePrompt({ wt, wtSessions = [], locale = 'zh-CN' } = {}) {
+  const isEn = normalizeLocaleTag(locale) === 'en';
+  const branchInfo = wt?.detached
+    ? `detached @ ${wt?.headShort || 'HEAD'}`
+    : (wt?.branch || path.basename(String(wt?.path || '')) || '');
+  const lines = (Array.isArray(wtSessions) ? wtSessions : [])
+    .slice(0, 5)
+    .map((s, idx) => {
+      const title = String(s?.title || '').trim();
+      const summary = String(s?.summary || '').trim();
+      const agent = String(s?.agentName || '').trim();
+      const text = [title, summary && summary !== title ? summary : '', agent ? `(agent: ${agent})` : '']
+        .filter(Boolean)
+        .join(' — ')
+        .slice(0, 140);
+      return `${idx + 1}. ${text}`;
+    })
+    .filter(Boolean);
+
+  if (isEn) {
+    return [
+      'Generate ONE concise sidebar display name (2 to 4 words, max 28 characters) summarizing the purpose of this Git worktree based on its conversations.',
+      'Rules: output ONLY the plain name. No quotes, no markdown, no bullets, no prefixes like "Name:", no trailing punctuation.',
+      branchInfo ? `Branch/Folder: ${branchInfo}` : '',
+      'Conversations:',
+      ...lines
+    ].filter(Boolean).join('\n');
+  }
+  return [
+    '请根据下面这个 Git 工作树中的对话内容，生成一个极简的中文侧边栏显示名称（4 到 10 个汉字，不超过 16 字），概括该工作树正在做的核心任务。',
+    '要求：只输出名称本身，不要引号、不要 Markdown、不要项目符号、不要「名称：」等前缀、不要句末标点。',
+    branchInfo ? `分支/目录：${branchInfo}` : '',
+    '工作树内对话：',
+    ...lines
+  ].filter(Boolean).join('\n');
+}
+
+function cleanAutoWorktreeName(rawOutput) {
+  let text = String(rawOutput || '');
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, ' ');
+  text = text.replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-zA-Z0-9_-]*\n?|```/g, ' '));
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let candidate = lines[0] || '';
+  candidate = candidate
+    .replace(/^[-*•\d.)\s]+/, '')
+    .replace(/^(?:工作树名称|名称|标题|建议名称|Name|Title|Worktree(?:\s+Name)?)\s*[:：]\s*/i, '')
+    .replace(/[。！？!?.,;:：；]+$/g, '')
+    .replace(/^[`"'"“”‘’「」『』《》【】\[\]()]+/, '')
+    .replace(/[`"'"“”‘’「」『』《》【】\[\]()]+$/, '')
+    .replace(/[。！？!?.,;:：；]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!candidate || candidate.length < 2) return '';
+  if (/^(?:sorry|cannot|unable|i\s+cannot|抱歉|无法|不能|未知|null|undefined|none|n\/a)$/i.test(candidate)) {
+    return '';
+  }
+  if (candidate.length > 32) {
+    candidate = candidate.slice(0, 32).trim();
+  }
+  return candidate;
+}
+
 let activeRuntime = null;
 
 function isTestMode() {
@@ -270,6 +385,22 @@ function resolveWorkspaceOrg(host) {
     }
   }
   return require(path.resolve(__dirname, '..', '..', 'agy-daddy-host', 'src', 'core', 'workspace-org'));
+}
+
+function sanitizeGitProgressText(rawText) {
+  const raw = String(rawText || '');
+  const collapsedLines = raw
+    .split('\n')
+    .map((line) => {
+      const segs = line.split('\r').map((s) => s.trim()).filter(Boolean);
+      return segs.length > 0 ? segs[segs.length - 1] : '';
+    })
+    .filter(Boolean);
+  const nonProgress = collapsedLines.filter(
+    (line) => !/^(?:Updating files:|Preparing worktree\b|Checking out files:|Filtering content:)/i.test(line)
+  );
+  if (nonProgress.length > 0) return nonProgress.join('\n');
+  return collapsedLines.slice(-1)[0] || raw.trim();
 }
 
 function validateSafeGitArg(raw, errorCode = 'INVALID_GIT_ARG') {
@@ -1065,6 +1196,7 @@ function normalizeSessionSummary(cascadeId, raw) {
     trajectoryType,
     source,
     isCli: Boolean(item.isCli || /(?:^|_)CLI$/i.test(String(source || '')) || String(item.nativeProjectId || item.projectId || '').trim().toLowerCase() === 'default-cli-project'),
+    killed: Boolean(item.killed),
     tags,
     isSideQuestion,
     isSubagent: Boolean(item.isSubagent || parentConversationId || isSideQuestion)
@@ -1089,7 +1221,16 @@ async function activate(host) {
   let hasLoadedRpcSessions = false;
   let lastRpcIncludeArchived = false;
   let lastRpcIncludeCli = null;
+  let lastRpcIncludeWorktreeSwarm = null;
   let lastSettingIncludeCli = Boolean(host?.settings?.get?.()?.includeCliSessions);
+  let lastSettingShowWorktreeSwarm = host?.settings?.get?.()?.showWorktreeSwarmWorkers !== false;
+  let lastSettingAutoNameWorktrees = Boolean(host?.settings?.get?.()?.autoNameWorktrees);
+  let lastEffectiveAutoNameWorktrees = lastSettingAutoNameWorktrees;
+  const autoNameInFlight = new Set();
+  const autoNameQueue = new Map(); // worktreeId -> { wt, wtSessions, sig }
+  const autoNameCooldownUntil = new Map();
+  let autoNameActiveCount = 0;
+  let autoNameDisposed = false;
   let lastBootstrapCliTrustedSignature = null;
   const readCliTrustedFilterLists = (vals) => ({
     allowlist: parsePathFilterList(vals?.cliTrustedProjectsAllowlist),
@@ -1114,6 +1255,12 @@ async function activate(host) {
   const recentlyCreatedSessions = new Map(); // cascadeId -> { createdAtMs, session }
   const disposers = [];
   disposers.push(() => bgWorktreeProbeAt.clear());
+  disposers.push(() => {
+    autoNameDisposed = true;
+    autoNameInFlight.clear();
+    autoNameQueue.clear();
+    autoNameCooldownUntil.clear();
+  });
   let latestWorktreeSessionsSnapshot = null;
   let syncingExposureFromHost = false;
   let syncingExposureToHost = false;
@@ -1391,18 +1538,10 @@ async function activate(host) {
 
   let modelCatalogCache = { fetchedAt: 0, catalog: null };
 
-  /** @param {{ explicitModelId?: string; modelLabel?: string; sessionLocale?: string }} [opts] */
-  async function resolveRequestedModel({
-    explicitModelId = '',
-    modelLabel = '',
-    sessionLocale = DEFAULT_METADATA.locale
-  } = {}) {
-    const explicit = String(explicitModelId || '').trim();
-    const label = String(modelLabel || '').trim();
+  async function getCachedModelCatalog(sessionLocale = DEFAULT_METADATA.locale) {
     if (!host?.rpc || typeof host.rpc.call !== 'function') {
-      return explicit;
+      return { entries: [], defaultAgentModelId: '', defaultOverrideModel: '' };
     }
-
     let catalog = (
       modelCatalogCache.catalog
       && (Date.now() - modelCatalogCache.fetchedAt) < MODEL_CATALOG_CACHE_TTL_MS
@@ -1429,11 +1568,144 @@ async function activate(host) {
         modelCatalogCache = { fetchedAt: Date.now(), catalog };
       }
     }
+    return catalog || { entries: [], defaultAgentModelId: '', defaultOverrideModel: '' };
+  }
 
+  /** @param {{ explicitModelId?: string; modelLabel?: string; sessionLocale?: string }} [opts] */
+  async function resolveRequestedModel({
+    explicitModelId = '',
+    modelLabel = '',
+    sessionLocale = DEFAULT_METADATA.locale
+  } = {}) {
+    const explicit = String(explicitModelId || '').trim();
+    const label = String(modelLabel || '').trim();
+    if (!host?.rpc || typeof host.rpc.call !== 'function') {
+      return explicit;
+    }
+
+    const catalog = await getCachedModelCatalog(sessionLocale);
     return resolveModelFromCatalog(catalog, {
       explicitModelId: explicit,
       modelLabel: label
     });
+  }
+
+  async function runWorktreeAutoNameJob(wt, wtSessions, sig) {
+    if (autoNameDisposed || !host?.rpc || typeof host.rpc.call !== 'function') return;
+    const wtId = wt.worktreeId;
+    if (autoNameInFlight.has(wtId)) return;
+    autoNameInFlight.add(wtId);
+    autoNameActiveCount += 1;
+    try {
+      const locale = resolveNodeLocale({}, host);
+      const catalog = await getCachedModelCatalog(locale);
+      const candidateModels = selectFastAutoNameModels(catalog).slice(0, 2);
+      const prompt = buildWorktreeAutoNamePrompt({ wt, wtSessions, locale });
+      let generated = '';
+      for (const modelEnum of candidateModels) {
+        if (autoNameDisposed) return;
+        try {
+          const resp = await host.rpc.call(
+            'GetModelResponse',
+            { prompt, model: modelEnum },
+            { timeoutMs: AUTO_NAME_RPC_TIMEOUT_MS, retryOnTimeout: false }
+          );
+          const rawText = resp?.response ?? resp?.text ?? '';
+          const cleaned = cleanAutoWorktreeName(rawText);
+          if (cleaned) {
+            generated = cleaned;
+            break;
+          }
+        } catch {
+          // Try next candidate model
+        }
+      }
+      if (autoNameDisposed) return;
+      if (!generated) {
+        autoNameCooldownUntil.set(wtId, Date.now() + AUTO_NAME_FAILURE_COOLDOWN_MS);
+        return;
+      }
+      const res = sessionOrgCore.renameWorktree(wtId, {
+        name: generated,
+        source: 'auto',
+        signature: sig
+      });
+      if (res?.ok && !res.skipped) {
+        autoNameCooldownUntil.delete(wtId);
+        try {
+          host?.events?.emit?.('sidebar:org-updated@1', {
+            revision: res.revision,
+            reason: 'worktree-auto-named',
+            worktreeId: wtId
+          });
+        } catch {}
+      }
+    } finally {
+      autoNameInFlight.delete(wtId);
+      autoNameActiveCount = Math.max(0, autoNameActiveCount - 1);
+      drainWorktreeAutoNameQueue();
+    }
+  }
+
+  function drainWorktreeAutoNameQueue() {
+    if (autoNameDisposed || !lastEffectiveAutoNameWorktrees) {
+      autoNameQueue.clear();
+      return;
+    }
+    while (autoNameActiveCount < AUTO_NAME_MAX_CONCURRENT && autoNameQueue.size > 0) {
+      const nextEntry = autoNameQueue.entries().next().value;
+      if (!nextEntry) break;
+      const [wtId, job] = nextEntry;
+      autoNameQueue.delete(wtId);
+      if (autoNameInFlight.has(wtId)) continue;
+      void runWorktreeAutoNameJob(job.wt, job.wtSessions, job.sig).catch(() => {});
+    }
+  }
+
+  function maybeScheduleWorktreeAutoNaming(enriched, { force = false, enabled = null } = {}) {
+    if (autoNameDisposed) return;
+    const isEnabled = typeof enabled === 'boolean' ? enabled : lastEffectiveAutoNameWorktrees;
+    lastEffectiveAutoNameWorktrees = Boolean(isEnabled);
+    if (!isEnabled) {
+      autoNameQueue.clear();
+      return;
+    }
+    if (!host?.rpc || typeof host.rpc.call !== 'function') return;
+    const projects = Array.isArray(enriched?.projects) ? enriched.projects : [];
+    const sessions = Array.isArray(enriched?.sessions) ? enriched.sessions : [];
+    if (projects.length === 0 || sessions.length === 0) return;
+
+    const nowMs = Date.now();
+    const sessionsByWtId = new Map();
+    for (const s of sessions) {
+      if (!s || s.archived || !s.worktreeId) continue;
+      const title = String(s.title || s.summary || '').trim();
+      const agent = String(s.agentName || '').trim();
+      const hasMeaningful = Boolean((title && !isPlaceholderSessionTitle(title, s.cascadeId)) || agent);
+      if (!hasMeaningful) continue;
+      if (!sessionsByWtId.has(s.worktreeId)) sessionsByWtId.set(s.worktreeId, []);
+      sessionsByWtId.get(s.worktreeId).push(s);
+    }
+
+    for (const proj of projects) {
+      if (!proj || proj.archived || !Array.isArray(proj.worktrees)) continue;
+      for (const wt of proj.worktrees) {
+        if (!wt || !wt.worktreeId || wt.isMain || wt.bare || wt.archived || wt.exists === false || wt.status === 'missing') {
+          continue;
+        }
+        if (wt.customNameSource === 'manual') continue;
+        const wtSessions = sessionsByWtId.get(wt.worktreeId);
+        if (!wtSessions || wtSessions.length === 0) continue;
+        const sig = buildWorktreeAutoNameSignature(wt, wtSessions);
+        if (!force && wt.customName && wt.customNameSource === 'auto' && wt.customNameSignature === sig) {
+          continue;
+        }
+        if (autoNameInFlight.has(wt.worktreeId)) continue;
+        if (!force && (autoNameCooldownUntil.get(wt.worktreeId) || 0) > nowMs) continue;
+        autoNameQueue.set(wt.worktreeId, { wt, wtSessions, sig });
+      }
+    }
+    drainWorktreeAutoNameQueue();
   }
 
   function isConversationNotFoundError(msg) {
@@ -1579,6 +1851,7 @@ async function activate(host) {
       trajectoryType,
       source,
       isCli: Boolean(traj?.isCli || /(?:^|_)CLI$/i.test(String(source || '')) || String(nativeProjectId || '').trim().toLowerCase() === 'default-cli-project'),
+      killed: Boolean(traj?.killed),
       tags,
       isSideQuestion,
       isSubagent: Boolean(traj?.isSubagent || parentConversationId || isSideQuestion),
@@ -1592,7 +1865,11 @@ async function activate(host) {
     };
   }
 
-  async function fetchRpcSessions({ includeArchived = false, includeCliSessions = false } = {}) {
+  async function fetchRpcSessions({
+    includeArchived = false,
+    includeCliSessions = false,
+    includeWorktreeSwarmWorkers = false
+  } = {}) {
     if (!host?.rpc || typeof host.rpc.call !== 'function') {
       return { rpcAvailable: false, sessions: [] };
     }
@@ -1649,15 +1926,29 @@ async function activate(host) {
             baseSessions.push(traj);
           }
         }
+        if (includeWorktreeSwarmWorkers) {
+          const isCandidate = typeof workspaceOrg.isSwarmWorkerCandidate === 'function'
+            ? workspaceOrg.isSwarmWorkerCandidate
+            : (t) => Boolean(t && !t.isSideQuestion && !t.isCli && t.parentConversationId && t.agentName && !(t.killed && !t.isRunning));
+          for (const traj of trajSessions) {
+            if (!traj?.cascadeId || seenIds.has(traj.cascadeId)) continue;
+            if (!isCandidate(traj)) continue;
+            seenIds.add(traj.cascadeId);
+            baseSessions.push(traj);
+          }
+        }
       } else {
         baseSessions = trajSessions;
       }
 
       let activityDirty = false;
+      const isSwarmCandidate = typeof workspaceOrg.isSwarmWorkerCandidate === 'function'
+        ? workspaceOrg.isSwarmWorkerCandidate
+        : (t) => Boolean(t && !t.isSideQuestion && !t.isCli && t.parentConversationId && t.agentName && !(t.killed && !t.isRunning));
       const sessions = baseSessions
         .filter((s) => Boolean(s.cascadeId))
         .map((s) => {
-          if (s.isSideQuestion || s.isSubagent) {
+          if (s.isSideQuestion || (s.isSubagent && !(includeWorktreeSwarmWorkers && isSwarmCandidate(s)))) {
             return {
               ...s,
               unread: false
@@ -1771,6 +2062,7 @@ async function activate(host) {
       hasLoadedRpcSessions = true;
       lastRpcIncludeArchived = Boolean(includeArchived);
       lastRpcIncludeCli = Boolean(includeCliSessions);
+      lastRpcIncludeWorktreeSwarm = Boolean(includeWorktreeSwarmWorkers);
       return { rpcAvailable: true, sessions, sideQuestions };
     } catch {
       return { rpcAvailable: false, sessions: [], sideQuestions: [] };
@@ -1881,6 +2173,12 @@ async function activate(host) {
     const includeCliSessions = typeof body.includeCliSessions === 'boolean'
       ? body.includeCliSessions
       : Boolean(host?.settings?.get?.()?.includeCliSessions);
+    const showWorktreeSwarmWorkers = typeof body.showWorktreeSwarmWorkers === 'boolean'
+      ? body.showWorktreeSwarmWorkers
+      : (host?.settings?.get?.()?.showWorktreeSwarmWorkers !== false);
+    const autoNameWorktrees = typeof body.autoNameWorktrees === 'boolean'
+      ? body.autoNameWorktrees
+      : Boolean(host?.settings?.get?.()?.autoNameWorktrees);
     const includeCliTrustedProjects = typeof body.includeCliTrustedProjects === 'boolean'
       ? body.includeCliTrustedProjects
       : Boolean(host?.settings?.get?.()?.includeCliTrustedProjects);
@@ -1907,6 +2205,7 @@ async function activate(host) {
       && hasLoadedRpcSessions
       && (!includeArchived || lastRpcIncludeArchived)
       && (lastRpcIncludeCli === includeCliSessions)
+      && (lastRpcIncludeWorktreeSwarm === showWorktreeSwarmWorkers)
       && (lastBootstrapCliTrustedSignature === cliTrustedSignature);
 
     if (orgOnly) {
@@ -1915,7 +2214,11 @@ async function activate(host) {
 
     const rpcRes = orgOnly
       ? { rpcAvailable: true, sessions: latestSessions }
-      : await fetchRpcSessions({ includeArchived, includeCliSessions });
+      : await fetchRpcSessions({
+          includeArchived,
+          includeCliSessions,
+          includeWorktreeSwarmWorkers: showWorktreeSwarmWorkers
+        });
     if (!orgOnly) {
       externalOrgDirty = false;
     }
@@ -1924,9 +2227,20 @@ async function activate(host) {
       ? readCliTrustedProjects({ workspaceOrg, ...cliTrustedFilterLists })
       : [];
     if (!orgOnly && !skipWorktrees) {
+      if (rpcRes.rpcAvailable) {
+        try {
+          await refreshNativeProjectCatalogFromRpc();
+        } catch {}
+      }
       const seedRoots = [];
       for (const p of (persisted.projects || [])) {
         if (p.rootPath) seedRoots.push(p.rootPath);
+      }
+      for (const entry of nativeProjectByPathKey.values()) {
+        if (entry?.folderUri) seedRoots.push(entry.folderUri);
+      }
+      for (const entry of nativeEnvironmentByPathKey.values()) {
+        if (entry?.folderUri) seedRoots.push(entry.folderUri);
       }
       for (const cliRoot of cliTrustedRoots) {
         if (cliRoot) seedRoots.push(cliRoot);
@@ -1944,6 +2258,7 @@ async function activate(host) {
       if (typeof sessionOrgCore.getKnownDbWorkspaceRoots === 'function') {
         for (const dbRoot of sessionOrgCore.getKnownDbWorkspaceRoots({
           includeCliSessions,
+          includeWorktreeSwarmWorkers: showWorktreeSwarmWorkers,
           cliAllowlist: cliTrustedFilterLists.allowlist,
           cliBlocklist: cliTrustedFilterLists.blocklist
         })) {
@@ -1955,6 +2270,9 @@ async function activate(host) {
         refresh: refreshWorktrees,
         softTimeoutMs: refreshWorktrees ? 1500 : 800
       }).catch(() => {});
+      if (!refreshWorktrees && typeof worktreeDiscovery.refreshChangedRepos === 'function') {
+        await worktreeDiscovery.refreshChangedRepos({ softTimeoutMs: 400 }).catch(() => {});
+      }
     } else if (!orgOnly && skipWorktrees && typeof worktreeDiscovery?.getCachedSnapshot === 'function') {
       // Non-blocking on-demand probe for brand-new/externally-created worktree paths not yet in cache
       const nowMs = Date.now();
@@ -1971,6 +2289,9 @@ async function activate(host) {
         bgWorktreeProbeAt.set(norm, nowMs);
         unknownRoots.push(norm);
       };
+      for (const p of (persisted.projects || [])) {
+        if (p.rootPath) maybeQueueUnknown(p.rootPath);
+      }
       for (const s of rpcRes.sessions) {
         if (!isCliSessionAllowed(s, compiledCliFilterRules)) continue;
         if (s.workspaceUri) maybeQueueUnknown(s.workspaceUri);
@@ -1987,6 +2308,10 @@ async function activate(host) {
           softTimeoutMs: 600
         }).catch(() => {});
       }
+      // Zero-cost fs topology drift check on all cached repos: auto-detects externally added/removed/switched worktrees
+      if (typeof worktreeDiscovery.refreshChangedRepos === 'function') {
+        await worktreeDiscovery.refreshChangedRepos({ softTimeoutMs: 400 }).catch(() => {});
+      }
     }
 
     const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions, {
@@ -1998,6 +2323,7 @@ async function activate(host) {
       allowedRoots,
       includeArchived,
       includeCliSessions,
+      includeWorktreeSwarmWorkers: showWorktreeSwarmWorkers,
       includeCliTrustedProjects,
       cliTrustedRoots,
       cliAllowlist: cliTrustedFilterLists.allowlist,
@@ -2024,6 +2350,7 @@ async function activate(host) {
           allowedRoots,
           includeArchived,
           includeCliSessions,
+          includeWorktreeSwarmWorkers: showWorktreeSwarmWorkers,
           includeCliTrustedProjects,
           cliTrustedRoots,
           cliAllowlist: cliTrustedFilterLists.allowlist,
@@ -2064,6 +2391,7 @@ async function activate(host) {
           allowedRoots,
           includeArchived,
           includeCliSessions,
+          includeWorktreeSwarmWorkers: showWorktreeSwarmWorkers,
           includeCliTrustedProjects,
           cliTrustedRoots,
           cliAllowlist: cliTrustedFilterLists.allowlist,
@@ -2103,6 +2431,10 @@ async function activate(host) {
     latestEnrichedSessions = Array.isArray(enriched.sessions) ? enriched.sessions : [];
     latestEnrichedProjects = Array.isArray(enriched.projects) ? enriched.projects : [];
 
+    if (!orgOnly && rpcRes.rpcAvailable) {
+      maybeScheduleWorktreeAutoNaming(enriched, { enabled: autoNameWorktrees });
+    }
+
     if (!body.skipAutoArchive && !orgOnly && !skipWorktrees && !isTestMode()) {
       const aaCfg = normalizeAutoArchiveSettings(host?.settings?.get?.());
       if (aaCfg.enabled && (Date.now() - lastAutoArchiveRunAt) >= AUTO_ARCHIVE_BOOTSTRAP_THROTTLE_MS) {
@@ -2125,6 +2457,7 @@ async function activate(host) {
       projectOrder: enriched.projectOrder,
       sessionOrder: enriched.sessionOrder,
       worktreeTombstones: enriched.worktreeTombstones,
+      worktreeNames: enriched.worktreeNames || {},
       archivedCount: enriched.archivedCount,
       archivedProjects: enriched.archivedProjects || {},
       archivedProjectCount: enriched.archivedProjectCount || 0,
@@ -2134,6 +2467,10 @@ async function activate(host) {
       defaultSessionPath: enriched.defaultSessionPath,
       defaultWorktreeRoot: resolveDefaultWorktreeRoot(),
       includeCliSessions,
+      showWorktreeSwarmWorkers,
+      autoNameWorktrees,
+      autoNamePending: autoNameInFlight.size > 0 || autoNameQueue.size > 0,
+      worktreeDiscoveryPending: Boolean(typeof worktreeDiscovery?.hasPendingProbes === 'function' && worktreeDiscovery.hasPendingProbes()),
       includeCliTrustedProjects,
       worktreeSessions: Array.isArray(latestWorktreeSessionsSnapshot?.items) ? latestWorktreeSessionsSnapshot.items : [],
       worktreeExposure: latestWorktreeSessionsSnapshot?.exposure || normalizeWorktreeExposureSettings(host?.settings?.get?.() || {}),
@@ -2161,9 +2498,14 @@ async function activate(host) {
           continue;
         }
         const s = byId.get(sid);
-        const rawWs = s?.workspaceUri || s?.workspaces?.[0]?.workspaceFolderAbsoluteUri || '';
-        if (rawWs && knownWts.length > 0) {
-          const hit = workspaceOrg.matchWorktreeByLongestPrefix(rawWs, knownWts);
+        const candidates = [
+          s?.workspaceUri,
+          ...(Array.isArray(s?.workspaces) ? s.workspaces.map((w) => w?.workspaceFolderAbsoluteUri || w?.workspaceUri) : [])
+        ].filter(Boolean);
+        if (candidates.length > 0 && knownWts.length > 0) {
+          const hit = typeof workspaceOrg.matchPreferredWorktreeForSession === 'function'
+            ? workspaceOrg.matchPreferredWorktreeForSession(candidates, knownWts)
+            : workspaceOrg.matchWorktreeByLongestPrefix(candidates[0], knownWts);
           if (hit?.worktreeId) {
             out[sid] = hit.worktreeId;
           }
@@ -2364,7 +2706,8 @@ async function activate(host) {
         if (key && !nativeProjectByPathKey.has(key)) {
           nativeProjectByPathKey.set(key, {
             projectId: pid,
-            projectName: String(item?.name || '').trim()
+            projectName: String(item?.name || '').trim(),
+            folderUri
           });
         }
       }
@@ -2374,7 +2717,8 @@ async function activate(host) {
           if (key && !nativeProjectByPathKey.has(key)) {
             nativeProjectByPathKey.set(key, {
               projectId: p.projectId,
-              projectName: p.projectName
+              projectName: p.projectName,
+              folderUri: uri
             });
           }
         }
@@ -2386,7 +2730,8 @@ async function activate(host) {
                 projectId: p.projectId,
                 projectName: p.projectName,
                 environmentId: env.id,
-                environmentName: env.name
+                environmentName: env.name,
+                folderUri: uri
               });
             }
           }
@@ -2953,6 +3298,28 @@ async function activate(host) {
     });
   }
 
+  function handleWorktreeRename(body = {}) {
+    if (!isPlainObject(body)) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_BODY' };
+    }
+    const worktreeId = String(body.worktreeId || body.id || '').trim();
+    if (!worktreeId) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_ID' };
+    }
+    const name = body.name === undefined || body.name === null ? '' : String(body.name);
+    const res = sessionOrgCore.renameWorktree(worktreeId, { name, source: 'manual' });
+    if (res?.ok) {
+      try {
+        host?.events?.emit?.('sidebar:org-updated@1', {
+          revision: res.revision,
+          reason: res.name ? 'worktree-renamed' : 'worktree-name-reset',
+          worktreeId
+        });
+      } catch {}
+    }
+    return res;
+  }
+
   async function handleTogglePin(body = {}) {
     if (body?.type === 'session' && body?.id) {
       const cid = String(body.id).trim();
@@ -3275,7 +3642,7 @@ async function activate(host) {
         };
       } catch (err) {
         const code = String(err?.code || '');
-        const msg = String(err?.message || '');
+        const msg = sanitizeGitProgressText(err?.message || '');
         const isUnsupported = code === 'RPC_METHOD_NOT_ALLOWED'
           || /not allowed|unimplemented|not found|unsupported/i.test(msg);
         if (!isUnsupported && !String(body.path || '').trim()) {
@@ -3365,6 +3732,7 @@ async function activate(host) {
             worktreePath: targetPath,
             ...(cleanBranch ? { branch: cleanBranch } : {}),
             createBranch: createBranchFlag,
+            asyncCheckout: body.asyncCheckout !== false,
             ...(body.startPoint ? { startPoint: String(body.startPoint).trim() } : {}),
             ...(body.detach ? { detach: true } : {})
           });
@@ -3378,12 +3746,13 @@ async function activate(host) {
           return {
             ...listed,
             action: 'add',
+            preparing: Boolean(wtRes?.preparing),
             targetPath: wtRes?.worktreePath || targetPath,
             branch: wtRes?.branch || cleanBranch,
             recoveryPointId: wtRes?.recoveryPointId || null
           };
         } catch (err) {
-          const detail = String(err?.message || '').trim();
+          const detail = sanitizeGitProgressText(err?.message || '');
           const alreadyExists = /already exists/i.test(detail);
           return {
             ok: false,
@@ -3469,10 +3838,12 @@ async function activate(host) {
       gitArgs = ['worktree', 'remove', targetPath];
     }
 
-    const mutRes = await runGitAsync(repoRoot, gitArgs);
+    const mutRes = await runGitAsync(repoRoot, gitArgs, action === 'add' ? 60_000 : GIT_MUTATE_TIMEOUT_MS);
     if (!mutRes.ok) {
-      const fallbackCode = action === 'remove' ? 'GIT_WORKTREE_REMOVE_FAILED' : 'GIT_WORKTREE_ADD_FAILED';
-      const detail = (mutRes.stderr || mutRes.stdout || '').trim();
+      const fallbackCode = mutRes.stderr === 'GIT_TIMEOUT'
+        ? 'GIT_TIMEOUT'
+        : (action === 'remove' ? 'GIT_WORKTREE_REMOVE_FAILED' : 'GIT_WORKTREE_ADD_FAILED');
+      const detail = sanitizeGitProgressText(mutRes.stderr || mutRes.stdout || '');
       return { ok: false, statusCode: 400, error: fallbackCode, ...(detail ? { detail } : {}) };
     }
     const listed = await worktreeDiscovery.listWorktrees({ root: repoRoot, refresh: true });
@@ -3912,6 +4283,33 @@ async function activate(host) {
           });
         } catch {}
       }
+      const nextShowWorktreeSwarm = effectiveSettings.showWorktreeSwarmWorkers !== false;
+      if (nextShowWorktreeSwarm !== lastSettingShowWorktreeSwarm) {
+        lastSettingShowWorktreeSwarm = nextShowWorktreeSwarm;
+        hasLoadedRpcSessions = false;
+        lastRpcIncludeWorktreeSwarm = null;
+        try {
+          host?.events?.emit?.('sidebar:org-updated@1', {
+            revision: Date.now(),
+            forceSessionSync: true,
+            reason: 'show-worktree-swarm-workers-changed'
+          });
+        } catch {}
+      }
+      const nextAutoNameWorktrees = Boolean(effectiveSettings.autoNameWorktrees);
+      if (nextAutoNameWorktrees !== lastSettingAutoNameWorktrees) {
+        lastSettingAutoNameWorktrees = nextAutoNameWorktrees;
+        lastEffectiveAutoNameWorktrees = nextAutoNameWorktrees;
+        if (nextAutoNameWorktrees) {
+          autoNameCooldownUntil.clear();
+          maybeScheduleWorktreeAutoNaming(
+            { projects: latestEnrichedProjects, sessions: latestEnrichedSessions },
+            { force: true, enabled: true }
+          );
+        } else {
+          autoNameQueue.clear();
+        }
+      }
       const nextCliTrustedSignature = makeCliTrustedSignature(
         effectiveSettings.includeCliTrustedProjects,
         readCliTrustedFilterLists(effectiveSettings)
@@ -4038,6 +4436,7 @@ async function activate(host) {
     }));
     disposers.push(bridgeAny.registerRoute('/org/project', (/** @type {any} */ body) => handleProjectMutate(body)));
     disposers.push(bridgeAny.registerRoute('/org/worktree/archive', (/** @type {any} */ body) => handleWorktreeArchive(body)));
+    disposers.push(bridgeAny.registerRoute('/org/worktree/rename', (/** @type {any} */ body) => handleWorktreeRename(body)));
     disposers.push(bridgeAny.registerRoute('/org/auto-archive/run', (/** @type {any} */ body) => runAutoArchiveSweep(isPlainObject(body) ? body : {})));
     disposers.push(bridgeAny.registerRoute('/project/remote/preflight', (/** @type {any} */ body) => remoteProvisioner.preflight(body || {})));
     disposers.push(bridgeAny.registerRoute('/project/remote/github-repos', (/** @type {any} */ body) => remoteProvisioner.listGithubRepos(body || {})));
@@ -4287,6 +4686,10 @@ module.exports = {
   resolveWorktreeTarget,
   extractModelCatalog,
   resolveModelFromCatalog,
+  selectFastAutoNameModels,
+  buildWorktreeAutoNameSignature,
+  buildWorktreeAutoNamePrompt,
+  cleanAutoWorktreeName,
   normalizeLocaleTag,
   tNode,
   getSessionLatestReplyMs,

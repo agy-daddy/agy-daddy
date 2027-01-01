@@ -260,6 +260,9 @@ function buildWorktreeAutoNameSignature(wt, wtSessions = []) {
   return parts.join('|');
 }
 
+/**
+ * @param {{ wt?: any, wtSessions?: any[], locale?: string }} [opts]
+ */
 function buildWorktreeAutoNamePrompt({ wt, wtSessions = [], locale = 'zh-CN' } = {}) {
   const isEn = normalizeLocaleTag(locale) === 'en';
   const branchInfo = wt?.detached
@@ -1538,6 +1541,7 @@ async function activate(host) {
 
   let modelCatalogCache = { fetchedAt: 0, catalog: null };
 
+  /** @param {string} [sessionLocale] */
   async function getCachedModelCatalog(sessionLocale = DEFAULT_METADATA.locale) {
     if (!host?.rpc || typeof host.rpc.call !== 'function') {
       return { entries: [], defaultAgentModelId: '', defaultOverrideModel: '' };
@@ -1605,6 +1609,7 @@ async function activate(host) {
       for (const modelEnum of candidateModels) {
         if (autoNameDisposed) return;
         try {
+          /** @type {any} */
           const resp = await host.rpc.call(
             'GetModelResponse',
             { prompt, model: modelEnum },
@@ -2577,9 +2582,9 @@ async function activate(host) {
 
   const NATIVE_PROJECT_CACHE_TTL_MS = 30000;
   let nativeProjectCacheUpdatedAt = 0;
-  /** @type {Map<string, { projectId: string, projectName: string }>} */
+  /** @type {Map<string, { projectId: string, projectName: string, folderUri?: string }>} */
   const nativeProjectByPathKey = new Map();
-  /** @type {Map<string, { projectId: string, projectName: string, environmentId: string, environmentName: string }>} */
+  /** @type {Map<string, { projectId: string, projectName: string, environmentId: string, environmentName: string, folderUri?: string }>} */
   const nativeEnvironmentByPathKey = new Map();
 
   function extractResourceFolderUris(rawResources) {

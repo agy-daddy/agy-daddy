@@ -442,6 +442,9 @@ class HostGitService {
     };
   }
 
+  /**
+   * @param {{ repoRoot?: string, worktreePath?: string, branch?: string | null, recoveryPointId?: string | null }} [opts]
+   */
   _startBackgroundWorktreeCheckout({ repoRoot, worktreePath, branch = null, recoveryPointId = null } = {}) {
     const key = canonicalKey(worktreePath);
     if (!key) return null;

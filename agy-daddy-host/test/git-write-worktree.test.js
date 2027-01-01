@@ -865,8 +865,8 @@ test('HostGitService: asyncCheckout creates worktree folder immediately via --no
       ]);
       assert.equal(finalEvt.action, 'prepare-done');
       assert.equal(gitSvc.getWorktreePrepareState(created.worktreePath), null);
-      assert.equal(fs.readFileSync(path.join(created.worktreePath, 'file-a.txt'), 'utf8'), 'alpha\n');
-      assert.equal(fs.readFileSync(path.join(created.worktreePath, 'file-b.txt'), 'utf8'), 'beta\n');
+      assert.equal(fs.readFileSync(path.join(created.worktreePath, 'file-a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'alpha\n');
+      assert.equal(fs.readFileSync(path.join(created.worktreePath, 'file-b.txt'), 'utf8').replace(/\r\n/g, '\n'), 'beta\n');
       assert.equal(runGit(created.worktreePath, ['status', '--porcelain']).trim(), '', 'Checked-out worktree must be clean');
       assert.ok(events.some((e) => e.action === 'create' && e.preparing === true));
     } finally {

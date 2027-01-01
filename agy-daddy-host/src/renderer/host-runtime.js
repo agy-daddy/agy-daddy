@@ -17022,6 +17022,17 @@
                     config: { [def.key]: want }
                   });
                   applyManagePayload(res);
+                  if (res?.ok === false) {
+                    state.manageToast = {
+                      tone: 'error',
+                      spinning: false,
+                      text: t('host.actions.failed', {
+                        label: def.title,
+                        error: res?.error || res?.nativeSync?.reason || 'Native sync failed'
+                      })
+                    };
+                    return;
+                  }
                   const backupTip = (def.key === 'rules' && want && res?.nativeSync?.rulesBackup?.created)
                     ? t('host.native.backupCreated')
                     : '';

@@ -1046,15 +1046,19 @@ function updatePluginNativeConfig(pluginId, configPatch = {}, options = {}) {
     { ...(record.nativeConfig || {}), ...(configPatch && typeof configPatch === 'object' ? configPatch : {}) },
     true
   );
+  const existingGranted = Array.isArray(record.grantedPermissions) ? record.grantedPermissions : [];
+  const trustPolicy = evaluateTrustPolicy(manifest, record.trustLevel || 'T2', existingGranted);
+  const effectiveGranted = Array.isArray(trustPolicy?.granted) ? trustPolicy.granted : existingGranted;
   const nativeSync = syncPluginNativeArtifacts(record.installPath, manifest, {
     ...options,
-    grantedPermissions: Array.isArray(record.grantedPermissions) ? record.grantedPermissions : [],
+    grantedPermissions: effectiveGranted,
     nativeConfig: nextConfig
   });
   if (!nativeSync.ok) {
     return { ok: false, error: nativeSync.reason || 'Native sync failed', nativeSync };
   }
 
+  record.grantedPermissions = effectiveGranted;
   record.nativeConfig = nextConfig;
   record.updatedAt = new Date().toISOString();
   index.plugins[safeId] = record;

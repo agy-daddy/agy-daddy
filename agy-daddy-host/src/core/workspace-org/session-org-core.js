@@ -46,6 +46,73 @@ const SIDE_CHANNEL_TRAJECTORY_TYPE_RE = /SIDE_QUESTION|SIDE_CHANNEL|SIDE_CHAT/i;
 const INTERNAL_SOURCE_RE = /SUBAGENT|INTERNAL|SWARM|SIDE_QUESTION|SIDE_CHANNEL|SIDE_CHAT/i;
 const CLI_SOURCE_RE = /(?:^|_)CLI$/i;
 const SIDE_CHANNEL_TAG_RE = /^(?:side[-_]?chat|side[-_]?question|side[-_]?channel|internal|subagent)$/i;
+const NON_SWARM_BUILTIN_SUBAGENTS = new Set(['browser', 'research', 'image-generator']);
+
+/**
+ * Matches a session's candidate workspace paths against known worktrees,
+ * preferring linked (non-main) worktrees over the main worktree so Swarm
+ * workers that list `[mainRepo, linkedWorktree]` bind to their dedicated worktree.
+ * @param {string[]} candidateWsList
+ * @param {any[]} knownWorktrees
+ */
+function matchPreferredWorktreeForSession(candidateWsList, knownWorktrees) {
+  if (!Array.isArray(candidateWsList) || candidateWsList.length === 0 || !Array.isArray(knownWorktrees) || knownWorktrees.length === 0) {
+    return null;
+  }
+  let bestLinked = null;
+  let bestLinkedLen = -1;
+  let firstMain = null;
+  for (const cand of candidateWsList) {
+    if (!cand) continue;
+    const matched = matchWorktreeByLongestPrefix(cand, knownWorktrees);
+    if (!matched) continue;
+    if (!matched.isMain) {
+      const pathLen = String(matched.path || '').length;
+      if (!bestLinked || pathLen > bestLinkedLen) {
+        bestLinked = matched;
+        bestLinkedLen = pathLen;
+      }
+    } else if (!firstMain) {
+      firstMain = matched;
+    }
+  }
+  return bestLinked || firstMain;
+}
+
+/**
+ * Returns true when a session has native Antigravity `/swarm` worker traits
+ * (excluding side questions, ghost placeholders, CLI sessions, built-in
+ * utility subagents like browser/research, and killed idle workers).
+ * @param {any} session
+ */
+function isSwarmWorkerCandidate(session) {
+  if (!session || typeof session !== 'object') return false;
+  if (session.isSideQuestion || session.isInternalGhost || session.isCli) return false;
+  const parentId = String(session.parentConversationId || '').trim();
+  const agentName = String(session.agentName || '').trim();
+  const source = String(session.source || '').trim();
+  const hasSwarmSignal = Boolean(
+    (parentId && agentName)
+    || (parentId && /SWARM/i.test(source))
+    || (!parentId && /SWARM/i.test(source) && agentName)
+  );
+  if (!hasSwarmSignal) return false;
+  if (agentName && NON_SWARM_BUILTIN_SUBAGENTS.has(agentName.toLowerCase())) return false;
+  if (session.killed && !session.isRunning) return false;
+  return true;
+}
+
+/**
+ * Returns true only for native `/swarm` workers bound to a live, dedicated
+ * (non-main) Git worktree.
+ * @param {any} session
+ * @param {any} matchedWt
+ */
+function isLinkedWorktreeSwarmWorker(session, matchedWt) {
+  if (!isSwarmWorkerCandidate(session)) return false;
+  if (!matchedWt || matchedWt.isMain || matchedWt.isTombstone || matchedWt.exists === false) return false;
+  return true;
+}
 
 function isCliSessionSource(source, projectId = '') {
   const src = String(source || '').trim();
@@ -293,6 +360,7 @@ function createEmptyPersistedOrg() {
     projectOrder: {},
     sessionOrder: {},
     worktreeTombstones: {},
+    worktreeNames: {},
     archivedSessions: {},
     archivedProjects: {},
     archivedWorktrees: {},
@@ -525,6 +593,34 @@ function sanitizePersistedOrg(raw) {
         branch: typeof entry.branch === 'string' ? entry.branch : '',
         displayLabel: typeof entry.displayLabel === 'string' ? entry.displayLabel : ''
       };
+    }
+  }
+
+  if (isPlainObject(raw.worktreeNames)) {
+    for (const [wtId, entry] of Object.entries(raw.worktreeNames)) {
+      const cleanWtId = String(wtId || '').trim();
+      if (!cleanWtId) continue;
+      if (typeof entry === 'string') {
+        const cleanName = entry.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+        if (cleanName) {
+          base.worktreeNames[cleanWtId] = {
+            name: cleanName,
+            source: 'manual',
+            updatedAt: nowIso
+          };
+        }
+      } else if (isPlainObject(entry)) {
+        const cleanName = String(entry.name || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+        if (!cleanName) continue;
+        const src = entry.source === 'auto' ? 'auto' : 'manual';
+        const sig = typeof entry.signature === 'string' && entry.signature.trim() ? entry.signature.trim() : '';
+        base.worktreeNames[cleanWtId] = {
+          name: cleanName,
+          source: src,
+          updatedAt: typeof entry.updatedAt === 'string' && entry.updatedAt.trim() ? entry.updatedAt.trim() : nowIso,
+          ...(sig ? { signature: sig } : {})
+        };
+      }
     }
   }
 
@@ -908,6 +1004,15 @@ function readConversationSummariesDb(dbPath, options = {}) {
     return cached.rows;
   }
 
+  const sqlWithKilled = `
+    SELECT conversation_id, title, preview, step_count, last_modified_time,
+           workspace_uris, status, source, project_id, agent_name,
+           parent_conversation_id, nesting_depth, group_id,
+           last_user_input_step_index, last_user_input_time, killed
+    FROM conversation_summaries
+    ORDER BY last_modified_time DESC
+    LIMIT 2000
+  `;
   const sqlWithUserInput = `
     SELECT conversation_id, title, preview, step_count, last_modified_time,
            workspace_uris, status, source, project_id, agent_name,
@@ -935,9 +1040,13 @@ function readConversationSummariesDb(dbPath, options = {}) {
       db = new DbCtor(dbPath, { readOnly: true });
       let queried;
       try {
-        queried = db.prepare(sqlWithUserInput).all();
+        queried = db.prepare(sqlWithKilled).all();
       } catch {
-        queried = db.prepare(sqlLegacy).all();
+        try {
+          queried = db.prepare(sqlWithUserInput).all();
+        } catch {
+          queried = db.prepare(sqlLegacy).all();
+        }
       }
       rows = Array.isArray(queried) ? queried : [];
     } catch {
@@ -950,17 +1059,25 @@ function readConversationSummariesDb(dbPath, options = {}) {
     try {
       let out;
       try {
-        out = execFn('sqlite3', ['-readonly', '-json', dbPath, sqlWithUserInput], {
+        out = execFn('sqlite3', ['-readonly', '-json', dbPath, sqlWithKilled], {
           encoding: 'utf8',
           timeout: 3000,
           maxBuffer: 8 * 1024 * 1024
         });
       } catch {
-        out = execFn('sqlite3', ['-readonly', '-json', dbPath, sqlLegacy], {
-          encoding: 'utf8',
-          timeout: 3000,
-          maxBuffer: 8 * 1024 * 1024
-        });
+        try {
+          out = execFn('sqlite3', ['-readonly', '-json', dbPath, sqlWithUserInput], {
+            encoding: 'utf8',
+            timeout: 3000,
+            maxBuffer: 8 * 1024 * 1024
+          });
+        } catch {
+          out = execFn('sqlite3', ['-readonly', '-json', dbPath, sqlLegacy], {
+            encoding: 'utf8',
+            timeout: 3000,
+            maxBuffer: 8 * 1024 * 1024
+          });
+        }
       }
       const parsed = JSON.parse(out || '[]');
       rows = Array.isArray(parsed) ? parsed : [];
@@ -1057,13 +1174,15 @@ function aggregateWorktreeProjects({
   persistedOrg = null,
   worktreeDiscovery = null,
   includeSubagents = false,
-  includeCliSessions = false
+  includeCliSessions = false,
+  includeWorktreeSwarmWorkers = false
 } = {}) {
   const org = persistedOrg || createEmptyPersistedOrg();
   const collapsedProjects = org.collapsedNodes?.projects || {};
   const collapsedWorktrees = org.collapsedNodes?.worktrees || {};
   const tombstones = org.worktreeTombstones || {};
   const archivedWorktreesMap = isPlainObject(org.archivedWorktrees) ? org.archivedWorktrees : {};
+  const worktreeNamesMap = isPlainObject(org.worktreeNames) ? org.worktreeNames : {};
 
   // Pre-collect session raw paths to match worktrees and tombstones
   const allKnownWorktrees = [];
@@ -1153,7 +1272,6 @@ function aggregateWorktreeProjects({
   for (const s of (Array.isArray(sessions) ? sessions : [])) {
     if (!s || typeof s !== 'object') continue;
     if (s.isSideQuestion || s.isInternalGhost) continue;
-    if (!includeSubagents && s.isSubagent) continue;
     if (!includeCliSessions && s.isCli) continue;
     const cid = String(s.cascadeId || s.id || '').trim();
     const binding = cid ? org.sessionWorktreeBindings?.[cid] : null;
@@ -1161,15 +1279,14 @@ function aggregateWorktreeProjects({
       s.workspacePath,
       s.workspaceUri,
       ...(Array.isArray(s.workspaces) ? s.workspaces.map((w) => w?.workspaceFolderAbsoluteUri || w?.workspaceUri || '') : []),
+      ...(Array.isArray(s.dbWorkspaceUris) ? s.dbWorkspaceUris : []),
       binding?.workspacePath,
       binding?.workspaceUri
     ].filter(Boolean);
-    let matchedWt = null;
-    for (const candidateWs of candidateWsList) {
-      matchedWt = matchWorktreeByLongestPrefix(candidateWs, allKnownWorktrees);
-      if (matchedWt) break;
-    }
+    const matchedWt = matchPreferredWorktreeForSession(candidateWsList, allKnownWorktrees);
     if (!matchedWt) continue;
+    const allowAsSwarmWorker = Boolean(includeWorktreeSwarmWorkers && isLinkedWorktreeSwarmWorker(s, matchedWt));
+    if (!includeSubagents && s.isSubagent && !allowAsSwarmWorker) continue;
     if (cid) sessionWtMatch.set(cid, matchedWt);
     const archived = Boolean(s.archived || s.nativeArchived || (cid && org.archivedSessions?.[cid]));
     if (archived) continue;
@@ -1271,17 +1388,32 @@ function aggregateWorktreeProjects({
       return st && st.sessionCount > 0;
     });
 
-    const combinedRawWts = [...bucket.snap.worktrees, ...activeTombstones];
+    // Keep all truly existing worktrees, plus missing/prunable worktrees only when they still hold visible sessions
+    const liveOrSessionWorktrees = bucket.snap.worktrees.filter((wt) => {
+      if (wt.isMain || wt.bare) return true;
+      if (wt.exists !== false && !wt.prunable) return true;
+      const st = wtRuntimeStats.get(wt.worktreeId);
+      return Boolean(st && st.sessionCount > 0);
+    });
+
+    const combinedRawWts = [...liveOrSessionWorktrees, ...activeTombstones];
     const nonBareOrExtra = combinedRawWts.filter((wt) => !wt.bare || combinedRawWts.length > 1);
-    const isMultiWorktree = nonBareOrExtra.length >= 2 || (bucket.snap.worktrees.length === 1 && bucket.snap.worktrees[0].bare === true);
+    const isMultiWorktree = nonBareOrExtra.length >= 2 || (liveOrSessionWorktrees.length === 1 && liveOrSessionWorktrees[0].bare === true);
 
     const enrichedWts = sortWorktreeSubgroups(combinedRawWts, wtRuntimeStats).map((wt) => {
       const st = wtRuntimeStats.get(wt.worktreeId) || { sessionCount: 0, runningCount: 0, needsAttentionCount: 0, latestModifiedTime: null };
       const wtNativeId = wtNativeIdByPathKey.get(wt.canonicalKey) || (wt.isMain ? nativeProjectId : null) || null;
       const archWtEntry = !wt.isMain ? (archivedWorktreesMap[wt.worktreeId] || null) : null;
       const wtArchived = Boolean(archWtEntry);
+      const nameEntry = worktreeNamesMap[wt.worktreeId] || null;
+      const customName = nameEntry && typeof nameEntry.name === 'string' && nameEntry.name.trim()
+        ? nameEntry.name.trim()
+        : null;
+      const customNameSource = customName ? (nameEntry.source === 'auto' ? 'auto' : 'manual') : null;
       return {
         ...wt,
+        ...(customName ? { customName, customNameSource } : {}),
+        ...(customName && nameEntry?.signature ? { customNameSignature: nameEntry.signature } : {}),
         collapsed: Boolean(collapsedWorktrees[wt.worktreeId]),
         archived: wtArchived,
         ...(wtArchived ? { archivedAt: archWtEntry.archivedAt } : {}),
@@ -1954,6 +2086,7 @@ function createSessionOrgCore(options = {}) {
       projectOrder: org.projectOrder,
       sessionOrder: org.sessionOrder,
       worktreeTombstones: org.worktreeTombstones || {},
+      worktreeNames: isPlainObject(org.worktreeNames) ? org.worktreeNames : {},
       archivedCount: Object.keys(org.archivedSessions || {}).length,
       archivedProjects: archivedProjectsMap,
       archivedProjectCount: Object.keys(archivedProjectsMap).length,
@@ -3370,6 +3503,65 @@ function createSessionOrgCore(options = {}) {
     });
   }
 
+  /** @param {string} worktreeId @param {{ name?: string | null, source?: 'manual' | 'auto', signature?: string | null }} [opts] */
+  function renameWorktree(worktreeId, { name = '', source = 'manual', signature = null } = {}) {
+    const cleanId = String(worktreeId || '').trim();
+    if (!cleanId) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_ID' };
+    }
+    const cleanName = String(name ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+    if (cleanName.length > 80) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_NAME' };
+    }
+    const cleanSource = source === 'auto' ? 'auto' : 'manual';
+    const cleanSig = typeof signature === 'string' && signature.trim() ? signature.trim() : '';
+
+    return mutateOrgAtomically((org) => {
+      if (!isPlainObject(org.worktreeNames)) org.worktreeNames = {};
+      const existing = org.worktreeNames[cleanId] || null;
+      if (cleanSource === 'auto' && existing && existing.source === 'manual' && existing.name) {
+        return {
+          abort: true,
+          result: {
+            ok: true,
+            skipped: true,
+            reason: 'MANUAL_NAME_LOCKED',
+            worktreeId: cleanId,
+            name: existing.name,
+            source: 'manual',
+            revision: org.revision,
+            worktreeNames: org.worktreeNames
+          }
+        };
+      }
+      if (!cleanName) {
+        delete org.worktreeNames[cleanId];
+      } else {
+        org.worktreeNames[cleanId] = {
+          name: cleanName,
+          source: cleanSource,
+          updatedAt: new Date().toISOString(),
+          ...(cleanSig ? { signature: cleanSig } : {})
+        };
+      }
+      return {
+        lastMutation: {
+          type: cleanName ? 'worktree.renamed' : 'worktree.name_reset',
+          worktreeId: cleanId,
+          source: cleanSource
+        },
+        buildResult: (saved) => ({
+          ok: true,
+          worktreeId: cleanId,
+          name: cleanName || null,
+          source: cleanName ? cleanSource : null,
+          revision: saved.revision,
+          worktreeNames: saved.worktreeNames || {}
+        })
+      };
+    });
+  }
+
   function deleteSessionOrgRecord(cascadeId, { mode = 'host_deleted' } = {}) {
     const cleanId = String(cascadeId || '').trim();
     if (!cleanId) {
@@ -3518,6 +3710,7 @@ function createSessionOrgCore(options = {}) {
     rpcSessions = [],
     allowedRoots = null,
     includeSubagents = false,
+    includeWorktreeSwarmWorkers = false,
     includeArchived = false,
     includeCliSessions = false,
     includeCliTrustedProjects = false,
@@ -3878,6 +4071,56 @@ function createSessionOrgCore(options = {}) {
       }
     }
 
+    if (includeWorktreeSwarmWorkers) {
+      const seenSwarmIds = new Set(
+        baseRpcSessions.map((s) => String(s?.cascadeId || s?.id || '').trim()).filter(Boolean)
+      );
+      for (const row of dbRows) {
+        const cid = String(row?.conversation_id || '').trim();
+        if (!cid || seenSwarmIds.has(cid) || deletedMap[cid]) continue;
+        const dbSource = String(row?.source || '').trim();
+        const dbProjectId = String(row?.project_id || '').trim();
+        if (isCliSessionSource(dbSource, dbProjectId)) continue;
+        const dbAgent = String(row?.agent_name || '').trim();
+        const dbParent = String(row?.parent_conversation_id || '').trim();
+        if (!dbAgent || !dbParent) continue;
+        if (NON_SWARM_BUILTIN_SUBAGENTS.has(dbAgent.toLowerCase())) continue;
+        const dbRunning = RUNNING_STATUS_RE.test(String(row?.status || ''));
+        const dbKilled = Number(row?.killed) === 1;
+        if (dbKilled && !dbRunning) continue;
+        const dbUris = parseWorkspaceUrisField(row?.workspace_uris);
+        if (dbUris.length === 0) continue;
+        const primaryUri = pickPrimaryWorkspaceUri(dbUris);
+        const dbTitle = String(row?.title || '').trim();
+        const dbPreview = String(row?.preview || '').replace(/\s+/g, ' ').trim();
+        const effectiveTitle = dbTitle || (dbPreview ? dbPreview.slice(0, 120) : '');
+        const dbStepCount = Number.isFinite(Number(row?.step_count)) ? Number(row.step_count) : 0;
+        seenSwarmIds.add(cid);
+        baseRpcSessions.push({
+          cascadeId: cid,
+          title: effectiveTitle || dbAgent,
+          summary: dbPreview || effectiveTitle || dbAgent,
+          hasTitle: Boolean(effectiveTitle || dbAgent),
+          status: String(row?.status || 'CASCADE_RUN_STATUS_IDLE'),
+          isRunning: dbRunning,
+          stepCount: dbStepCount,
+          createdTime: row?.last_modified_time || null,
+          lastModifiedTime: row?.last_modified_time || null,
+          ...(row?.last_user_input_time ? { lastUserInputTime: row.last_user_input_time } : {}),
+          workspaceUri: primaryUri || null,
+          workspaces: dbUris.map((u) => ({ workspaceFolderAbsoluteUri: u })),
+          nativeProjectId: isNativeProjectUuid(dbProjectId) ? dbProjectId : null,
+          parentConversationId: dbParent,
+          nestingDepth: Number.isFinite(Number(row?.nesting_depth)) ? Number(row.nesting_depth) : 1,
+          agentName: dbAgent,
+          source: dbSource || null,
+          killed: dbKilled,
+          isSubagent: true,
+          fromSwarmDb: true
+        });
+      }
+    }
+
     const enrichedAll = [];
     for (const s of baseRpcSessions) {
       if (!isPlainObject(s)) continue;
@@ -3946,11 +4189,13 @@ function createSessionOrgCore(options = {}) {
         || String(dbRow?.preview || '').trim()
       );
       const isRunningSession = Boolean(s.isRunning || RUNNING_STATUS_RE.test(String(s.status || '')) || s.notFullyIdle);
+      const isKilled = Boolean(s.killed || Number(dbRow?.killed) === 1);
       const isInternalGhost = Boolean(
         !isRunningSession
         && !pinnedSessions.has(cid)
         && !s.nativePinned
         && !s.recentlyCreated
+        && !(agentName && !isKilled)
         && dbLastUserInputIdx !== null
         && Number.isFinite(dbLastUserInputIdx)
         && dbLastUserInputIdx < 0
@@ -4021,6 +4266,7 @@ function createSessionOrgCore(options = {}) {
         ...(dbPreviewText ? { title: dbPreviewText.slice(0, 120), summary: dbPreviewText, hasTitle: true } : {}),
         cascadeId: cid,
         workspaceUri: primaryWsUri,
+        dbWorkspaceUris: dbUris.filter((u) => u && !isTempBridgeWorkspace(u)),
         nativeProjectId: isNativeProjectUuid(dbProjectId) ? dbProjectId : (proj?.nativeProjectId || null),
         groupId: groupId || null,
         projectId: projectId || null,
@@ -4036,11 +4282,13 @@ function createSessionOrgCore(options = {}) {
         agentName,
         trajectoryType,
         source: sessionSource,
+        killed: isKilled,
         isCli,
         ...(isBlockedCli ? { isBlockedCli: true } : {}),
         isSideQuestion,
         isInternalGhost,
-        isSubagent
+        isSubagent,
+        isSwarmWorker: false
       };
       enrichedAll.push(enriched);
 
@@ -4056,7 +4304,8 @@ function createSessionOrgCore(options = {}) {
       persistedOrg: persisted,
       worktreeDiscovery,
       includeSubagents,
-      includeCliSessions
+      includeCliSessions,
+      includeWorktreeSwarmWorkers
     });
 
     const knownWts = agg.allKnownWorktrees || [];
@@ -4074,14 +4323,11 @@ function createSessionOrgCore(options = {}) {
         es.workspacePath,
         es.workspaceUri,
         ...(Array.isArray(es.workspaces) ? es.workspaces.map((w) => w?.workspaceFolderAbsoluteUri || w?.workspaceUri || '') : []),
+        ...(Array.isArray(es.dbWorkspaceUris) ? es.dbWorkspaceUris : []),
         binding?.workspacePath,
         binding?.workspaceUri
       ].filter(Boolean);
-      let matchedWt = null;
-      for (const cand of rawWsCandidates) {
-        matchedWt = matchWorktreeByLongestPrefix(cand, knownWts);
-        if (matchedWt) break;
-      }
+      const matchedWt = matchPreferredWorktreeForSession(rawWsCandidates, knownWts);
       if (matchedWt) {
         es.worktreeId = matchedWt.worktreeId;
         es.worktreePath = matchedWt.path;
@@ -4095,15 +4341,27 @@ function createSessionOrgCore(options = {}) {
             if (!es.groupId && unifiedProj.groupId) es.groupId = unifiedProj.groupId;
           }
         }
+        if (includeWorktreeSwarmWorkers && isLinkedWorktreeSwarmWorker(es, matchedWt)) {
+          es.isSwarmWorker = true;
+          if (!String(es.title || '').trim() && es.agentName) {
+            es.title = es.agentName;
+            es.hasTitle = true;
+          }
+          if (!es.archived && !includeSubagents && es.isSubagent && es.projectId) {
+            const ownerProj = agg.projects.find((p) => p.id === es.projectId);
+            if (ownerProj) ownerProj.sessionCount = Number(ownerProj.sessionCount || 0) + 1;
+          }
+        }
       } else if (binding?.worktreeId) {
         es.worktreeId = binding.worktreeId;
         es.worktreePath = binding.workspacePath || null;
       }
+      delete es.dbWorkspaceUris;
     }
 
     const visibleSessions = enrichedAll.filter((s) => {
       if (s.isSideQuestion || s.isInternalGhost) return false;
-      if (!includeSubagents && s.isSubagent) return false;
+      if (!includeSubagents && s.isSubagent && !s.isSwarmWorker) return false;
       if ((!includeCliSessions || s.isBlockedCli) && s.isCli) return false;
       if (!includeArchived && s.archived) return false;
       return true;
@@ -4226,7 +4484,7 @@ function createSessionOrgCore(options = {}) {
     const archivedIdsUnion = new Set(Object.keys(archivedMap));
     for (const es of enrichedAll) {
       if (es.isSideQuestion || es.isInternalGhost) continue;
-      if (!includeSubagents && es.isSubagent) continue;
+      if (!includeSubagents && es.isSubagent && !es.isSwarmWorker) continue;
       if ((!includeCliSessions || es.isBlockedCli) && es.isCli) continue;
       if (es.archived) {
         archivedIdsUnion.add(es.cascadeId);
@@ -4273,6 +4531,7 @@ function createSessionOrgCore(options = {}) {
       projectOrder: persisted.projectOrder,
       sessionOrder: persisted.sessionOrder,
       worktreeTombstones: persisted.worktreeTombstones || {},
+      worktreeNames: isPlainObject(persisted.worktreeNames) ? persisted.worktreeNames : {},
       archivedCount: archivedIdsUnion.size,
       archivedProjects: archivedProjectsMap,
       archivedProjectCount: Object.keys(archivedProjectsMap).length,
@@ -4303,6 +4562,7 @@ function createSessionOrgCore(options = {}) {
         projectOrder: res.projectOrder,
         sessionOrder: res.sessionOrder,
         worktreeTombstones: res.worktreeTombstones,
+        worktreeNames: res.worktreeNames || {},
         archivedCount: res.archivedCount,
         archivedProjects: res.archivedProjects || {},
         archivedProjectCount: res.archivedProjectCount || 0,
@@ -4317,7 +4577,12 @@ function createSessionOrgCore(options = {}) {
     return buildOrgSnapshot(org, opts);
   }
 
-  function getKnownDbWorkspaceRoots({ includeCliSessions = false, cliAllowlist = [], cliBlocklist = [] } = {}) {
+  function getKnownDbWorkspaceRoots({
+    includeCliSessions = false,
+    includeWorktreeSwarmWorkers = false,
+    cliAllowlist = [],
+    cliBlocklist = []
+  } = {}) {
     const cliPathMatcher = createCliSessionPathMatcher({ cliAllowlist, cliBlocklist });
     const rows = loadDbRows();
     const out = [];
@@ -4326,7 +4591,15 @@ function createSessionOrgCore(options = {}) {
       const dbSource = String(row?.source || '').trim();
       const dbAgent = String(row?.agent_name || '').trim();
       const isDbCli = isCliSessionSource(dbSource, row?.project_id);
-      if ((!includeCliSessions && isDbCli) || dbAgent) continue;
+      const isDbSwarmWorker = Boolean(
+        includeWorktreeSwarmWorkers
+        && !isDbCli
+        && !row?.killed
+        && dbAgent
+        && String(row?.parent_conversation_id || '').trim()
+        && !NON_SWARM_BUILTIN_SUBAGENTS.has(dbAgent.toLowerCase())
+      );
+      if ((!includeCliSessions && isDbCli) || (dbAgent && !isDbSwarmWorker)) continue;
       const uris = parseWorkspaceUrisField(row?.workspace_uris);
       if (isDbCli && !cliPathMatcher.isAllowed(uris)) continue;
       for (const uri of uris) {
@@ -4387,6 +4660,7 @@ function createSessionOrgCore(options = {}) {
     reorderOrg,
     archiveSession,
     archiveWorktree,
+    renameWorktree,
     deleteSessionOrgRecord,
     reconcileSessionsLifecycle
   };
@@ -4399,6 +4673,9 @@ module.exports = {
   sanitizePersistedOrg,
   buildOrgBusSummary,
   aggregateWorktreeProjects,
+  matchPreferredWorktreeForSession,
+  isSwarmWorkerCandidate,
+  isLinkedWorktreeSwarmWorker,
   sanitizeEntityIcon,
   readConversationSummariesDb,
   readConversationParentsDb,

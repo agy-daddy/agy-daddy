@@ -209,6 +209,32 @@
       }
     },
     {
+      "key": "showWorktreeSwarmWorkers",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "内容与归档",
+        "en": "Content & Archive"
+      },
+      "label": {
+        "zh-CN": "显示 Worktree Worker",
+        "en": "Show Worktree Workers"
+      }
+    },
+    {
+      "key": "autoNameWorktrees",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "zh-CN": "内容与归档",
+        "en": "Content & Archive"
+      },
+      "label": {
+        "zh-CN": "AI 自动命名工作树",
+        "en": "Auto-name worktrees with AI"
+      }
+    },
+    {
       "key": "includeCliTrustedProjects",
       "type": "boolean",
       "default": false,

@@ -1097,6 +1097,117 @@ test('sidebar flyout more menu expands right of sidebar, cascades submenus witho
   }
 });
 
+test('Worktree Swarm Worker row badge geometry, long-title truncation, and light/dark contrast across 1280x800 and 1024x680', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    if (process.env.AGY_REQUIRE_PLAYWRIGHT === '1') {
+      assert.fail('Playwright is required when AGY_REQUIRE_PLAYWRIGHT=1');
+    }
+    t.skip('Playwright not installed in this environment');
+    return;
+  }
+
+  const relativeLuminance = (rgbStr) => {
+    const m = String(rgbStr || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (!m) return 0;
+    const vals = [Number(m[1]), Number(m[2]), Number(m[3])].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2];
+  };
+  const contrastRatio = (c1, c2) => {
+    const l1 = relativeLuminance(c1);
+    const l2 = relativeLuminance(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  const browser = await pw.chromium.launch({ headless: true });
+  try {
+    for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 680 }]) {
+      for (const theme of ['light', 'dark']) {
+        const context = await browser.newContext({ viewport: vp });
+        const page = await context.newPage();
+        try {
+          const isLight = theme === 'light';
+          await page.setContent(`<!doctype html>
+<html data-agy-theme="${theme}">
+<head><meta charset="utf-8"><style>
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: ${isLight ? '#ffffff' : '#18181b'}; }
+:root {
+  --background: ${isLight ? '#ffffff' : '#18181b'};
+  --foreground: ${isLight ? '#18181b' : '#f4f4f5'};
+  --muted: ${isLight ? '#f4f4f5' : '#27272a'};
+  --muted-foreground: ${isLight ? '#52525b' : '#a1a1aa'};
+  --border: ${isLight ? '#e4e4e7' : '#3f3f46'};
+}
+</style></head>
+<body><div id="sb-host" style="width:260px;height:100%;"></div></body>
+</html>`);
+
+          const res = await page.evaluate((css) => {
+            const host = document.getElementById('sb-host');
+            const sr = host.attachShadow({ mode: 'open' });
+            const style = document.createElement('style');
+            style.textContent = css;
+            sr.appendChild(style);
+            const shell = document.createElement('div');
+            shell.className = 'agy-sb-shell';
+            shell.innerHTML = `
+              <div class="agy-sb-body">
+                <div class="agy-sb-worktree-wrap" data-depth="1" data-has-active="true">
+                  <div class="agy-sb-row agy-sb-indent-1" data-node-type="worktree" data-depth="1">
+                    <span class="agy-sb-caret" data-expanded="true">v</span>
+                    <span class="agy-sb-node-icon">W</span>
+                    <div class="agy-sb-wt-stack">
+                      <div class="agy-sb-wt-title-line"><span class="agy-sb-wt-branch">feat/swarm-worker-visibility</span></div>
+                    </div>
+                  </div>
+                  <div class="agy-sb-session-list">
+                    <div id="worker-row" class="agy-sb-row agy-sb-indent-2" data-node-type="session" data-swarm-worker="true" data-running="true" data-depth="2">
+                      <span class="agy-sb-running-ring" data-ring-state="running"></span>
+                      <span class="agy-sb-label">backend-web-eng: Refactor worktree swarm visibility pipeline and tests</span>
+                      <span class="agy-sb-swarm-worker-badge" data-badge="swarm-worker">Worker</span>
+                      <span class="agy-sb-meta"><span class="agy-sb-session-status"><span class="agy-sb-time">2m</span></span></span>
+                    </div>
+                  </div>
+                </div>
+              </div>`;
+            sr.appendChild(shell);
+
+            const row = sr.getElementById('worker-row');
+            const label = row.querySelector('.agy-sb-label');
+            const badge = row.querySelector('.agy-sb-swarm-worker-badge');
+            const rRect = row.getBoundingClientRect();
+            const lRect = label.getBoundingClientRect();
+            const bRect = badge.getBoundingClientRect();
+            const bStyle = getComputedStyle(badge);
+            return {
+              rowOverflowX: row.scrollWidth > row.clientWidth + 1,
+              labelEllipsized: label.scrollWidth > label.clientWidth,
+              badgeVisible: bRect.width >= 30 && bRect.height === 16,
+              badgeInsideRow: bRect.right <= rRect.right + 1 && bRect.left >= lRect.right - 1,
+              badgeColor: bStyle.color,
+              badgeBg: bStyle.backgroundColor
+            };
+          }, SHADOW_CSS);
+
+          assert.equal(res.rowOverflowX, false, `worker row ${vp.width}x${vp.height} ${theme}: must not overflow horizontally`);
+          assert.equal(res.labelEllipsized, true, `worker row ${vp.width}x${vp.height} ${theme}: long title must truncate cleanly`);
+          assert.equal(res.badgeVisible, true, `worker row ${vp.width}x${vp.height} ${theme}: Worker badge must not collapse`);
+          assert.equal(res.badgeInsideRow, true, `worker row ${vp.width}x${vp.height} ${theme}: Worker badge must stay inside row`);
+          const ratio = contrastRatio(res.badgeColor, res.badgeBg);
+          assert.ok(ratio >= 4.5, `worker badge ${theme} contrast ${ratio.toFixed(2)} must be >= 4.5`);
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test('real Chromium mouse slide: safe triangle stays identical across slide start, diagonal slide, exterior pointer exit without closing, and switch to next submenu', async (t) => {
   const pw = loadPlaywright();
   if (!pw) {

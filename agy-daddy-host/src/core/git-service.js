@@ -13,6 +13,8 @@ const { parseWorktreePorcelain } = require('./workspace-org/worktree-discovery')
 const { canonicalKey, resolveRealPath } = require('./workspace-org/path-canonicalizer');
 
 const GIT_TIMEOUT_MS = 15_000;
+const GIT_WORKTREE_ADD_TIMEOUT_MS = 180_000;
+const GIT_WORKTREE_CHECKOUT_TIMEOUT_MS = 300_000;
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const MAX_RECOVERY_POINTS_PER_REPO = 50;
 const MAX_UNTRACKED_RECOVERY_BYTES = 5 * 1024 * 1024;
@@ -51,6 +53,30 @@ function buildSanitizedGitEnv(baseEnv = process.env) {
   return env;
 }
 
+function sanitizeGitErrorOutput(rawText, { killed = false, timedOut = false } = {}) {
+  const raw = String(rawText || '');
+  const collapsedLines = raw
+    .split('\n')
+    .map((line) => {
+      const segs = line.split('\r').map((s) => s.trim()).filter(Boolean);
+      return segs.length > 0 ? segs[segs.length - 1] : '';
+    })
+    .filter(Boolean);
+  const nonProgressLines = collapsedLines.filter(
+    (line) => !/^(?:Updating files:|Preparing worktree\b|Checking out files:|Filtering content:)/i.test(line)
+  );
+  if (killed || timedOut) {
+    if (nonProgressLines.length > 0) {
+      return `Git command timed out: ${nonProgressLines.join(' | ')}`;
+    }
+    return 'Git command timed out while preparing worktree files';
+  }
+  if (nonProgressLines.length > 0) {
+    return nonProgressLines.join('\n');
+  }
+  return collapsedLines.slice(-2).join('\n') || raw.trim();
+}
+
 function execGit(cwd, args = [], options = {}) {
   const fullArgs = [...SAFE_GIT_GLOBAL_ARGS, '-C', cwd, ...args];
   return new Promise((resolve) => {
@@ -65,15 +91,18 @@ function execGit(cwd, args = [], options = {}) {
       const outBuf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout || '', 'utf8');
       const errText = Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr || '');
       if (err) {
+        const killed = Boolean(err.killed || err.signal === 'SIGTERM' || err.signal === 'SIGKILL');
         resolve({
           ok: false,
           code: typeof err.code === 'number' ? err.code : 1,
+          killed,
+          signal: err.signal || null,
           stdout: outBuf,
           stderr: errText || err.message
         });
         return;
       }
-      resolve({ ok: true, code: 0, stdout: outBuf, stderr: errText });
+      resolve({ ok: true, code: 0, killed: false, signal: null, stdout: outBuf, stderr: errText });
     });
   });
 }
@@ -393,6 +422,162 @@ class HostGitService {
       ? options.getActiveWorktreeSessions
       : null;
     this._worktreeChangeListeners = new Set();
+    this._preparingWorktrees = new Map();
+  }
+
+  getWorktreePrepareState(worktreePath) {
+    const key = canonicalKey(worktreePath);
+    if (!key) return null;
+    const rec = this._preparingWorktrees.get(key);
+    if (!rec) return null;
+    return {
+      worktreePath: rec.worktreePath,
+      repoRoot: rec.repoRoot,
+      branch: rec.branch,
+      status: rec.status,
+      percent: rec.percent,
+      ...(rec.error ? { error: rec.error } : {}),
+      startedAt: rec.startedAt,
+      updatedAt: rec.updatedAt
+    };
+  }
+
+  /**
+   * @param {{ repoRoot?: string, worktreePath?: string, branch?: string | null, recoveryPointId?: string | null }} [opts]
+   */
+  _startBackgroundWorktreeCheckout({ repoRoot, worktreePath, branch = null, recoveryPointId = null } = {}) {
+    const key = canonicalKey(worktreePath);
+    if (!key) return null;
+    const prev = this._preparingWorktrees.get(key);
+    if (prev?.child) {
+      try { prev.child.kill('SIGKILL'); } catch {}
+    }
+    const nowIso = new Date().toISOString();
+    const entry = {
+      worktreePath,
+      repoRoot,
+      branch,
+      recoveryPointId,
+      status: 'preparing',
+      percent: 0,
+      error: null,
+      startedAt: nowIso,
+      updatedAt: nowIso,
+      child: null
+    };
+    this._preparingWorktrees.set(key, entry);
+
+    const fullArgs = [...SAFE_GIT_GLOBAL_ARGS, '-C', worktreePath, 'checkout', '--progress', '-f', 'HEAD'];
+    let child = null;
+    try {
+      child = spawn('git', fullArgs, {
+        shell: false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: buildSanitizedGitEnv()
+      });
+    } catch (err) {
+      const msg = this._redactText(err?.message || String(err));
+      entry.status = 'error';
+      entry.error = msg;
+      entry.updatedAt = new Date().toISOString();
+      this._notifyWorktreeChanged({
+        action: 'prepare-error',
+        repoRoot,
+        worktreePath,
+        branch,
+        preparing: false,
+        error: msg
+      });
+      return entry;
+    }
+    entry.child = child;
+
+    let stderrBuf = '';
+    let lastEmitAt = 0;
+    let lastEmitPercent = -1;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { child.kill('SIGKILL'); } catch {}
+      const msg = 'Git checkout timed out while preparing worktree files';
+      entry.status = 'error';
+      entry.error = msg;
+      entry.child = null;
+      entry.updatedAt = new Date().toISOString();
+      this._notifyWorktreeChanged({
+        action: 'prepare-error',
+        repoRoot,
+        worktreePath,
+        branch,
+        preparing: false,
+        error: msg
+      });
+    }, GIT_WORKTREE_CHECKOUT_TIMEOUT_MS);
+    timer.unref?.();
+
+    const maybeEmitProgress = (chunkText) => {
+      const matches = Array.from(String(chunkText || '').matchAll(/(?:Updating|Checking out)\s+files:\s*(\d+)%/gi));
+      if (matches.length === 0) return;
+      const pct = Math.max(0, Math.min(100, Number(matches[matches.length - 1][1])));
+      if (!Number.isFinite(pct) || pct === entry.percent) return;
+      entry.percent = pct;
+      entry.updatedAt = new Date().toISOString();
+      const nowMs = Date.now();
+      if ((nowMs - lastEmitAt) >= 400 || Math.abs(pct - lastEmitPercent) >= 10 || pct === 100) {
+        lastEmitAt = nowMs;
+        lastEmitPercent = pct;
+        this._notifyWorktreeChanged({
+          action: 'prepare-progress',
+          repoRoot,
+          worktreePath,
+          branch,
+          preparing: true,
+          percent: pct
+        });
+      }
+    };
+
+    child.stderr?.on('data', (chunk) => {
+      const txt = String(chunk || '');
+      if (stderrBuf.length < 65536) stderrBuf += txt;
+      maybeEmitProgress(txt);
+    });
+
+    const finish = (ok, errText = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      entry.child = null;
+      if (ok) {
+        this._preparingWorktrees.delete(key);
+        this._notifyWorktreeChanged({
+          action: 'prepare-done',
+          repoRoot,
+          worktreePath,
+          branch,
+          preparing: false
+        });
+      } else {
+        const cleanMsg = this._redactText(sanitizeGitErrorOutput(errText || stderrBuf));
+        entry.status = 'error';
+        entry.error = cleanMsg || 'WORKTREE_CHECKOUT_FAILED';
+        entry.updatedAt = new Date().toISOString();
+        this._notifyWorktreeChanged({
+          action: 'prepare-error',
+          repoRoot,
+          worktreePath,
+          branch,
+          preparing: false,
+          error: entry.error
+        });
+      }
+    };
+
+    child.on('error', (err) => finish(false, err?.message || String(err)));
+    child.on('close', (code) => finish(code === 0, stderrBuf));
+    return entry;
   }
 
   setActiveWorktreeSessionChecker(fn) {
@@ -2226,7 +2411,11 @@ class HostGitService {
       summary: `Create worktree at ${targetPath}${branch ? ` (${branch})` : ''}`
     });
 
+    const asyncCheckout = Boolean(params.asyncCheckout);
     const args = ['worktree', 'add'];
+    if (asyncCheckout) {
+      args.push('--no-checkout');
+    }
     if (detach) {
       args.push('--detach', targetPath, ...(startPoint ? [startPoint] : []));
     } else if (createBranch) {
@@ -2235,10 +2424,13 @@ class HostGitService {
       args.push(targetPath, branch);
     }
 
-    const res = await execGit(repoCtx.repoRoot, args);
+    const res = await execGit(repoCtx.repoRoot, args, {
+      timeoutMs: asyncCheckout ? 30_000 : GIT_WORKTREE_ADD_TIMEOUT_MS
+    });
     if (!res.ok) {
       this._removeRecoveryPoint(repoCtx, recoveryPoint.id);
-      throw makeError('GIT_COMMAND_FAILED', this._redactText(res.stderr));
+      const cleanErr = this._redactText(sanitizeGitErrorOutput(res.stderr, { killed: Boolean(res.killed) }));
+      throw makeError(res.killed ? 'GIT_TIMEOUT' : 'GIT_COMMAND_FAILED', cleanErr);
     }
 
     let finalPath = targetPath;
@@ -2254,17 +2446,29 @@ class HostGitService {
       createdHeadOid: wtHeadOid
     });
 
+    if (asyncCheckout) {
+      this._startBackgroundWorktreeCheckout({
+        repoRoot: repoCtx.repoRoot,
+        worktreePath: finalPath,
+        branch,
+        recoveryPointId: recoveryPoint.id
+      });
+    }
+
     this._notifyWorktreeChanged({
       action: 'create',
       repoRoot: repoCtx.repoRoot,
       worktreePath: finalPath,
       branch,
+      preparing: asyncCheckout,
+      ...(asyncCheckout ? { percent: 0 } : {}),
       recoveryPointId: recoveryPoint.id
     });
 
     return {
       ok: true,
       created: true,
+      preparing: asyncCheckout,
       worktreePath: finalPath,
       branch,
       recoveryPointId: recoveryPoint.id,
@@ -2312,6 +2516,15 @@ class HostGitService {
     const targetPath = this._resolveSafeWorktreePath(repoCtx.repoRoot, params.worktreePath);
     if (canonicalKey(targetPath) === canonicalKey(repoCtx.repoRoot)) {
       throw makeError('GIT_FORBIDDEN_PATH', 'Cannot remove the main repository worktree');
+    }
+
+    const prepState = this._preparingWorktrees.get(canonicalKey(targetPath));
+    if (prepState?.status === 'preparing') {
+      throw makeError(
+        'GIT_WORKTREE_PREPARING',
+        `Worktree "${targetPath}" is still checking out files in background`,
+        { statusCode: 409, worktreePath: targetPath }
+      );
     }
 
     const activeSessions = await this._findActiveWorktreeSessions(targetPath, params, context);
@@ -2546,6 +2759,7 @@ class HostGitService {
 
 module.exports = {
   HostGitService,
+  sanitizeGitErrorOutput,
   parsePorcelainStatusZ,
   parseNumstatZ,
   parseUnifiedDiffText,

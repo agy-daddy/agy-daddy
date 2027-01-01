@@ -16,6 +16,9 @@ const {
   isImplicitAppTempWorkspace,
   makeWorktreeId,
   matchWorktreeByLongestPrefix,
+  matchPreferredWorktreeForSession,
+  isSwarmWorkerCandidate,
+  isLinkedWorktreeSwarmWorker,
   parseWorktreePorcelain,
   sortWorktreeSubgroups,
   isSafeSiblingWorktreeTarget,
@@ -1162,6 +1165,342 @@ test('resolveAndValidateSessionTarget supports group multi-workspace and repo/wo
     assert.equal(orgSnap.sessionGroupMap['cid-group-1'], groupId);
     const savedGrp = orgSnap.groups.find((g) => g.id === groupId);
     assert.ok(savedGrp?.sessionIds.includes('cid-group-1'));
+  } finally {
+    cleanupDir(tmp);
+  }
+});
+
+test('worktree swarm workers: prefers linked worktree over main, hides main/builtin/killed workers, and backfills live DB workers', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wo-swarm-'));
+  try {
+    const repoMain = path.join(tmp, 'repo-main');
+    const wtLinked = path.join(tmp, 'repo-wt-worker');
+    initGitRepo(repoMain, 'main');
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/swarm-worker', wtLinked], { cwd: repoMain, stdio: 'ignore' });
+
+    const realMain = canonicalizePath(repoMain) || repoMain;
+    const realLinked = canonicalizePath(wtLinked) || wtLinked;
+    const mainUri = `file://${encodeURI(realMain)}`;
+    const linkedUri = `file://${encodeURI(realLinked)}`;
+
+    const discovery = createWorktreeDiscoveryService();
+    await discovery.warmRoots([realMain, realLinked], { refresh: true });
+    const knownWts = discovery.getAllKnownWorktrees();
+    assert.equal(knownWts.length, 2);
+
+    // 1. matchPreferredWorktreeForSession prefers linked worktree even when main repo is at index 0
+    const preferred = matchPreferredWorktreeForSession([mainUri, linkedUri], knownWts);
+    assert.ok(preferred && !preferred.isMain, 'Linked worktree must win over main repo');
+    assert.equal(canonicalKey(preferred.path), canonicalKey(realLinked));
+
+    // Helper predicate checks
+    assert.equal(isSwarmWorkerCandidate({ parentConversationId: 'p1', agentName: 'backend-web-eng', source: '' }), true);
+    assert.equal(isSwarmWorkerCandidate({ parentConversationId: 'p1', agentName: 'browser', source: '' }), false);
+    assert.equal(isSwarmWorkerCandidate({ parentConversationId: 'p1', agentName: 'research', source: '' }), false);
+    assert.equal(isSwarmWorkerCandidate({ parentConversationId: 'p1', agentName: 'image-generator', source: '' }), false);
+    assert.equal(isSwarmWorkerCandidate({ parentConversationId: 'p1', agentName: 'backend-web-eng', isSideQuestion: true }), false);
+    assert.equal(isSwarmWorkerCandidate({ parentConversationId: 'p1', agentName: 'backend-web-eng', killed: true, isRunning: false }), false);
+    assert.equal(isLinkedWorktreeSwarmWorker({ parentConversationId: 'p1', agentName: 'backend-web-eng' }, knownWts.find((w) => w.isMain)), false);
+    assert.equal(isLinkedWorktreeSwarmWorker({ parentConversationId: 'p1', agentName: 'backend-web-eng' }, preferred), true);
+
+    // 2. Seed SQLite conversation_summaries.db with a live DB-only swarm worker (last_user_input_step_index = -1) and a killed DB worker
+    const dbPath = path.join(tmp, 'conversation_summaries.db');
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE conversation_summaries (
+          conversation_id TEXT PRIMARY KEY,
+          title TEXT,
+          preview TEXT,
+          step_count INTEGER,
+          last_modified_time INTEGER,
+          workspace_uris TEXT,
+          status TEXT,
+          source TEXT,
+          project_id TEXT,
+          agent_name TEXT,
+          parent_conversation_id TEXT,
+          nesting_depth INTEGER,
+          group_id TEXT DEFAULT '',
+          killed INTEGER DEFAULT 0,
+          last_user_input_step_index INTEGER DEFAULT -1,
+          last_user_input_time INTEGER DEFAULT 0
+        );
+      `);
+      const nowSec = Math.floor(Date.now() / 1000);
+      db.prepare(`
+        INSERT INTO conversation_summaries
+        (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name, parent_conversation_id, nesting_depth, killed, last_user_input_step_index)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        'worker-db-live',
+        '',
+        '',
+        12,
+        nowSec,
+        JSON.stringify([mainUri, linkedUri]),
+        'CASCADE_RUN_STATUS_IDLE',
+        '',
+        '',
+        'bridge-fix',
+        'parent-main-1',
+        1,
+        0,
+        -1
+      );
+      db.prepare(`
+        INSERT INTO conversation_summaries
+        (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name, parent_conversation_id, nesting_depth, killed, last_user_input_step_index)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        'worker-db-killed',
+        'Old Killed Worker',
+        '',
+        8,
+        nowSec - 10,
+        JSON.stringify([mainUri, linkedUri]),
+        'CASCADE_RUN_STATUS_IDLE',
+        '',
+        '',
+        'old-worker',
+        'parent-main-1',
+        1,
+        1,
+        -1
+      );
+    } finally {
+      db.close();
+    }
+
+    const core = createSessionOrgCore({
+      orgPath: path.join(tmp, 'session-org.json'),
+      dbPath,
+      worktreeDiscovery: discovery
+    });
+
+    // getKnownDbWorkspaceRoots exposes linked worktree root when includeWorktreeSwarmWorkers is true
+    const rootsWithout = core.getKnownDbWorkspaceRoots({ includeWorktreeSwarmWorkers: false });
+    const rootsWith = core.getKnownDbWorkspaceRoots({ includeWorktreeSwarmWorkers: true });
+    assert.equal(rootsWithout.some((r) => canonicalKey(r) === canonicalKey(realLinked)), false);
+    assert.equal(rootsWith.some((r) => canonicalKey(r) === canonicalKey(realLinked)), true);
+
+    const rpcSessions = [
+      {
+        cascadeId: 'parent-main-1',
+        title: 'Main Coordinator Chat',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-12-30T10:00:00.000Z',
+        workspaceUri: mainUri,
+        workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+      },
+      {
+        cascadeId: 'worker-linked-live',
+        title: 'Implement Swarm Visibility',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        isRunning: true,
+        lastModifiedTime: '2026-12-30T10:05:00.000Z',
+        parentConversationId: 'parent-main-1',
+        agentName: 'backend-web-eng',
+        source: '',
+        isSubagent: true,
+        workspaceUri: mainUri,
+        workspaces: [
+          { workspaceFolderAbsoluteUri: mainUri },
+          { workspaceFolderAbsoluteUri: linkedUri }
+        ]
+      },
+      {
+        cascadeId: 'worker-main-only',
+        title: 'Main Repo Worker Should Stay Hidden',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        isRunning: true,
+        lastModifiedTime: '2026-12-30T10:04:00.000Z',
+        parentConversationId: 'parent-main-1',
+        agentName: 'monitor',
+        source: '',
+        isSubagent: true,
+        workspaceUri: mainUri,
+        workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+      },
+      {
+        cascadeId: 'subagent-browser-linked',
+        title: 'Browser Utility Subagent',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-12-30T10:03:00.000Z',
+        parentConversationId: 'parent-main-1',
+        agentName: 'browser',
+        source: '',
+        isSubagent: true,
+        workspaceUri: linkedUri,
+        workspaces: [{ workspaceFolderAbsoluteUri: linkedUri }]
+      },
+      {
+        cascadeId: 'worker-linked-killed',
+        title: 'Killed Worker',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        isRunning: false,
+        killed: true,
+        lastModifiedTime: '2026-12-30T10:02:00.000Z',
+        parentConversationId: 'parent-main-1',
+        agentName: 'dead-worker',
+        source: '',
+        isSubagent: true,
+        workspaceUri: linkedUri,
+        workspaces: [{ workspaceFolderAbsoluteUri: linkedUri }]
+      }
+    ];
+
+    // Enabled: shows parent + linked RPC worker + live DB-backfilled worker; hides main worker, browser subagent, killed workers
+    const enrichedOn = core.enrichSessionsAndOrg({
+      rpcSessions,
+      includeWorktreeSwarmWorkers: true,
+      limit: 50
+    });
+    const idsOn = enrichedOn.sessions.map((s) => s.cascadeId).sort();
+    assert.deepEqual(idsOn, ['parent-main-1', 'worker-db-live', 'worker-linked-live']);
+
+    const rpcWorker = enrichedOn.sessions.find((s) => s.cascadeId === 'worker-linked-live');
+    assert.equal(rpcWorker.isSwarmWorker, true);
+    assert.equal(rpcWorker.worktreeId, preferred.worktreeId);
+    assert.equal(rpcWorker.agentName, 'backend-web-eng');
+
+    const dbWorker = enrichedOn.sessions.find((s) => s.cascadeId === 'worker-db-live');
+    assert.equal(dbWorker.isSwarmWorker, true);
+    assert.equal(dbWorker.worktreeId, preferred.worktreeId);
+    assert.equal(dbWorker.title, 'bridge-fix', 'Empty worker title should fall back to agentName');
+
+    // Disabled: hides all swarm workers
+    const enrichedOff = core.enrichSessionsAndOrg({
+      rpcSessions,
+      includeWorktreeSwarmWorkers: false,
+      limit: 50
+    });
+    assert.deepEqual(enrichedOff.sessions.map((s) => s.cascadeId), ['parent-main-1']);
+  } finally {
+    cleanupDir(tmp);
+  }
+});
+
+test('renameWorktree persists manual/auto aliases, locks manual names against auto overwrite, validates length, and resets on empty name', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wo-wt-rename-'));
+  try {
+    const repoMain = path.join(tmp, 'repo-main');
+    const wtLinked = path.join(tmp, 'wt-feature');
+    initGitRepo(repoMain, 'main');
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/rename-test', wtLinked], { cwd: repoMain, stdio: 'ignore' });
+
+    const realMain = canonicalizePath(repoMain) || repoMain;
+    const realLinked = canonicalizePath(wtLinked) || wtLinked;
+    const discovery = createWorktreeDiscoveryService();
+    await discovery.warmRoots([realMain, realLinked], { refresh: true });
+
+    const orgPath = path.join(tmp, 'session-org.json');
+    const core = createSessionOrgCore({ orgPath, dbPath: null, worktreeDiscovery: discovery });
+    const created = core.mutateProject({ action: 'create', rootPath: realMain, name: 'RepoMain' });
+    assert.equal(created.ok, true);
+
+    const snap0 = core.enrichSessionsAndOrg({ rpcSessions: [] });
+    const proj0 = snap0.projects.find((p) => p.id === created.project.id);
+    const linkedWt = proj0.worktrees.find((w) => !w.isMain);
+    assert.ok(linkedWt);
+
+    // 1. Validation: reject > 80 chars
+    const tooLong = core.renameWorktree(linkedWt.worktreeId, { name: 'a'.repeat(81), source: 'manual' });
+    assert.equal(tooLong.ok, false);
+    assert.equal(tooLong.error, 'INVALID_WORKTREE_NAME');
+
+    // 2. Auto rename succeeds when unnamed
+    const auto1 = core.renameWorktree(linkedWt.worktreeId, { name: '工作树自动命名', source: 'auto', signature: 'sig-1' });
+    assert.equal(auto1.ok, true);
+    assert.equal(auto1.source, 'auto');
+    const snapAuto = core.enrichSessionsAndOrg({ rpcSessions: [] });
+    const wtAuto = snapAuto.projects.find((p) => p.id === created.project.id).worktrees.find((w) => w.worktreeId === linkedWt.worktreeId);
+    assert.equal(wtAuto.customName, '工作树自动命名');
+    assert.equal(wtAuto.customNameSource, 'auto');
+    assert.equal(wtAuto.customNameSignature, 'sig-1');
+
+    // 3. Manual rename overrides auto name and persists across reload
+    const manualRes = core.renameWorktree(linkedWt.worktreeId, { name: '手动别名', source: 'manual' });
+    assert.equal(manualRes.ok, true);
+    assert.equal(manualRes.source, 'manual');
+
+    // 4. Subsequent auto rename MUST NOT overwrite manual alias
+    const blockedAuto = core.renameWorktree(linkedWt.worktreeId, { name: 'AI新名字', source: 'auto', signature: 'sig-2' });
+    assert.equal(blockedAuto.ok, true);
+    assert.equal(blockedAuto.skipped, true);
+    assert.equal(blockedAuto.reason, 'MANUAL_NAME_LOCKED');
+
+    const coreReloaded = createSessionOrgCore({ orgPath, dbPath: null, worktreeDiscovery: discovery });
+    const snapManual = coreReloaded.enrichSessionsAndOrg({ rpcSessions: [] });
+    const wtManual = snapManual.projects.find((p) => p.id === created.project.id).worktrees.find((w) => w.worktreeId === linkedWt.worktreeId);
+    assert.equal(wtManual.customName, '手动别名');
+    assert.equal(wtManual.customNameSource, 'manual');
+
+    // 5. Empty name clears alias and restores default
+    const resetRes = coreReloaded.renameWorktree(linkedWt.worktreeId, { name: '   ', source: 'manual' });
+    assert.equal(resetRes.ok, true);
+    assert.equal(resetRes.name, null);
+    const snapReset = coreReloaded.enrichSessionsAndOrg({ rpcSessions: [] });
+    const wtReset = snapReset.projects.find((p) => p.id === created.project.id).worktrees.find((w) => w.worktreeId === linkedWt.worktreeId);
+    assert.equal(wtReset.customName, undefined);
+    assert.equal(wtReset.customNameSource, undefined);
+  } finally {
+    cleanupDir(tmp);
+  }
+});
+
+test('auto-discover real existing worktrees: detects external add/branch-switch/delete without manual refresh and filters 0-session deleted ghosts', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wo-autodisc-'));
+  try {
+    const repoMain = path.join(tmp, 'repo-main');
+    const wtLive = path.join(tmp, 'wt-live-1');
+    const wtGhost = path.join(tmp, 'wt-deleted-ghost');
+    initGitRepo(repoMain, 'main');
+
+    const realMain = canonicalizePath(repoMain) || repoMain;
+    const discovery = createWorktreeDiscoveryService({ cacheTtlMs: 60_000 });
+    await discovery.warmRoots([realMain], { refresh: true });
+    assert.equal(discovery.getCachedWorktrees(realMain).length, 1);
+    assert.deepEqual(discovery.detectChangedCachedRepos(), [], 'Unchanged repo must report zero drift');
+
+    // 1. Externally add two worktrees via git CLI -> drift detected immediately without waiting for TTL
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/live-1', wtLive], { cwd: repoMain, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/ghost-1', wtGhost], { cwd: repoMain, stdio: 'ignore' });
+    const changedAfterAdd = discovery.detectChangedCachedRepos();
+    assert.equal(changedAfterAdd.length, 1, 'External git worktree add must trigger topology drift');
+    await discovery.refreshChangedRepos({ softTimeoutMs: 0 });
+    assert.equal(discovery.getCachedWorktrees(realMain).length, 3, 'All 3 real worktrees must be discovered');
+    assert.deepEqual(discovery.detectChangedCachedRepos(), []);
+
+    // 2. Externally switch branch inside linked worktree -> drift detected & branch updated
+    execFileSync('git', ['checkout', '-b', 'feat/live-renamed'], { cwd: wtLive, stdio: 'ignore' });
+    assert.equal(discovery.detectChangedCachedRepos().length, 1, 'External branch switch must trigger topology drift');
+    await discovery.refreshChangedRepos({ softTimeoutMs: 0 });
+    const updatedLive = discovery.getCachedWorktrees(realMain).find((w) => canonicalKey(w.path) === canonicalKey(canonicalizePath(wtLive) || wtLive));
+    assert.equal(updatedLive?.branch, 'feat/live-renamed');
+
+    // 3. Externally delete wtGhost directory on disk (without git worktree prune) -> drift detected & 0-session ghost filtered out
+    fs.rmSync(wtGhost, { recursive: true, force: true });
+    assert.equal(discovery.detectChangedCachedRepos().length, 1, 'External worktree deletion must trigger topology drift');
+    await discovery.refreshChangedRepos({ softTimeoutMs: 0 });
+
+    const core = createSessionOrgCore({
+      orgPath: path.join(tmp, 'session-org.json'),
+      dbPath: null,
+      worktreeDiscovery: discovery
+    });
+    const created = core.mutateProject({ action: 'create', rootPath: realMain, name: 'AutoDiscRepo' });
+    assert.equal(created.ok, true);
+
+    const snap = core.enrichSessionsAndOrg({ rpcSessions: [] });
+    const proj = snap.projects.find((p) => p.id === created.project.id);
+    const branches = (proj?.worktrees || []).map((w) => w.branch).sort();
+    assert.deepEqual(
+      branches,
+      ['feat/live-renamed', 'main'],
+      'Only real existing worktrees should be shown; 0-session deleted ghost worktree must be excluded'
+    );
   } finally {
     cleanupDir(tmp);
   }

@@ -107,6 +107,9 @@ const ERROR_CODE_KEYS = Object.freeze({
   WORKTREE_HAS_RUNNING_SESSION: 'error.worktreeHasRunning',
   INVALID_GIT_BRANCH: 'error.invalidGitBranch',
   INVALID_WORKTREE_PATH: 'error.invalidWorktreePath',
+  INVALID_WORKTREE_NAME: 'error.invalidWorktreeName',
+  GIT_WORKTREE_PREPARING: 'error.worktreePreparing',
+  GIT_TIMEOUT: 'error.worktreeTimeout',
   INVALID_WORKTREE_BASE_PATH: 'error.invalidWorktreeBasePath',
   WORKTREE_BASE_NOT_DIRECTORY: 'error.worktreeBaseNotDirectory',
   WORKTREE_TARGET_NOT_EMPTY: 'error.worktreeTargetNotEmpty',
@@ -172,7 +175,12 @@ function isRealSessionTitle(raw, cascadeId = '') {
 function resolveSessionDisplayTitle(session, fallbackUntitled = 'Untitled session') {
   if (!session || typeof session !== 'object') return fallbackUntitled;
   const cid = String(session.cascadeId || '').trim();
-  const candidates = [session.annotations?.title, session.title, session.summary];
+  const candidates = [
+    session.annotations?.title,
+    session.title,
+    session.summary,
+    session.isSwarmWorker ? session.agentName : ''
+  ];
   for (const cand of candidates) {
     if (isRealSessionTitle(cand, cid)) {
       return String(cand).trim();
@@ -669,6 +677,8 @@ async function mount(ctx) {
     showWorktreePathHint: ctx?.settings?.get?.()?.showWorktreePathHint !== false,
     autoSortByLatestReply: Boolean(ctx?.settings?.get?.()?.autoSortByLatestReply),
     includeCliSessions: Boolean(ctx?.settings?.get?.()?.includeCliSessions),
+    showWorktreeSwarmWorkers: ctx?.settings?.get?.()?.showWorktreeSwarmWorkers !== false,
+    autoNameWorktrees: Boolean(ctx?.settings?.get?.()?.autoNameWorktrees),
     includeCliTrustedProjects: Boolean(ctx?.settings?.get?.()?.includeCliTrustedProjects),
     cliTrustedProjectsAllowlist: normalizePathFilterList(ctx?.settings?.get?.()?.cliTrustedProjectsAllowlist),
     cliTrustedProjectsBlocklist: normalizePathFilterList(ctx?.settings?.get?.()?.cliTrustedProjectsBlocklist),
@@ -712,6 +722,9 @@ async function mount(ctx) {
   let customizeBtnEl = null;
   let customizePopoverEl = null;
   let worktreeRefreshInFlight = false;
+  let autoNameSyncTimer = null;
+  let wtDiscoverySyncTimer = null;
+  let lastFocusWtSyncAt = 0;
   let popoverRefreshBtnEl = null;
   let inlineDialog = null; // { kind, ... }
   let guidanceBanner = null; // { cascadeId, worktreePath, windowPath, pcWebUrl }
@@ -1441,18 +1454,27 @@ async function mount(ctx) {
     const collapsedProjKeys = Object.keys(data?.collapsedNodes?.projects || {}).filter((k) => data.collapsedNodes.projects[k]).sort().join(',');
     const collapsedWtKeys = Object.keys(data?.collapsedNodes?.worktrees || {}).filter((k) => data.collapsedNodes.worktrees[k]).sort().join(',');
     const sessionSig = sessions
-      .map((s) => `${s.cascadeId || ''}:${s.status || ''}:${s.isRunning ? 1 : 0}:${s.notFullyIdle ? 1 : 0}:${resolveSessionDisplayTitle(s, '')}:${s.title || ''}:${s.summary || ''}:${s.lastModifiedTime || ''}:${s.lastCompletedTime || ''}:${s.lastCompletedAt || ''}:${s.createdTime || ''}:${s.unread ? 1 : 0}:${s.needsAttention ? 1 : 0}:${s.pinned ? 1 : 0}:${s.archived ? 1 : 0}:${s.isCli ? 1 : 0}`)
+      .map((s) => `${s.cascadeId || ''}:${s.status || ''}:${s.isRunning ? 1 : 0}:${s.notFullyIdle ? 1 : 0}:${resolveSessionDisplayTitle(s, '')}:${s.title || ''}:${s.summary || ''}:${s.lastModifiedTime || ''}:${s.lastCompletedTime || ''}:${s.lastCompletedAt || ''}:${s.createdTime || ''}:${s.unread ? 1 : 0}:${s.needsAttention ? 1 : 0}:${s.pinned ? 1 : 0}:${s.archived ? 1 : 0}:${s.isCli ? 1 : 0}:${s.isSwarmWorker ? 1 : 0}:${s.agentName || ''}`)
       .join('|');
     const groupSig = groups.map((g) => `${g.id || ''}:${g.name || ''}:${g.icon || ''}:${g.pinned ? 1 : 0}:${g.collapsed ? 1 : 0}`).join(',');
     const projectSig = projects.map((p) => {
-      const archWtCount = Array.isArray(p.worktrees) ? p.worktrees.filter((w) => w.archived).length : 0;
-      return `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}:${p.collapsed ? 1 : 0}:${archWtCount}`;
+      const wts = Array.isArray(p.worktrees) ? p.worktrees : [];
+      const archWtCount = wts.filter((w) => w.archived).length;
+      const wtNameSig = wts
+        .filter((w) => w?.customName)
+        .map((w) => `${w.worktreeId}=${w.customName}:${w.customNameSource || ''}`)
+        .join(';');
+      return `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}:${p.collapsed ? 1 : 0}:${archWtCount}:${wtNameSig}`;
     }).join(',');
     const sideQuestions = Array.isArray(data?.sideQuestions) ? data.sideQuestions : [];
     const sqSig = sideQuestions
       .map((sq) => `${sq.cascadeId || ''}:${sq.parentConversationId || ''}:${sq.status || ''}:${sq.isRunning ? 1 : 0}:${sq.stepCount || 0}:${sq.lastCompletedTime || ''}`)
       .join('|');
-    return `${rev}#${collapsedProjKeys}#${collapsedWtKeys}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${Number(data?.archivedProjectCount || 0)}#${Number(data?.archivedWorktreeCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}#${sqSig}`;
+    const wtSessSig = (Array.isArray(data?.worktreeSessions) ? data.worktreeSessions : [])
+      .filter((w) => w && (w.preparing || w.prepareError))
+      .map((w) => `${w.id || w.worktreePath || ''}:${w.preparing ? 1 : 0}:${w.preparePercent ?? ''}:${w.prepareError || ''}`)
+      .join('|');
+    return `${rev}#${collapsedProjKeys}#${collapsedWtKeys}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${Number(data?.archivedProjectCount || 0)}#${Number(data?.archivedWorktreeCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}#${sqSig}#${wtSessSig}`;
   }
 
   function prunePendingTitleSessions(sessions = []) {
@@ -1600,6 +1622,30 @@ async function mount(ctx) {
       activeSessionId = domSid;
       activeChanged = true;
     }
+    if (data.autoNamePending && !disposed) {
+      if (autoNameSyncTimer) clearTimeout(autoNameSyncTimer);
+      autoNameSyncTimer = setTimeout(() => {
+        autoNameSyncTimer = null;
+        if (!disposed) {
+          void refreshBootstrap({ orgOnly: true, followUp: true });
+        }
+      }, 250);
+    } else if (autoNameSyncTimer) {
+      clearTimeout(autoNameSyncTimer);
+      autoNameSyncTimer = null;
+    }
+    if (data.worktreeDiscoveryPending && !disposed) {
+      if (wtDiscoverySyncTimer) clearTimeout(wtDiscoverySyncTimer);
+      wtDiscoverySyncTimer = setTimeout(() => {
+        wtDiscoverySyncTimer = null;
+        if (!disposed) {
+          void refreshBootstrap({ orgOnly: true, followUp: true });
+        }
+      }, 300);
+    } else if (wtDiscoverySyncTimer) {
+      clearTimeout(wtDiscoverySyncTimer);
+      wtDiscoverySyncTimer = null;
+    }
     syncAutoExpandActiveWorktree();
     const sqUiChanged = syncSideQuestionState(nextOrgPayload.sideQuestions);
     scheduleSessionSyncPoll();
@@ -1632,6 +1678,8 @@ async function mount(ctx) {
     const reqSeq = ++bootstrapRequestSeq;
     const reqEpoch = bootstrapSettingsEpoch;
     const reqIncludeCliSessions = settings.includeCliSessions;
+    const reqShowWorktreeSwarmWorkers = settings.showWorktreeSwarmWorkers;
+    const reqAutoNameWorktrees = settings.autoNameWorktrees;
     const reqIncludeCliTrustedProjects = settings.includeCliTrustedProjects;
     const reqCliTrustedProjectsAllowlist = settings.cliTrustedProjectsAllowlist;
     const reqCliTrustedProjectsBlocklist = settings.cliTrustedProjectsBlocklist;
@@ -1640,6 +1688,8 @@ async function mount(ctx) {
       || reqEpoch !== bootstrapSettingsEpoch
       || reqSeq < latestAppliedBootstrapSeq
       || reqIncludeCliSessions !== settings.includeCliSessions
+      || reqShowWorktreeSwarmWorkers !== settings.showWorktreeSwarmWorkers
+      || reqAutoNameWorktrees !== settings.autoNameWorktrees
       || reqIncludeCliTrustedProjects !== settings.includeCliTrustedProjects
       || !sameStringList(reqCliTrustedProjectsAllowlist, settings.cliTrustedProjectsAllowlist)
       || !sameStringList(reqCliTrustedProjectsBlocklist, settings.cliTrustedProjectsBlocklist)
@@ -1649,6 +1699,8 @@ async function mount(ctx) {
         const res = await (/** @type {any} */ (ctx.bridge)).post('/bootstrap', {
           includeArchived: showArchived,
           includeCliSessions: reqIncludeCliSessions,
+          showWorktreeSwarmWorkers: reqShowWorktreeSwarmWorkers,
+          autoNameWorktrees: reqAutoNameWorktrees,
           includeCliTrustedProjects: reqIncludeCliTrustedProjects,
           cliTrustedProjectsAllowlist: reqCliTrustedProjectsAllowlist,
           cliTrustedProjectsBlocklist: reqCliTrustedProjectsBlocklist,
@@ -3041,6 +3093,27 @@ async function mount(ctx) {
       await refreshBootstrap();
     } else {
       toastBanner = { tone: 'error', text: translateError(res?.error, 'error.renameGroupFailed') };
+      render();
+    }
+    return res;
+  }
+
+  async function renameWorktree(worktreeId, name) {
+    const clean = String(name ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+    if (clean.length > 80) {
+      toastBanner = { tone: 'error', text: t('error.invalidWorktreeName') };
+      render();
+      return { ok: false, error: 'INVALID_WORKTREE_NAME' };
+    }
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/worktree/rename', {
+      worktreeId,
+      name: clean
+    });
+    if (res?.ok) {
+      inlineDialog = null;
+      await refreshBootstrap({ orgOnly: true });
+    } else {
+      toastBanner = { tone: 'error', text: translateError(res?.error, 'error.renameWorktreeFailed') };
       render();
     }
     return res;
@@ -5738,6 +5811,11 @@ async function mount(ctx) {
       isWindowBlurred = Boolean(doc?.hidden);
       syncAnimationPauseState();
       if (syncSideQuestionState()) render();
+      const nowMs = Date.now();
+      if (!disposed && !isWindowBlurred && (nowMs - lastFocusWtSyncAt) >= 2000) {
+        lastFocusWtSyncAt = nowMs;
+        void refreshBootstrap({ skipWorktrees: true, followUp: true });
+      }
     };
     const onResize = () => {
       if (openMenuKey) dismissOpenMenusInDom();
@@ -6146,8 +6224,22 @@ async function mount(ctx) {
     const windowWs = orgState.hostWindowWorkspace || '';
     const normSessionWs = normalizeWsComparePath(sessionWs);
     const normWindowWs = normalizeWsComparePath(windowWs);
+    const isSameWindowCandidate = Boolean(
+      normWindowWs && (
+        normSessionWs === normWindowWs
+        || (session.isSwarmWorker && Array.isArray(session.workspaces) && session.workspaces.some((ws) => {
+          const u = ws?.workspaceFolderAbsoluteUri || ws?.workspaceUri || '';
+          return Boolean(u && normalizeWsComparePath(u) === normWindowWs);
+        }))
+        || (session.isSwarmWorker && session.projectId && (() => {
+          const p = orgState.projects.find((pr) => pr.id === session.projectId);
+          const repoRoot = p?.repoRootPath || p?.rootPath || '';
+          return Boolean(repoRoot && normalizeWsComparePath(repoRoot) === normWindowWs);
+        })())
+      )
+    );
     const isCrossWorkspace = Boolean(
-      normSessionWs && normWindowWs && normSessionWs !== normWindowWs
+      normSessionWs && normWindowWs && !isSameWindowCandidate
     );
 
     if (isCrossWorkspace) {
@@ -6977,6 +7069,28 @@ async function mount(ctx) {
     );
 
     addToggleRow(
+      t('customize.showWorktreeSwarmWorkers'),
+      settings.showWorktreeSwarmWorkers,
+      'data-customize-worktree-swarm-workers',
+      async (checked) => {
+        settings.showWorktreeSwarmWorkers = checked;
+        await ctx?.settings?.update?.({ showWorktreeSwarmWorkers: checked }).catch(() => null);
+        await refreshBootstrap();
+      }
+    );
+
+    addToggleRow(
+      t('customize.autoNameWorktrees'),
+      settings.autoNameWorktrees,
+      'data-customize-auto-name-worktrees',
+      async (checked) => {
+        settings.autoNameWorktrees = checked;
+        await ctx?.settings?.update?.({ autoNameWorktrees: checked }).catch(() => null);
+        await refreshBootstrap();
+      }
+    );
+
+    addToggleRow(
       t('customize.showCliTrustedProjects'),
       settings.includeCliTrustedProjects,
       'data-customize-cli-projects',
@@ -7197,9 +7311,15 @@ async function mount(ctx) {
       row.setAttribute('aria-busy', 'true');
     }
     row.setAttribute('data-pinned', session.pinned ? 'true' : 'false');
-    row.setAttribute('data-session-source', session.isCli ? 'cli' : 'desktop');
+    row.setAttribute('data-session-source', session.isCli ? 'cli' : (session.isSwarmWorker ? 'swarm-worker' : 'desktop'));
     if (session.isCli) {
       row.setAttribute('data-is-cli', 'true');
+    }
+    if (session.isSwarmWorker) {
+      row.setAttribute('data-swarm-worker', 'true');
+      if (session.agentName) {
+        row.setAttribute('data-swarm-agent', String(session.agentName));
+      }
     }
     row.setAttribute('data-menu-open', isMenuOpen ? 'true' : 'false');
     row.setAttribute('draggable', 'true');
@@ -7300,6 +7420,12 @@ async function mount(ctx) {
       cliBadge.setAttribute('data-badge', 'cli');
       cliBadge.setAttribute('title', t('session.cliBadgeTitle'));
       row.appendChild(cliBadge);
+    }
+    if (session.isSwarmWorker) {
+      const workerBadge = buildEl('span', 'agy-sb-swarm-worker-badge', t('session.swarmWorkerBadge'));
+      workerBadge.setAttribute('data-badge', 'swarm-worker');
+      workerBadge.setAttribute('title', t('session.swarmWorkerTitle', { agent: session.agentName || titleText }));
+      row.appendChild(workerBadge);
     }
     if (session.forkedFrom?.conversationId) {
       const forkBadge = buildEl('button', 'agy-sb-fork-badge');
@@ -7506,6 +7632,30 @@ async function mount(ctx) {
           await toggleSessionUnread(session);
         }
       }));
+
+      if (session.isSwarmWorker && session.parentConversationId) {
+        menu.appendChild(buildMenuItemEl({
+          label: t('action.jumpSwarmParent'),
+          iconSvg: ICON_SIDE_QUESTION_SVG,
+          action: 'jump-swarm-parent',
+          onClick: async () => {
+            dismissOpenMenusInDom();
+            const parentSession = orgState.sessions.find((s) => s.cascadeId === session.parentConversationId);
+            if (parentSession) {
+              await activateSessionRow(parentSession);
+            } else {
+              await activateSessionRow({
+                cascadeId: session.parentConversationId,
+                workspaceUri: session.workspaceUri || '',
+                worktreePath: session.worktreePath || '',
+                projectId: session.projectId || null,
+                workspaces: Array.isArray(session.workspaces) ? session.workspaces : [],
+                isSwarmWorker: true
+              });
+            }
+          }
+        }));
+      }
 
       if (sqSummary.state !== 'idle') {
         menu.appendChild(buildMenuItemEl({
@@ -7799,6 +7949,65 @@ async function mount(ctx) {
     return frag;
   }
 
+  function resolveWorktreeRowDisplay(wt) {
+    const isBare = Boolean(wt?.bare);
+    const wtDirName = normalizePathForCompare(wt?.path).split('/').filter(Boolean).pop() || '';
+    const localizedDisplayLabel = wt?.displayLabel === 'Main'
+      ? t('wt.mainBadge')
+      : (wt?.displayLabel === 'bare' ? t('wt.bareBadge') : wt?.displayLabel);
+    const branchDisplay = isBare
+      ? ''
+      : (wt?.detached
+        ? t('wt.detachedHead', { commit: wt.headShort || (wt.head ? wt.head.slice(0, 7) : 'HEAD') })
+        : String(wt?.branch || '').trim());
+    const rawSubpath = wt?.displaySubpath && wt.displaySubpath !== 'Main'
+      ? wt.displaySubpath
+      : (wtDirName || wt?.path || (wt?.displaySubpath === 'Main' ? t('wt.mainBadge') : ''));
+    const customName = typeof wt?.customName === 'string' && wt.customName.trim()
+      ? wt.customName.trim()
+      : '';
+    const customNameSource = customName ? (wt?.customNameSource === 'auto' ? 'auto' : 'manual') : null;
+
+    // Plan A: Custom alias > Git branch (non-detached) > folder name (for detached HEAD) > fallback
+    const defaultPrimary = isBare
+      ? t('wt.bareBadge')
+      : (wt?.detached
+        ? (wtDirName || branchDisplay || localizedDisplayLabel || wt?.path || '')
+        : (branchDisplay || wtDirName || localizedDisplayLabel || wt?.path || ''));
+    const primaryLabel = customName || defaultPrimary;
+
+    let secondaryText = rawSubpath;
+    if (customName) {
+      const parts = [];
+      if (branchDisplay && branchDisplay !== customName) parts.push(branchDisplay);
+      if (rawSubpath && rawSubpath !== customName && rawSubpath !== branchDisplay) parts.push(rawSubpath);
+      secondaryText = parts.join(' · ');
+    } else if (wt?.detached && wtDirName && branchDisplay) {
+      secondaryText = rawSubpath && rawSubpath !== wtDirName
+        ? `${branchDisplay} · ${rawSubpath}`
+        : branchDisplay;
+    }
+
+    const titleTooltip = customName
+      ? (customNameSource === 'auto'
+        ? t('wt.autoNamedTitle', { name: customName, branch: branchDisplay || wtDirName || wt?.path || '' })
+        : t('wt.customNameTitle', { name: customName, branch: branchDisplay || wtDirName || wt?.path || '' }))
+      : (branchDisplay
+        ? t('wt.branchTitle', { branch: branchDisplay })
+        : (wt?.path || primaryLabel));
+
+    return {
+      wtDirName,
+      branchDisplay,
+      customName,
+      customNameSource,
+      defaultPrimary,
+      primaryLabel,
+      secondaryText,
+      titleTooltip
+    };
+  }
+
   function renderWorktreeSubgroup(proj, wt, wtSessions, shortcutCounter, depth = 2, sortSessionsFn = null) {
     const d = clampDepth(depth);
     const wtWrap = buildEl('div', 'agy-sb-worktree-wrap');
@@ -7820,11 +8029,8 @@ async function mount(ctx) {
     );
     wtWrap.setAttribute('data-current-window', isCurrentWindow ? 'true' : 'false');
     wtWrap.setAttribute('data-has-active', hasActiveSessionInWt ? 'true' : 'false');
-    const branchDisplay = isBare
-      ? ''
-      : (wt.detached
-        ? t('wt.detachedHead', { commit: wt.headShort || (wt.head ? wt.head.slice(0, 7) : 'HEAD') })
-        : String(wt.branch || '').trim());
+    const wtDisp = resolveWorktreeRowDisplay(wt);
+    const branchDisplay = wtDisp.branchDisplay;
 
     const row = buildEl('div', `agy-sb-row ${indentClassForDepth(d)}`);
     row.setAttribute('data-node-type', 'worktree');
@@ -7832,6 +8038,12 @@ async function mount(ctx) {
     row.setAttribute('data-worktree-status', wt.status || 'ready');
     if (branchDisplay) {
       row.setAttribute('data-worktree-branch', branchDisplay);
+    }
+    if (wtDisp.customName) {
+      row.setAttribute('data-worktree-custom-name', wtDisp.customName);
+      if (wtDisp.customNameSource) {
+        row.setAttribute('data-worktree-name-source', wtDisp.customNameSource);
+      }
     }
     row.setAttribute('data-depth', String(d));
     row.setAttribute('data-collapsed', isExpanded ? 'false' : 'true');
@@ -7859,14 +8071,8 @@ async function mount(ctx) {
       }
     }
     row.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_WORKTREE_SVG));
-    const wtDirName = normalizePathForCompare(wt.path).split('/').filter(Boolean).pop() || '';
-    const localizedDisplayLabel = wt.displayLabel === 'Main'
-      ? t('wt.mainBadge')
-      : (wt.displayLabel === 'bare' ? t('wt.bareBadge') : wt.displayLabel);
-    const wtPrimaryBranch = branchDisplay || (isBare ? t('wt.bareBadge') : (wtDirName || localizedDisplayLabel || wt.path));
-    const wtSubpathText = wt.displaySubpath && wt.displaySubpath !== 'Main'
-      ? wt.displaySubpath
-      : (wtDirName || wt.path || (wt.displaySubpath === 'Main' ? t('wt.mainBadge') : ''));
+    const wtPrimaryBranch = wtDisp.primaryLabel;
+    const wtSubpathText = wtDisp.secondaryText;
 
     const stack = buildEl('div', 'agy-sb-wt-stack');
     const titleLine = buildEl('div', 'agy-sb-wt-title-line');
@@ -7874,10 +8080,8 @@ async function mount(ctx) {
     if (branchDisplay) {
       branchEl.setAttribute('data-role', 'worktree-branch');
       branchEl.setAttribute('data-branch', branchDisplay);
-      branchEl.setAttribute('title', t('wt.branchTitle', { branch: branchDisplay }));
-    } else {
-      branchEl.setAttribute('title', wt.path || wtPrimaryBranch);
     }
+    branchEl.setAttribute('title', wtDisp.titleTooltip);
     titleLine.appendChild(branchEl);
 
     if (wt.isMain && !wt.bare) {
@@ -7909,11 +8113,31 @@ async function mount(ctx) {
     } else if (isBare) {
       titleLine.appendChild(buildEl('span', 'agy-sb-tag', t('wt.bareBadge')));
     }
+    const isPreparing = Boolean(wt.preparing || wtRecord?.preparing);
+    const preparePercent = Number.isFinite(Number(wt.preparePercent ?? wtRecord?.preparePercent))
+      ? Number(wt.preparePercent ?? wtRecord?.preparePercent)
+      : null;
+    const prepareError = String(wt.prepareError || wtRecord?.prepareError || '').trim();
     if (removingWorktrees.has(wt.worktreeId)) {
       const rmBadge = buildEl('span', 'agy-sb-tag', t('wt.removingBadge'));
       rmBadge.setAttribute('data-tone', 'warn');
       rmBadge.setAttribute('data-badge', 'removing-worktree');
       titleLine.appendChild(rmBadge);
+    } else if (isPreparing) {
+      const prepLabel = (preparePercent !== null && preparePercent > 0 && preparePercent < 100)
+        ? t('wt.preparingBadgePercent', { percent: preparePercent })
+        : t('wt.preparingBadge');
+      const prepBadge = buildEl('span', 'agy-sb-tag', prepLabel);
+      prepBadge.setAttribute('data-tone', 'accent');
+      prepBadge.setAttribute('data-badge', 'preparing-worktree');
+      prepBadge.setAttribute('title', t('wt.preparingBadgeTitle'));
+      titleLine.appendChild(prepBadge);
+    } else if (prepareError) {
+      const prepErrBadge = buildEl('span', 'agy-sb-tag', t('wt.prepareErrorBadge'));
+      prepErrBadge.setAttribute('data-tone', 'danger');
+      prepErrBadge.setAttribute('data-badge', 'prepare-error-worktree');
+      prepErrBadge.setAttribute('title', prepareError);
+      titleLine.appendChild(prepErrBadge);
     } else if (wtRecord?.agentSource === 'external') {
       const extBtn = buildEl('button', 'agy-sb-tag', wtRecord.adapterId || t('bg.externalBadge'));
       extBtn.type = 'button';
@@ -8144,6 +8368,24 @@ async function mount(ctx) {
           }));
         }
       }
+      if (!isBare) {
+        menu.appendChild(buildMenuItemEl({
+          label: t('action.rename'),
+          iconSvg: ICON_EDIT_SVG,
+          action: 'rename-worktree',
+          onClick: () => {
+            dismissOpenMenusInDom();
+            inlineDialog = {
+              kind: 'rename-worktree',
+              worktreeId: wt.worktreeId,
+              currentName: wtDisp.customName || '',
+              hasCustomName: Boolean(wtDisp.customName),
+              defaultLabel: wtDisp.defaultPrimary
+            };
+            render();
+          }
+        }));
+      }
       if (!wt.isMain && !isBare) {
         const isWtPinned = Boolean(wt.pinned || orgState?.pins?.worktrees?.[wt.worktreeId]);
         menu.appendChild(buildMenuItemEl({
@@ -8175,13 +8417,17 @@ async function mount(ctx) {
         const isRemoving = removingWorktrees.has(wt.worktreeId);
         const removeDisabledTitle = wt.locked
           ? t('error.worktreeLocked')
-          : (hasRunning ? t('error.worktreeHasRunning') : (isRemoving ? t('wt.removingBadge') : ''));
+          : (hasRunning
+            ? t('error.worktreeHasRunning')
+            : (isPreparing
+              ? t('error.worktreePreparing')
+              : (isRemoving ? t('wt.removingBadge') : '')));
         menu.appendChild(buildMenuItemEl({
           label: t('action.removeWorktree'),
           iconSvg: ICON_TRASH_SVG,
           action: 'remove-worktree',
           tone: 'danger',
-          disabled: Boolean(wt.locked || hasRunning || isRemoving),
+          disabled: Boolean(wt.locked || hasRunning || isPreparing || isRemoving),
           title: removeDisabledTitle,
           onClick: () => {
             dismissOpenMenusInDom();
@@ -9375,6 +9621,49 @@ async function mount(ctx) {
       cancelBtn.type = 'button';
       cancelBtn.addEventListener('click', () => { inlineDialog = null; render(); });
       actions.appendChild(okBtn);
+      actions.appendChild(cancelBtn);
+      box.appendChild(actions);
+      return box;
+    }
+
+    if (inlineDialog.kind === 'rename-worktree') {
+      box.appendChild(buildEl('div', 'agy-sb-dialog-title', t('dialog.renameWorktreeTitle')));
+      const input = buildEl('input', 'agy-sb-search');
+      input.type = 'text';
+      input.setAttribute('data-field', 'worktree-rename-input');
+      input.value = inlineDialog.currentName || '';
+      input.placeholder = inlineDialog.defaultLabel
+        ? `${t('dialog.renameWorktreePlaceholder')} (${inlineDialog.defaultLabel})`
+        : t('dialog.renameWorktreePlaceholder');
+      input.addEventListener('input', (e) => {
+        if (inlineDialog) inlineDialog.currentName = String(e?.target?.value ?? input.value ?? '');
+      });
+      const commit = () => {
+        void renameWorktree(inlineDialog.worktreeId, input.value);
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e?.key === 'Enter') commit();
+        if (e?.key === 'Escape') { inlineDialog = null; render(); }
+      });
+      box.appendChild(input);
+      const actions = buildEl('div', 'agy-sb-banner-actions');
+      const okBtn = buildEl('button', 'agy-sb-btn', t('action.confirm'));
+      okBtn.type = 'button';
+      okBtn.setAttribute('data-action', 'confirm-rename-worktree');
+      okBtn.addEventListener('click', commit);
+      actions.appendChild(okBtn);
+      if (inlineDialog.hasCustomName) {
+        const resetBtn = buildEl('button', 'agy-sb-btn', t('dialog.renameWorktreeReset'));
+        resetBtn.type = 'button';
+        resetBtn.setAttribute('data-action', 'reset-worktree-name');
+        resetBtn.addEventListener('click', () => {
+          void renameWorktree(inlineDialog.worktreeId, '');
+        });
+        actions.appendChild(resetBtn);
+      }
+      const cancelBtn = buildEl('button', 'agy-sb-btn', t('action.cancel'));
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => { inlineDialog = null; render(); });
       actions.appendChild(cancelBtn);
       box.appendChild(actions);
       return box;
@@ -11506,7 +11795,7 @@ async function mount(ctx) {
     const q = searchQuery.trim().toLowerCase();
     const searchFilteredSessions = q
       ? orgState.sessions.filter((s) => {
-          const hay = `${s.title || ''} ${s.summary || ''} ${s.projectName || ''} ${s.worktreeBranch || ''} ${s.worktreePath || ''}`.toLowerCase();
+          const hay = `${s.title || ''} ${s.summary || ''} ${s.agentName || ''} ${s.projectName || ''} ${s.worktreeBranch || ''} ${s.worktreePath || ''}`.toLowerCase();
           return hay.includes(q);
         })
       : orgState.sessions;
@@ -11553,7 +11842,7 @@ async function mount(ctx) {
       ? orgState.projects.filter((p) => {
           if (p.groupId && groupNameMatchedIds.has(p.groupId)) return true;
           const projMatch = `${p.name || ''} ${p.rootPath || ''}`.toLowerCase().includes(q);
-          const wtMatch = Array.isArray(p.worktrees) && p.worktrees.some((w) => `${w.branch || ''} ${w.path || ''}`.toLowerCase().includes(q));
+          const wtMatch = Array.isArray(p.worktrees) && p.worktrees.some((w) => `${w.customName || ''} ${w.branch || ''} ${w.path || ''}`.toLowerCase().includes(q));
           const hasMatchedSessions = (sessionsByProj.get(p.id) || []).length > 0;
           return projMatch || wtMatch || hasMatchedSessions;
         })
@@ -11568,7 +11857,7 @@ async function mount(ctx) {
         if (!wt?.archived) continue;
         if (q) {
           const projMatch = `${p.name || ''} ${p.rootPath || ''}`.toLowerCase().includes(q);
-          const wtMatch = `${wt.branch || ''} ${wt.displayLabel || ''} ${wt.path || ''}`.toLowerCase().includes(q);
+          const wtMatch = `${wt.customName || ''} ${wt.branch || ''} ${wt.displayLabel || ''} ${wt.path || ''}`.toLowerCase().includes(q);
           const wtSessMatch = (sessionsByProj.get(p.id) || []).some((s) => s.worktreeId === wt.worktreeId);
           if (!projMatch && !wtMatch && !wtSessMatch) continue;
         }
@@ -11922,14 +12211,9 @@ async function mount(ctx) {
           row.setAttribute('data-depth', '1');
           row.setAttribute('data-menu-open', openMenuKey === `arch-wt:${wt.worktreeId}` ? 'true' : 'false');
           row.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_WORKTREE_SVG));
-          const wtDirName = normalizePathForCompare(wt.path).split('/').filter(Boolean).pop() || '';
-          const branchDisplay = wt.detached
-            ? t('wt.detachedHead', { commit: wt.headShort || (wt.head ? wt.head.slice(0, 7) : 'HEAD') })
-            : String(wt.branch || '').trim();
-          const wtPrimaryBranch = branchDisplay || wtDirName || wt.displayLabel || wt.path || wt.worktreeId;
-          const wtSubpathText = wt.displaySubpath && wt.displaySubpath !== 'Main'
-            ? wt.displaySubpath
-            : (wtDirName || wt.path || '');
+          const archWtDisp = resolveWorktreeRowDisplay(wt);
+          const wtPrimaryBranch = archWtDisp.primaryLabel || wt.worktreeId;
+          const wtSubpathText = archWtDisp.secondaryText;
           const stack = buildEl('div', 'agy-sb-wt-stack');
           const titleLine = buildEl('div', 'agy-sb-wt-title-line');
           const branchEl = buildEl('span', 'agy-sb-wt-branch', wtPrimaryBranch);
@@ -12361,6 +12645,7 @@ async function mount(ctx) {
       if (isPlainObject(nextVals)) {
         let autoExpandChanged = false;
         let includeCliChanged = false;
+        let showWorktreeSwarmChanged = false;
         let includeCliTrustedProjectsChanged = false;
         if (nextVals.viewMode === 'enhanced' || nextVals.viewMode === 'native') {
           settings.viewMode = nextVals.viewMode;
@@ -12393,6 +12678,21 @@ async function mount(ctx) {
         if (typeof nextVals.includeCliSessions === 'boolean') {
           includeCliChanged = settings.includeCliSessions !== nextVals.includeCliSessions;
           settings.includeCliSessions = nextVals.includeCliSessions;
+        }
+        if (typeof nextVals.showWorktreeSwarmWorkers === 'boolean') {
+          showWorktreeSwarmChanged = settings.showWorktreeSwarmWorkers !== nextVals.showWorktreeSwarmWorkers;
+          settings.showWorktreeSwarmWorkers = nextVals.showWorktreeSwarmWorkers;
+        }
+        if (typeof nextVals.autoNameWorktrees === 'boolean') {
+          const autoNameEnabledNow = !settings.autoNameWorktrees && nextVals.autoNameWorktrees;
+          settings.autoNameWorktrees = nextVals.autoNameWorktrees;
+          if (autoNameEnabledNow && !disposed) {
+            if (autoNameSyncTimer) clearTimeout(autoNameSyncTimer);
+            autoNameSyncTimer = setTimeout(() => {
+              autoNameSyncTimer = null;
+              if (!disposed) void refreshBootstrap({ orgOnly: true, followUp: true });
+            }, 250);
+          }
         }
         if (typeof nextVals.includeCliTrustedProjects === 'boolean') {
           includeCliTrustedProjectsChanged = settings.includeCliTrustedProjects !== nextVals.includeCliTrustedProjects;
@@ -12433,7 +12733,7 @@ async function mount(ctx) {
           setHealth(healthStatus, healthReason);
         }
         render();
-        if (includeCliChanged || includeCliTrustedProjectsChanged) {
+        if (includeCliChanged || showWorktreeSwarmChanged || includeCliTrustedProjectsChanged) {
           bootstrapSettingsEpoch += 1;
           void refreshBootstrap({ force: true, skipWorktrees: false });
         }
@@ -12448,6 +12748,16 @@ async function mount(ctx) {
     }
   }, 15_000);
   /** @type {any} */ (timeTickTimer).unref?.();
+  disposers.push(() => {
+    if (autoNameSyncTimer) {
+      clearTimeout(autoNameSyncTimer);
+      autoNameSyncTimer = null;
+    }
+    if (wtDiscoverySyncTimer) {
+      clearTimeout(wtDiscoverySyncTimer);
+      wtDiscoverySyncTimer = null;
+    }
+  });
   disposers.push(() => clearInterval(timeTickTimer));
 
   if (ctx?.events?.on) {
@@ -12477,7 +12787,7 @@ async function mount(ctx) {
       if (isExternal || forceSessionSync) {
         void refreshBootstrap({ skipWorktrees: true, force: true });
       } else {
-        void refreshBootstrap({ orgOnly: true });
+        void refreshBootstrap({ orgOnly: true, followUp: true });
       }
     }));
     disposers.push(ctx.events.on('sidebar:worktree-updated@1', () => {

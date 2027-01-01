@@ -809,3 +809,71 @@ test('removeWorktree 快照完整性 fail-closed：单文件/累计超 5MB 或�
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test('HostGitService: asyncCheckout creates worktree folder immediately via --no-checkout, checks out files in background, and sanitizes progress stderr', async () => {
+  const { sanitizeGitErrorOutput } = require('../src/core/git-service');
+
+  // 1. sanitizeGitErrorOutput collapses \r progress spam and produces clean timeout/error messages
+  const rawProgressSpam = "Preparing worktree (new branch 'project-workflow')\nUpdating files: 0% (8/1294)\rUpdating files: 1% (13/1294)\rUpdating files: 7% (97/1294)";
+  assert.equal(
+    sanitizeGitErrorOutput(rawProgressSpam, { killed: true }),
+    'Git command timed out while preparing worktree files'
+  );
+  assert.equal(
+    sanitizeGitErrorOutput(`${rawProgressSpam}\nfatal: cannot lock ref 'refs/heads/project-workflow'`, { killed: false }),
+    "fatal: cannot lock ref 'refs/heads/project-workflow'"
+  );
+
+  const { root, repoDir } = initTempRepoWithBareRemote();
+  const stateDir = makeTempDir('agy-git-async-state-');
+  try {
+    fs.writeFileSync(path.join(repoDir, 'file-a.txt'), 'alpha\n', 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'file-b.txt'), 'beta\n', 'utf8');
+    runGit(repoDir, ['add', '.']);
+    runGit(repoDir, ['commit', '-m', 'add files']);
+
+    const gitSvc = new HostGitService({ stateDir });
+    const events = [];
+    let resolveDone = null;
+    const donePromise = new Promise((resolve) => { resolveDone = resolve; });
+    const off = gitSvc.onWorktreeChanged((evt) => {
+      events.push(evt);
+      if (evt?.action === 'prepare-done' || evt?.action === 'prepare-error') {
+        resolveDone?.(evt);
+      }
+    });
+
+    try {
+      const wtPath = path.join(root, 'wt-async-fast');
+      const created = await gitSvc.createWorktree({
+        repoPath: repoDir,
+        worktreePath: wtPath,
+        branch: 'feat/async-checkout',
+        createBranch: true,
+        asyncCheckout: true
+      });
+      assert.equal(created.ok, true);
+      assert.equal(created.created, true);
+      assert.equal(created.preparing, true);
+      assert.equal(fs.existsSync(created.worktreePath), true, 'Worktree folder must exist immediately');
+      assert.equal(fs.existsSync(path.join(created.worktreePath, '.git')), true, '.git link must exist immediately');
+
+      // Wait for background checkout to finish
+      const finalEvt = await Promise.race([
+        donePromise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Background checkout timed out')), 10_000))
+      ]);
+      assert.equal(finalEvt.action, 'prepare-done');
+      assert.equal(gitSvc.getWorktreePrepareState(created.worktreePath), null);
+      assert.equal(fs.readFileSync(path.join(created.worktreePath, 'file-a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'alpha\n');
+      assert.equal(fs.readFileSync(path.join(created.worktreePath, 'file-b.txt'), 'utf8').replace(/\r\n/g, '\n'), 'beta\n');
+      assert.equal(runGit(created.worktreePath, ['status', '--porcelain']).trim(), '', 'Checked-out worktree must be clean');
+      assert.ok(events.some((e) => e.action === 'create' && e.preparing === true));
+    } finally {
+      off();
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

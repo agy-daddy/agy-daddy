@@ -211,37 +211,44 @@ test('listTasks aggregates non-standard PR↔Issue links, standalone open PRs, u
       }
     },
     services: {
-      async call(_svc, method) {
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
         if (method === 'listIssues') {
           return {
             ok: true,
-            issues: [
-              { number: 345, title: 'Sidebar group session', state: 'OPEN' }
-            ]
+            value: {
+              ok: true,
+              issues: [
+                { number: 345, title: 'Sidebar group session', state: 'OPEN' }
+              ]
+            }
           };
         }
         if (method === 'listPulls') {
           return {
             ok: true,
-            pulls: [
-              {
-                number: 348,
-                title: 'feat(sidebar): group sessions',
-                body: 'Refs #345',
-                state: 'OPEN',
-                headRefName: 'feat/sidebar-group-session'
-              },
-              {
-                number: 342,
-                title: 'feat(ui): slim plugin settings UI',
-                body: 'Standalone PR without issue',
-                state: 'OPEN',
-                headRefName: 'feat/slim-plugin-settings-ui'
-              }
-            ]
+            value: {
+              ok: true,
+              pulls: [
+                {
+                  number: 348,
+                  title: 'feat(sidebar): group sessions',
+                  body: 'Refs #345',
+                  state: 'OPEN',
+                  headRefName: 'feat/sidebar-group-session'
+                },
+                {
+                  number: 342,
+                  title: 'feat(ui): slim plugin settings UI',
+                  body: 'Standalone PR without issue',
+                  state: 'OPEN',
+                  headRefName: 'feat/slim-plugin-settings-ui'
+                }
+              ]
+            }
           };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     }
   };

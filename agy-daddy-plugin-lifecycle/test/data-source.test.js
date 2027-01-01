@@ -15,6 +15,7 @@ const {
   LocalTasksStore,
   LifecycleDataSource
 } = require('../src/data-source');
+const { FourRealmBus } = require('../../agy-daddy-host/src/core/bus');
 
 function makeTempGitRepo(remoteUrl = '') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lc-ds-'));
@@ -59,26 +60,32 @@ test('GitHub remote repo strictly uses host.services.call("github", ...) and nev
       }
     }),
     services: {
-      async call(serviceName, method, params) {
+      async call(serviceName, method, args) {
+        assert.ok(Array.isArray(args), 'host.services.call args must be an array');
+        const params = args[0] || {};
         serviceCalls.push({ serviceName, method, params });
         if (method === 'listIssues') {
           return {
             ok: true,
-            state: 'open',
-            issues: [
-              {
-                number: 42,
-                title: 'Implement feature X',
-                body: 'Details here',
-                state: 'open',
-                labels: [{ name: 'agy:auto' }],
-                author: { login: 'hubo1989' },
-                url: 'https://github.com/agy-daddy/demo/issues/42'
-              }
-            ]
+            unavailable: false,
+            value: {
+              ok: true,
+              state: 'open',
+              issues: [
+                {
+                  number: 42,
+                  title: 'Implement feature X',
+                  body: 'Details here',
+                  state: 'open',
+                  labels: [{ name: 'agy:auto' }],
+                  author: { login: 'hubo1989' },
+                  url: 'https://github.com/agy-daddy/demo/issues/42'
+                }
+              ]
+            }
           };
         }
-        return { ok: true };
+        return { ok: true, unavailable: false, value: { ok: true } };
       }
     }
   };
@@ -97,12 +104,48 @@ test('GitHub remote repo strictly uses host.services.call("github", ...) and nev
   assert.equal(serviceCalls.length, 1);
   assert.equal(serviceCalls[0].serviceName, 'github');
   assert.equal(serviceCalls[0].method, 'listIssues');
+  assert.equal(serviceCalls[0].params.repoPath, repoDir);
+  assert.equal(serviceCalls[0].params.repo, 'agy-daddy/demo');
 
   // Even calling updateLocalTaskMetadata must NOT create .agents/TASKS.md
   const skipRes = await ds.updateLocalTaskMetadata(repoDir, '#42', { section: 'in_progress' });
   assert.equal(skipRes.skipped, true);
   assert.equal(fs.existsSync(path.join(repoDir, '.agents', 'TASKS.md')), false);
   assert.equal(fs.existsSync(path.join(repoDir, 'TASKS.md')), false);
+});
+
+test('LifecycleDataSource forwards repoPath/repo and unwraps value over real FourRealmBus', async (t) => {
+  const repoDir = makeTempGitRepo('https://github.com/agy-daddy/demo.git');
+  t.after(() => fs.rmSync(repoDir, { recursive: true, force: true }));
+
+  const bus = new FourRealmBus();
+  const received = [];
+  bus.provideService('agy-daddy.github', 'github', {
+    async listIssues(params = {}) {
+      received.push(params);
+      return {
+        ok: true,
+        issues: [{ number: 7, title: 'Bus wired issue', state: 'open' }]
+      };
+    }
+  }, { version: '1.0.0', realm: 'node' });
+
+  const ds = new LifecycleDataSource({
+    host: {
+      services: {
+        call: (name, method, args = [], opts = {}) => bus.callService(name, method, args, { ...opts, callerRealm: 'node' })
+      }
+    }
+  });
+
+  const res = await ds.listTasks({ repoPath: repoDir });
+  assert.equal(res.ok, true);
+  assert.equal(res.dataSource, 'github');
+  assert.equal(res.tasks.length, 1);
+  assert.equal(res.tasks[0].id, '#7');
+  assert.equal(received.length, 1);
+  assert.equal(received[0].repoPath, repoDir);
+  assert.equal(received[0].repo, 'agy-daddy/demo');
 });
 
 test('GitHub repo surfaces structured error when github service is unavailable or unauthenticated', async (t) => {

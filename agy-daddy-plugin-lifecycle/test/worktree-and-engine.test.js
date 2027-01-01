@@ -65,36 +65,44 @@ test('Worktree derivation is idempotent, writes CURRENT_TASK.md, excludes via .g
     git: scopedGit,
     approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
     services: {
-      async call(svc, method, params) {
+      async call(svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
         githubCalls.push({ svc, method, params });
         if (method === 'getIssue') {
           return {
             ok: true,
-            issue: {
-              number: 17,
-              title: 'Add lifecycle engine',
-              body: 'Full details for issue 17',
-              state: 'open',
-              url: 'https://github.com/agy-daddy/demo/issues/17'
+            value: {
+              ok: true,
+              issue: {
+                number: 17,
+                title: 'Add lifecycle engine',
+                body: 'Full details for issue 17',
+                state: 'open',
+                url: 'https://github.com/agy-daddy/demo/issues/17'
+              }
             }
           };
         }
         if (method === 'listIssues') {
           return {
             ok: true,
-            issues: [{ number: 17, title: 'Add lifecycle engine', state: 'open' }]
+            value: {
+              ok: true,
+              issues: [{ number: 17, title: 'Add lifecycle engine', state: 'open' }]
+            }
           };
         }
         if (method === 'listPulls') {
-          return { ok: true, pulls: [] };
+          return { ok: true, value: { ok: true, pulls: [] } };
         }
         if (method === 'createPull') {
-          return { ok: true, pull: { number: 99, state: 'open', headRefName: params.head, title: params.title, body: params.body } };
+          return { ok: true, value: { ok: true, pull: { number: 99, state: 'open', headRefName: params.head, title: params.title, body: params.body } } };
         }
         if (method === 'mergePull') {
-          return { ok: true, merged: true, number: params.number };
+          return { ok: true, value: { ok: true, merged: true, number: params.number } };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     }
   };
@@ -247,18 +255,20 @@ test('createPullRequest respects autoCloseIssue setting/override (Refs #N vs Clo
     },
     approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
     services: {
-      async call(_svc, method, params) {
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
         capturedCalls.push({ method, params });
         if (method === 'getIssue') {
-          return { ok: true, issue: { number: 42, title: 'Keep open until verified', body: 'details', state: 'open' } };
+          return { ok: true, value: { ok: true, issue: { number: 42, title: 'Keep open until verified', body: 'details', state: 'open' } } };
         }
         if (method === 'createPull') {
-          return { ok: true, pull: { number: 100, body: params.body } };
+          return { ok: true, value: { ok: true, pull: { number: 100, body: params.body } } };
         }
         if (method === 'mergePull') {
-          return { ok: true, merged: true, mergeMethod: params.mergeMethod };
+          return { ok: true, value: { ok: true, merged: true, mergeMethod: params.mergeMethod } };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     }
   };
@@ -337,12 +347,14 @@ test('LifecycleEngine mergePull forwards requireChecksPassing from settings or c
   const mergeCalls = [];
   const host = {
     services: {
-      async call(_svc, method, params) {
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
         if (method === 'mergePull') {
           mergeCalls.push(params);
-          return { ok: true, merged: true };
+          return { ok: true, value: { ok: true, merged: true } };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     }
   };

@@ -5,7 +5,14 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { SHADOW_CSS, MODAL_SHADOW_CSS } = require('../src/styles');
+const { HOST_TOGGLE_CSS, SHADOW_CSS, MODAL_SHADOW_CSS, MENU_SHADOW_CSS } = require('../src/styles');
+const {
+  computeFlyoutMenuPosition,
+  computeSubmenuFlyoutPosition,
+  SUBMENU_SAFE_TRIANGLE_SPEC,
+  computeSubmenuSafeTriangle,
+  isPointInSafeTriangle
+} = require('../src/renderer');
 
 function loadPlaywright() {
   const mods = ['playwright', 'playwright-core'];
@@ -41,8 +48,13 @@ function loadPlaywright() {
 test('sidebar UI styles enforce WCAG danger tokens, focus-visible, viewport-safe modal, and reduced-motion', () => {
   assert.match(SHADOW_CSS, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
   assert.match(MODAL_SHADOW_CSS, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.match(MENU_SHADOW_CSS, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
   assert.doesNotMatch(SHADOW_CSS, /#fca5a5|#f87171/i);
   assert.doesNotMatch(MODAL_SHADOW_CSS, /#fca5a5|#f87171/i);
+  assert.doesNotMatch(MENU_SHADOW_CSS, /#fca5a5|#f87171/i);
+  assert.match(MENU_SHADOW_CSS, /\.agy-sb-menu\[data-flyout="true"\]/);
+  assert.match(MENU_SHADOW_CSS, /\.agy-sb-submenu\[data-flyout="true"\]/);
+  assert.match(MENU_SHADOW_CSS, /prefers-reduced-motion:\s*reduce/);
   assert.doesNotMatch(MODAL_SHADOW_CSS, /backdrop-filter\s*:/);
   assert.match(SHADOW_CSS, /--ag-text-danger/);
   assert.match(MODAL_SHADOW_CSS, /--ag-text-danger/);
@@ -857,6 +869,234 @@ test('sidebar 4-level left alignment: monotonic 12px container step, worktree ca
   }
 });
 
+test('sidebar flyout more menu expands right of sidebar, cascades submenus without clipping, and stays within 1280x800 and 1024x680 viewports in light & dark themes', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    t.skip('Playwright not available in test environment');
+    return;
+  }
+  const browser = await pw.chromium.launch({ headless: true });
+  const shotDir = process.env.AGY_SIDEBAR_FLYOUT_SHOT_DIR ? path.resolve(process.env.AGY_SIDEBAR_FLYOUT_SHOT_DIR) : '';
+  if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
+  try {
+    const viewports = [
+      { width: 1280, height: 800 },
+      { width: 1024, height: 680 }
+    ];
+    for (const vp of viewports) {
+      const context = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' });
+      try {
+        const page = await context.newPage();
+        await page.setContent(`<!doctype html><html data-agy-theme="dark"><head><style>
+          html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; }
+          .app-shell { display: flex; width: 100%; height: 100%; }
+          aside.sidebar-panel { width: 272px; height: 100%; overflow: hidden; border-right: 1px solid rgba(128,128,128,0.2); flex-shrink: 0; }
+          main.workspace-stage { flex: 1; height: 100%; padding: 28px 32px; box-sizing: border-box; }
+          html[data-agy-theme="dark"] body { background: #101010; color: #e4e4e7; }
+          html[data-agy-theme="dark"] aside.sidebar-panel { background: #141416; }
+          html[data-agy-theme="light"] body { background: #f8fafc; color: #0a0a0c; }
+          html[data-agy-theme="light"] aside.sidebar-panel { background: #ffffff; }
+          ${HOST_TOGGLE_CSS}
+        </style></head><body>
+          <div class="app-shell">
+            <aside class="sidebar-panel" data-agy-sidebar-host="1" data-agy-sidebar-mode="enhanced">
+              <div id="agy-sidebar-enhanced-root"></div>
+            </aside>
+            <main class="workspace-stage">
+              <div style="opacity:0.62;font-size:13px;">主对话工作区</div>
+            </main>
+          </div>
+          <div id="agy-sidebar-menu-root"></div>
+        </body></html>`);
+
+        await page.evaluate(({ shadowCss, menuCss }) => {
+          const sbHost = document.getElementById('agy-sidebar-enhanced-root');
+          const sr = sbHost.attachShadow({ mode: 'open' });
+          const st = document.createElement('style');
+          st.textContent = shadowCss;
+          sr.appendChild(st);
+          const rowsHtml = Array.from({ length: 14 }, (_, idx) => {
+            const isTarget = idx === 2;
+            const isBottom = idx === 13;
+            return `<div class="agy-sb-row agy-sb-indent-2" data-node-type="session" data-depth="2" data-row-idx="${idx}" data-menu-open="${isTarget ? 'true' : 'false'}">
+              <span class="agy-sb-label">${isTarget ? '修复侧边栏更多菜单向右展开' : (isBottom ? '底部会话' : `历史对话任务 #${idx + 1}`)}</span>
+              <span class="agy-sb-meta"><span class="agy-sb-row-actions"><button type="button" class="agy-sb-icon-btn" data-action="session-menu" aria-expanded="${isTarget ? 'true' : 'false'}">⋯</button></span></span>
+            </div>`;
+          }).join('');
+          const shell = document.createElement('div');
+          shell.className = 'agy-sb-shell';
+          shell.innerHTML = `
+            <div class="agy-sb-header">
+              <div class="agy-sb-top-row"><span class="agy-sb-title">工作区</span></div>
+              <input class="agy-sb-search" placeholder="搜索分组、项目、工作树或会话..." />
+            </div>
+            <div class="agy-sb-content"><div class="agy-sb-body">
+              <div class="agy-sb-row agy-sb-indent-0" data-node-type="project" data-depth="0"><span class="agy-sb-label">agy-daddy</span></div>
+              <div class="agy-sb-session-list">${rowsHtml}</div>
+            </div></div>`;
+          sr.appendChild(shell);
+
+          const mHost = document.getElementById('agy-sidebar-menu-root');
+          const msr = mHost.attachShadow({ mode: 'open' });
+          const mst = document.createElement('style');
+          mst.textContent = menuCss;
+          msr.appendChild(mst);
+          const tpl = document.createElement('template');
+          tpl.innerHTML = `
+            <div class="agy-sb-menu" role="menu" data-flyout="true" data-menu-type="session">
+              <button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">重命名</span></button>
+              <button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">置顶</span></button>
+              <button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">标记为未读</span></button>
+              <div class="agy-sb-menu-divider"></div>
+              <div class="agy-sb-submenu-wrap" data-submenu-open="false"><button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">复制</span><span class="agy-sb-menu-chevron">▸</span></button></div>
+              <div class="agy-sb-submenu-wrap" data-submenu-open="true"><button type="button" class="agy-sb-menu-item" role="menuitem" data-action="session-split-submenu" aria-expanded="true"><span class="agy-sb-menu-label">分屏</span><span class="agy-sb-menu-chevron">▸</span></button></div>
+              <div class="agy-sb-submenu-wrap" data-submenu-open="false"><button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">分叉会话</span><span class="agy-sb-menu-chevron">▸</span></button></div>
+              <div class="agy-sb-menu-divider"></div>
+              <button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">归档</span></button>
+              <button type="button" class="agy-sb-menu-item" role="menuitem" data-tone="danger"><span class="agy-sb-menu-label">删除</span></button>
+            </div>
+            <div class="agy-sb-submenu" role="menu" data-flyout="true" data-submenu-open="true">
+              <button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">在右侧分屏打开</span></button>
+              <button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">在新窗口打开</span></button>
+              <button type="button" class="agy-sb-menu-item" role="menuitem"><span class="agy-sb-menu-label">在 PC-Web 打开</span></button>
+            </div>`;
+          msr.appendChild(tpl.content);
+        }, { shadowCss: SHADOW_CSS, menuCss: MENU_SHADOW_CSS });
+
+        for (const theme of ['dark', 'light']) {
+          await page.evaluate((tName) => {
+            document.documentElement.setAttribute('data-agy-theme', tName);
+            document.getElementById('agy-sidebar-enhanced-root').setAttribute('data-agy-theme', tName);
+            document.getElementById('agy-sidebar-menu-root').setAttribute('data-agy-theme', tName);
+          }, theme);
+
+          const stdRects = await page.evaluate(() => {
+            const sbHost = document.getElementById('agy-sidebar-enhanced-root');
+            const sr = sbHost.shadowRoot;
+            const msr = document.getElementById('agy-sidebar-menu-root').shadowRoot;
+            const row = sr.querySelector('[data-row-idx="2"]');
+            const trigger = row.querySelector('button[data-action="session-menu"]');
+            const menu = msr.querySelector('.agy-sb-menu');
+            const sub = msr.querySelector('.agy-sb-submenu');
+            const toPlain = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
+            return {
+              sidebarRect: toPlain(sbHost.getBoundingClientRect()),
+              rowRect: toPlain(row.getBoundingClientRect()),
+              triggerRect: toPlain(trigger.getBoundingClientRect()),
+              menuRect: toPlain(menu.getBoundingClientRect()),
+              subRect: toPlain(sub.getBoundingClientRect())
+            };
+          });
+          const primaryPos = computeFlyoutMenuPosition({
+            triggerRect: stdRects.triggerRect,
+            rowRect: stdRects.rowRect,
+            sidebarRect: stdRects.sidebarRect,
+            menuWidth: stdRects.menuRect.width,
+            menuHeight: stdRects.menuRect.height,
+            viewportWidth: vp.width,
+            viewportHeight: vp.height
+          });
+          await page.evaluate((pos) => {
+            const msr = document.getElementById('agy-sidebar-menu-root').shadowRoot;
+            const menu = msr.querySelector('.agy-sb-menu');
+            menu.setAttribute('data-placement', pos.placement);
+            menu.style.left = `${pos.left}px`;
+            menu.style.top = `${pos.top}px`;
+            menu.style.maxHeight = `${pos.maxHeight}px`;
+          }, primaryPos);
+
+          const subInputs = await page.evaluate(() => {
+            const msr = document.getElementById('agy-sidebar-menu-root').shadowRoot;
+            const menu = msr.querySelector('.agy-sb-menu');
+            const splitBtn = msr.querySelector('button[data-action="session-split-submenu"]');
+            const sub = msr.querySelector('.agy-sb-submenu');
+            const toPlain = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
+            return {
+              parentMenuRect: toPlain(menu.getBoundingClientRect()),
+              triggerRect: toPlain(splitBtn.getBoundingClientRect()),
+              subRect: toPlain(sub.getBoundingClientRect())
+            };
+          });
+          const subPos = computeSubmenuFlyoutPosition({
+            parentMenuRect: subInputs.parentMenuRect,
+            triggerRect: subInputs.triggerRect,
+            submenuWidth: subInputs.subRect.width,
+            submenuHeight: subInputs.subRect.height,
+            viewportWidth: vp.width,
+            viewportHeight: vp.height
+          });
+          const finalGeo = await page.evaluate((pos) => {
+            const sbHost = document.getElementById('agy-sidebar-enhanced-root');
+            const msr = document.getElementById('agy-sidebar-menu-root').shadowRoot;
+            const menu = msr.querySelector('.agy-sb-menu');
+            const sub = msr.querySelector('.agy-sb-submenu');
+            sub.setAttribute('data-placement', pos.placement);
+            sub.style.left = `${pos.left}px`;
+            sub.style.top = `${pos.top}px`;
+            sub.style.maxHeight = `${pos.maxHeight}px`;
+            const mr = menu.getBoundingClientRect();
+            const srRect = sbHost.getBoundingClientRect();
+            const subr = sub.getBoundingClientRect();
+            return {
+              sidebarRight: srRect.right,
+              menu: { left: mr.left, top: mr.top, right: mr.right, bottom: mr.bottom, width: mr.width, height: mr.height },
+              sub: { left: subr.left, top: subr.top, right: subr.right, bottom: subr.bottom, width: subr.width, height: subr.height },
+              docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+            };
+          }, subPos);
+
+          assert.equal(finalGeo.docOverflow, false);
+          assert.ok(finalGeo.menu.left >= finalGeo.sidebarRight + 4);
+          assert.ok(finalGeo.menu.width >= 190);
+          assert.ok(finalGeo.menu.top >= 8 && finalGeo.menu.bottom <= vp.height - 8);
+          assert.ok(finalGeo.sub.left >= finalGeo.menu.right + 2);
+          assert.ok(finalGeo.sub.top >= 8 && finalGeo.sub.bottom <= vp.height - 8);
+          assert.ok(finalGeo.sub.right <= vp.width - 8);
+
+          if (shotDir) {
+            await page.screenshot({ path: path.join(shotDir, `flyout-${theme}-${vp.width}x${vp.height}.png`) });
+          }
+
+          if (vp.height === 680) {
+            const bottomPos = computeFlyoutMenuPosition({
+              triggerRect: { left: 240, top: 642, right: 262, bottom: 664, width: 22, height: 22 },
+              rowRect: { left: 8, top: 638, right: 264, bottom: 668, width: 256, height: 30 },
+              sidebarRect: stdRects.sidebarRect,
+              menuWidth: finalGeo.menu.width,
+              menuHeight: finalGeo.menu.height,
+              viewportWidth: vp.width,
+              viewportHeight: vp.height
+            });
+            const bottomGeo = await page.evaluate((pos) => {
+              const msr = document.getElementById('agy-sidebar-menu-root').shadowRoot;
+              const menu = msr.querySelector('.agy-sb-menu');
+              const sub = msr.querySelector('.agy-sb-submenu');
+              sub.setAttribute('data-submenu-open', 'false');
+              menu.style.left = `${pos.left}px`;
+              menu.style.top = `${pos.top}px`;
+              menu.style.maxHeight = `${pos.maxHeight}px`;
+              const mr = menu.getBoundingClientRect();
+              const delBtn = menu.querySelector('[data-tone="danger"]');
+              const dr = delBtn.getBoundingClientRect();
+              return { top: mr.top, bottom: mr.bottom, deleteBottom: dr.bottom };
+            }, bottomPos);
+            assert.ok(bottomGeo.top >= 8 && bottomGeo.bottom <= vp.height - 8);
+            assert.ok(bottomGeo.deleteBottom <= vp.height - 8);
+            await page.evaluate(() => {
+              const msr = document.getElementById('agy-sidebar-menu-root').shadowRoot;
+              msr.querySelector('.agy-sb-submenu')?.setAttribute('data-submenu-open', 'true');
+            });
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test('Worktree Swarm Worker row badge geometry, long-title truncation, and light/dark contrast across 1280x800 and 1024x680', async (t) => {
   const pw = loadPlaywright();
   if (!pw) {
@@ -962,6 +1202,237 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: ${isL
           await context.close();
         }
       }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('real Chromium mouse slide: safe triangle stays identical across slide start, diagonal slide, exterior pointer exit without closing, and switch to next submenu', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    t.skip('Playwright not available in test environment');
+    return;
+  }
+  const pluginRoot = path.resolve(__dirname, '..');
+  const modules = {
+    './conversation-actions': fs.readFileSync(path.join(pluginRoot, 'src', 'conversation-actions.js'), 'utf8'),
+    './side-question-unread': fs.readFileSync(path.join(pluginRoot, 'src', 'side-question-unread.js'), 'utf8'),
+    './styles': fs.readFileSync(path.join(pluginRoot, 'src', 'styles.js'), 'utf8'),
+    './renderer': fs.readFileSync(path.join(pluginRoot, 'src', 'renderer.js'), 'utf8')
+  };
+  const zhJson = fs.readFileSync(path.join(pluginRoot, 'locales', 'zh-CN.json'), 'utf8');
+  const enJson = fs.readFileSync(path.join(pluginRoot, 'locales', 'en.json'), 'utf8');
+
+  const browser = await pw.chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await page.route('http://127.0.0.1/agy-sidebar-slide-test', (route) => {
+        route.fulfill({
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          body: `<!doctype html><html data-agy-theme="dark"><head><style>
+            html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #101010; }
+            aside[data-testid="sidebar-panel"] { width: 272px; height: 100%; overflow: hidden; display: flex; flex-direction: column; }
+          </style></head><body>
+            <aside data-testid="sidebar-panel"></aside>
+          </body></html>`
+        });
+      });
+      await page.goto('http://127.0.0.1/agy-sidebar-slide-test');
+
+      await page.evaluate(({ modulesSrc, zhRaw, enRaw }) => {
+        const cache = {
+          '../locales/zh-CN.json': JSON.parse(zhRaw),
+          '../locales/en.json': JSON.parse(enRaw)
+        };
+        function req(id) {
+          if (cache[id]) return cache[id];
+          const src = modulesSrc[id];
+          if (!src) throw new Error(`Unknown module: ${id}`);
+          const mod = { exports: {} };
+          const fn = new Function('require', 'module', 'exports', src);
+          fn(req, mod, mod.exports);
+          cache[id] = mod.exports;
+          return mod.exports;
+        }
+        const renderer = req('./renderer');
+        const aside = document.querySelector('aside[data-testid="sidebar-panel"]');
+        const boot = {
+          ok: true,
+          version: 2,
+          revision: 1,
+          groups: [],
+          projects: [{ id: 'proj-1', name: 'agy-daddy', rootPath: '/tmp/agy-daddy', archived: false, pinned: false, groupId: null, worktrees: [] }],
+          sessions: [{
+            cascadeId: 'ses-slide-1',
+            title: '安全三角滑动测试会话',
+            projectId: 'proj-1',
+            workspaceUri: 'file:///tmp/agy-daddy',
+            stepCount: 3,
+            archived: false,
+            pinned: false,
+            unread: false
+          }],
+          collapsedNodes: { projects: {}, worktrees: {} },
+          pins: { sessions: [], projects: [], groups: [] },
+          groupOrder: { pinned: [], normal: [] },
+          projectOrder: {},
+          sessionOrder: {},
+          worktreeTombstones: {},
+          archivedProjects: {},
+          archivedProjectCount: 0,
+          pcWebUrl: 'http://127.0.0.1:4199'
+        };
+        window.__sbRenderer = renderer;
+        return renderer.mount({
+          settings: { get: () => ({ viewMode: 'enhanced' }), onChange: () => () => {} },
+          styles: {
+            inject: (id, css) => {
+              const st = document.createElement('style');
+              st.id = `injected-${id}`;
+              st.textContent = css;
+              document.head.appendChild(st);
+              return () => st.remove();
+            }
+          },
+          bridge: { post: (route) => Promise.resolve(route === '/bootstrap' ? boot : { ok: true }) },
+          events: { on: () => () => {}, emit: () => {} },
+          state: { set: () => {}, get: () => null, subscribe: () => () => {} },
+          anchors: { query: (name) => (name === 'sidebar.root' ? aside : null), observe: () => () => {} },
+          services: { provide: () => () => {} }
+        });
+      }, { modulesSrc: modules, zhRaw: zhJson, enRaw: enJson });
+
+      await page.waitForFunction(() => {
+        const sr = document.querySelector('#agy-sidebar-enhanced-root')?.shadowRoot;
+        return Boolean(sr?.querySelector('[data-node-type="session"][data-session-id="ses-slide-1"]'));
+      });
+
+      const openBtnBox = await page.evaluate(() => {
+        const sr = document.querySelector('#agy-sidebar-enhanced-root').shadowRoot;
+        const btn = sr.querySelector('[data-node-type="session"][data-session-id="ses-slide-1"] button[data-action="session-menu"]');
+        const r = btn.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await page.mouse.click(openBtnBox.x, openBtnBox.y);
+      await page.waitForFunction(() => Boolean(document.getElementById('agy-sidebar-menu-root')?.shadowRoot?.querySelector('.agy-sb-menu')));
+
+      const readState = () => page.evaluate(() => {
+        const msr = document.getElementById('agy-sidebar-menu-root')?.shadowRoot;
+        const menu = msr?.querySelector('.agy-sb-menu') || null;
+        if (!menu) return { menuOpen: false };
+        const openSub = msr.querySelector('.agy-sb-submenu[data-submenu-open="true"]') || null;
+        const rectOf = (el) => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return {
+            left: Math.round(r.left),
+            top: Math.round(r.top),
+            right: Math.round(r.right),
+            bottom: Math.round(r.bottom),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            styleLeft: parseInt(el.style.left || '0', 10),
+            styleTop: parseInt(el.style.top || '0', 10),
+            offsetHeight: el.offsetHeight
+          };
+        };
+        const btnRect = (action) => rectOf(menu.querySelector(`button[data-action="${action}"]`));
+        return {
+          menuOpen: true,
+          openSubFor: openSub?.getAttribute('data-submenu-for') || null,
+          openSubRect: rectOf(openSub),
+          copyBtn: btnRect('session-copy-submenu'),
+          splitBtn: btnRect('session-split-submenu'),
+          forkBtn: btnRect('session-fork-submenu'),
+          tri: {
+            key: menu.getAttribute('data-safe-triangle-key'),
+            locked: menu.getAttribute('data-safe-triangle-locked'),
+            placement: menu.getAttribute('data-safe-triangle-placement'),
+            apex: menu.getAttribute('data-safe-triangle-apex'),
+            edgeX: Number(menu.getAttribute('data-safe-triangle-edge-x')),
+            topY: Number(menu.getAttribute('data-safe-triangle-top-y')),
+            bottomY: Number(menu.getAttribute('data-safe-triangle-bottom-y')),
+            padY: Number(menu.getAttribute('data-safe-triangle-pad-y')),
+            backoff: Number(menu.getAttribute('data-safe-triangle-backoff'))
+          }
+        };
+      });
+
+      const s0 = await readState();
+      assert.equal(s0.menuOpen, true);
+
+      await page.mouse.move(s0.copyBtn.left + 80, s0.copyBtn.top + 15, { steps: 4 });
+      await page.waitForFunction(() => Boolean(document.getElementById('agy-sidebar-menu-root')?.shadowRoot?.querySelector('.agy-sb-submenu[data-submenu-open="true"]')));
+
+      const sCopy0 = await readState();
+      await page.waitForTimeout(160);
+      const sCopySettled = await readState();
+      assert.equal(sCopy0.tri.edgeX, sCopySettled.openSubRect.styleLeft);
+      assert.equal(sCopy0.tri.topY, sCopySettled.openSubRect.styleTop - SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+      assert.equal(sCopy0.tri.bottomY, sCopySettled.openSubRect.styleTop + sCopySettled.openSubRect.offsetHeight + SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+      assert.equal(sCopy0.tri.backoff, SUBMENU_SAFE_TRIANGLE_SPEC.apexBackoffPx);
+      assert.equal(sCopy0.tri.padY, SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+
+      await page.mouse.move(sCopySettled.copyBtn.left + 110, sCopySettled.copyBtn.top + 15);
+      const beforeDepart = await readState();
+      await page.mouse.move(sCopySettled.splitBtn.left + 160, sCopySettled.splitBtn.top + 12, { steps: 5 });
+      const midSlide = await readState();
+      assert.equal(midSlide.openSubFor, beforeDepart.openSubFor);
+      assert.equal(midSlide.tri.locked, 'true');
+      assert.equal(midSlide.tri.edgeX, beforeDepart.tri.edgeX);
+      assert.equal(midSlide.tri.topY, beforeDepart.tri.topY);
+      assert.equal(midSlide.tri.bottomY, beforeDepart.tri.bottomY);
+
+      await page.mouse.move(sCopySettled.openSubRect.styleLeft - 2, sCopySettled.splitBtn.top + 18, { steps: 3 });
+      await page.mouse.move(sCopySettled.openSubRect.styleLeft - 2, sCopySettled.openSubRect.styleTop + sCopySettled.openSubRect.offsetHeight + 80, { steps: 5 });
+      await page.waitForTimeout(260);
+      const afterExterior = await readState();
+      assert.equal(afterExterior.menuOpen, true);
+      assert.equal(afterExterior.openSubFor, beforeDepart.openSubFor);
+      assert.deepEqual(afterExterior.tri, midSlide.tri);
+
+      await page.mouse.move(sCopySettled.openSubRect.styleLeft + 40, sCopySettled.openSubRect.styleTop + 20, { steps: 4 });
+      await page.mouse.move(860, 480, { steps: 6 });
+      await page.waitForTimeout(200);
+      const afterSubExterior = await readState();
+      assert.equal(afterSubExterior.menuOpen, true);
+      assert.equal(afterSubExterior.openSubFor, beforeDepart.openSubFor);
+
+      await page.mouse.move(sCopySettled.splitBtn.left + 90, sCopySettled.splitBtn.top + 15, { steps: 6 });
+      const sSplit0 = await readState();
+      assert.notEqual(sSplit0.openSubFor, beforeDepart.openSubFor);
+      await page.waitForTimeout(160);
+      const sSplitSettled = await readState();
+      assert.equal(sSplit0.tri.edgeX, sSplitSettled.openSubRect.styleLeft);
+      assert.equal(sSplit0.tri.topY, sSplitSettled.openSubRect.styleTop - SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+      assert.equal(sSplit0.tri.bottomY, sSplitSettled.openSubRect.styleTop + sSplitSettled.openSubRect.offsetHeight + SUBMENU_SAFE_TRIANGLE_SPEC.verticalPadPx);
+      assert.equal(sSplit0.tri.backoff, sCopy0.tri.backoff);
+      assert.equal(sSplit0.tri.padY, sCopy0.tri.padY);
+
+      await page.mouse.move(sSplitSettled.splitBtn.left + 110, sSplitSettled.splitBtn.top + 15);
+      const splitBeforeDepart = await readState();
+      await page.mouse.move(sSplitSettled.forkBtn.left + 165, sSplitSettled.forkBtn.top + 12, { steps: 5 });
+      const splitMidSlide = await readState();
+      assert.equal(splitMidSlide.openSubFor, splitBeforeDepart.openSubFor);
+      assert.equal(splitMidSlide.tri.locked, 'true');
+      assert.equal(splitMidSlide.tri.edgeX, splitBeforeDepart.tri.edgeX);
+      assert.equal(splitMidSlide.tri.topY, splitBeforeDepart.tri.topY);
+      assert.equal(splitMidSlide.tri.bottomY, splitBeforeDepart.tri.bottomY);
+
+      await page.mouse.move(900, 140, { steps: 5 });
+      await page.waitForTimeout(260);
+      const splitAfterExterior = await readState();
+      assert.equal(splitAfterExterior.menuOpen, true);
+      assert.equal(splitAfterExterior.openSubFor, splitBeforeDepart.openSubFor);
+      assert.deepEqual(splitAfterExterior.tri, splitMidSlide.tri);
+
+      await page.evaluate(() => window.__sbRenderer?.dispose?.());
+    } finally {
+      await context.close();
     }
   } finally {
     await browser.close();

@@ -3447,44 +3447,6 @@ async function activate(host) {
     }
   }
 
-  async function handleSessionMoveProject(body = {}) {
-    const cascadeId = String(body.cascadeId || '').trim();
-    if (!cascadeId) {
-      return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
-    }
-    const rawProjectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
-    const projectId = rawProjectId || 'outside-of-project';
-    if (!host?.rpc || typeof host.rpc.call !== 'function') {
-      return { ok: false, statusCode: 503, error: 'MOVE_PROJECT_UNAVAILABLE' };
-    }
-    let updated = false;
-    try {
-      await host.rpc.call('UpdateConversationAnnotations', {
-        cascadeId,
-        annotations: { projectId }
-      });
-      updated = true;
-    } catch {
-      const convRes = await callConversationService('UpdateConversation', {
-        conversationId: cascadeId,
-        annotations: { projectId }
-      }).catch(() => null);
-      if (convRes) updated = true;
-    }
-    if (!updated) {
-      return { ok: false, statusCode: 503, error: 'MOVE_PROJECT_UNAVAILABLE' };
-    }
-    const matched = latestSessions.find((s) => s.cascadeId === cascadeId);
-    if (matched) {
-      matched.nativeProjectId = projectId === 'outside-of-project' ? null : projectId;
-    }
-    return {
-      ok: true,
-      cascadeId,
-      projectId
-    };
-  }
-
   async function handleSessionDelete(body = {}) {
     const cascadeId = String(body.cascadeId || '').trim();
     if (!cascadeId) {
@@ -4468,7 +4430,6 @@ async function activate(host) {
     }));
     disposers.push(bridgeAny.registerRoute('/session/create', (/** @type {any} */ body) => handleSessionCreate(body)));
     disposers.push(bridgeAny.registerRoute('/session/fork', (/** @type {any} */ body) => handleSessionFork(body)));
-    disposers.push(bridgeAny.registerRoute('/session/move-project', (/** @type {any} */ body) => handleSessionMoveProject(body)));
     disposers.push(bridgeAny.registerRoute('/session/rename', (/** @type {any} */ body) => handleSessionRename(body)));
     disposers.push(bridgeAny.registerRoute('/session/archive', (/** @type {any} */ body) => handleSessionArchive(body)));
     disposers.push(bridgeAny.registerRoute('/session/delete', (/** @type {any} */ body) => handleSessionDelete(body)));

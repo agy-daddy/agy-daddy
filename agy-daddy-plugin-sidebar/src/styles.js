@@ -1543,7 +1543,8 @@ ${THEME_TOKENS_CSS}
   flex-shrink: 0;
 }
 
-.agy-sb-cli-badge {
+.agy-sb-cli-badge,
+.agy-sb-swarm-worker-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;

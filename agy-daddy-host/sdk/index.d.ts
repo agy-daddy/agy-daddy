@@ -723,7 +723,7 @@ export interface AgyHostApi {
       nativeSideChatRpc: boolean;
     };
     getOrigin(): Promise<string>;
-    call<T = unknown>(method: string, body?: unknown): Promise<T>;
+    call<T = unknown>(method: string, body?: unknown, opts?: { timeoutMs?: number; retryOnTimeout?: boolean }): Promise<T>;
   };
   services: {
     provide(name: string, methods: Record<string, (...args: unknown[]) => unknown>, opts?: { version?: string; realm?: Realm }): () => void;
@@ -1357,9 +1357,11 @@ export interface GitHostApi {
     createBranch?: boolean;
     startPoint?: string;
     detach?: boolean;
+    asyncCheckout?: boolean;
   }): Promise<{
     ok: boolean;
     created: boolean;
+    preparing?: boolean;
     worktreePath: string;
     branch: string | null;
     recoveryPointId: string;

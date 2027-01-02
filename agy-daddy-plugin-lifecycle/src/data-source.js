@@ -408,10 +408,21 @@ class LifecycleDataSource {
       );
     }
     try {
-      return await this.host.services.call('github', method, params);
+      const raw = await this.host.services.call('github', method, [params], { timeoutMs: 20_000 });
+      if (raw && typeof raw === 'object' && ('unavailable' in raw || 'value' in raw)) {
+        if (raw.unavailable === true) {
+          throw makeError(
+            'GITHUB_SERVICE_UNAVAILABLE',
+            raw.error || 'agy-daddy.github service is unavailable',
+            { hint: 'Enable agy-daddy.github plugin and configure gh CLI or PAT authentication.' }
+          );
+        }
+        return raw.value;
+      }
+      return raw;
     } catch (err) {
       const code = err?.code || 'GITHUB_SERVICE_ERROR';
-      if (/not found|not registered|unavailable/i.test(String(err?.message || '')) && code === 'GITHUB_SERVICE_ERROR') {
+      if (/SERVICE_UNAVAILABLE|not found|not registered|unavailable/i.test(String(err?.message || '')) && code === 'GITHUB_SERVICE_ERROR') {
         throw makeError(
           'GITHUB_SERVICE_UNAVAILABLE',
           err.message,

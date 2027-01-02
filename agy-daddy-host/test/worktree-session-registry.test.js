@@ -263,6 +263,7 @@ test('WorktreeSessionRegistry aggregates status priority (needs_approval > runni
     assert.equal(wt1List.items[0].agentSource, 'external');
     assert.equal(wt1List.items[0].adapterId, 'test.adapter:mock-ext');
     assert.equal(wt1List.items[0].status, 'running');
+    assert.ok(Array.isArray(wt1List.items[0].sessionIds) && wt1List.items[0].sessionIds.includes(wt1List.items[0].sessionId));
 
     // Poll Antigravity session on wt2 (IDLE with planner done -> done)
     await taskEventMonitor.pollOnce();
@@ -270,6 +271,8 @@ test('WorktreeSessionRegistry aggregates status priority (needs_approval > runni
       const s = await registry.listWorktreeSessions({ worktreePath: fixture.wt2Dir });
       return s.items[0]?.status === 'done';
     });
+    const wt2List = await registry.listWorktreeSessions({ worktreePath: fixture.wt2Dir });
+    assert.ok(Array.isArray(wt2List.items[0].sessionIds) && wt2List.items[0].sessionIds.includes(wt2List.items[0].sessionId));
 
     // Request approval on wt1 -> priority escalates running -> needs_approval
     const approval = approvalQueue.request({

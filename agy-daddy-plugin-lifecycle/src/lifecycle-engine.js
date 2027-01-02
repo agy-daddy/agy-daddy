@@ -525,10 +525,20 @@ class LifecycleEngine {
     if (!activeRepoPath && requestedSessionId) {
       const matchedWs = worktreeSessions.find((item) =>
         String(item?.sessionId || '').trim() === requestedSessionId ||
-        String(item?.cascadeId || '').trim() === requestedSessionId
+        String(item?.cascadeId || '').trim() === requestedSessionId ||
+        (Array.isArray(item?.sessionIds) && item.sessionIds.some((sid) => String(sid || '').trim() === requestedSessionId))
       );
       if (matchedWs) {
         activeRepoPath = resolveKnownPath(matchedWs.repoRoot || matchedWs.worktreePath);
+      } else {
+        const matchedExt = externalSessions.find((s) => String(s?.sessionId || '').trim() === requestedSessionId);
+        if (matchedExt?.cwd) {
+          const extWs = worktreeSessions.find((item) =>
+            (item?.worktreePath && isPathWithin(matchedExt.cwd, item.worktreePath)) ||
+            (item?.repoRoot && isPathWithin(matchedExt.cwd, item.repoRoot))
+          );
+          activeRepoPath = resolveKnownPath(extWs ? (extWs.repoRoot || extWs.worktreePath) : matchedExt.cwd);
+        }
       }
     }
 

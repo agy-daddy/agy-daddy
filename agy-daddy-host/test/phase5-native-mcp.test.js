@@ -12,6 +12,8 @@ const WORKSPACE_ROOT = path.resolve(HOST_ROOT, '..');
 const {
   installPlugin,
   uninstallPlugin,
+  readInstalledIndex,
+  writeInstalledIndex,
   updatePluginNativeConfig,
   rollbackPluginNativeRules,
   inspectPluginNativeStatus
@@ -243,6 +245,25 @@ test('原生扩展按类别可配置注入、Rules 注入前备份与撤回、�
 
     const rbEmpty = rollbackPluginNativeRules('agy-daddy.composer', opts);
     assert.equal(rbEmpty.ok, true);
+
+    // 4. T0 历史安装记录缺少 native:install，但 manifest 已新增该权限时，开启 skills 自动按 T0 信任策略补齐权限并成功注入；T2 未授权则保持拦截
+    const idx = readInstalledIndex(opts);
+    idx.plugins['agy-daddy.context'].grantedPermissions = idx.plugins['agy-daddy.context'].grantedPermissions.filter((p) => p !== 'native:install');
+    writeInstalledIndex(idx, opts);
+
+    const t0Res = updatePluginNativeConfig('agy-daddy.context', { skills: true }, opts);
+    assert.equal(t0Res.ok, true);
+    assert.equal(t0Res.nativeConfig.skills, true);
+    assert.equal(fs.existsSync(path.join(t0Res.nativeStatus.targetDir, 'skills', 'context-governance', 'SKILL.md')), true);
+    const updatedIdx = readInstalledIndex(opts);
+    assert.ok(updatedIdx.plugins['agy-daddy.context'].grantedPermissions.includes('native:install'));
+
+    updatedIdx.plugins['agy-daddy.context'].trustLevel = 'T2';
+    updatedIdx.plugins['agy-daddy.context'].grantedPermissions = updatedIdx.plugins['agy-daddy.context'].grantedPermissions.filter((p) => p !== 'native:install');
+    writeInstalledIndex(updatedIdx, opts);
+    const t2Res = updatePluginNativeConfig('agy-daddy.context', { skills: true }, opts);
+    assert.equal(t2Res.ok, false);
+    assert.equal(t2Res.error, 'MISSING_NATIVE_INSTALL_PERMISSION');
     assert.equal(rbEmpty.existedBefore, false);
     assert.equal(rbEmpty.rulesEnabledAfterRollback, false);
     assert.equal(fs.existsSync(customRulePath), false);

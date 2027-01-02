@@ -221,14 +221,16 @@ test('activate initializes IssueWatcher from settings and host.settings.onChange
     },
     services: {
       async provide() {},
-      async call(_svc, method, params) {
-        if (method === 'getAuthStatus') return { ok: true, mode: 'gh', login: 'hubo1989' };
-        if (method === 'listIssues') return { ok: true, issues };
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
+        if (method === 'getAuthStatus') return { ok: true, value: { ok: true, mode: 'gh', login: 'hubo1989' } };
+        if (method === 'listIssues') return { ok: true, value: { ok: true, issues } };
         if (method === 'getIssue') {
           const found = issues.find((i) => i.number === Number(params.number));
-          return { ok: true, issue: found };
+          return { ok: true, value: { ok: true, issue: found } };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     }
   };

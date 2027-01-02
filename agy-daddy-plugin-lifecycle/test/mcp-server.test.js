@@ -67,24 +67,26 @@ test('main MCP server connects to live plugin bridge, executes lifecycle tools, 
     },
     services: {
       async provide() {},
-      async call(_svc, method, params) {
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
         if (method === 'listIssues') {
-          return { ok: true, issues: [{ number: 5, title: 'MCP test issue', state: 'open' }] };
+          return { ok: true, value: { ok: true, issues: [{ number: 5, title: 'MCP test issue', state: 'open' }] } };
         }
         if (method === 'getIssue') {
-          return { ok: true, issue: { number: 5, title: 'MCP test issue', body: 'Body', state: 'open' } };
+          return { ok: true, value: { ok: true, issue: { number: 5, title: 'MCP test issue', body: 'Body', state: 'open' } } };
         }
         if (method === 'listPulls') {
-          return { ok: true, pulls: [{ number: 12, state: 'open', headRefName: 'feat/issue-5', title: 'PR 12' }] };
+          return { ok: true, value: { ok: true, pulls: [{ number: 12, state: 'open', headRefName: 'feat/issue-5', title: 'PR 12' }] } };
         }
         if (method === 'getPullChecks') {
-          return { ok: true, checks: [{ name: 'ci', conclusion: 'failure' }] };
+          return { ok: true, value: { ok: true, checks: [{ name: 'ci', conclusion: 'failure' }] } };
         }
         if (method === 'getFailedCheckLogs') {
-          return { ok: true, runId: 777, logs: 'ERR: test failed at line 10' };
+          return { ok: true, value: { ok: true, runId: 777, logs: 'ERR: test failed at line 10' } };
         }
         if (method === 'listReleases') {
-          return { ok: true, releases: [{ tagName: 'v1.2.0', name: 'Release 1.2.0' }] };
+          return { ok: true, value: { ok: true, releases: [{ tagName: 'v1.2.0', name: 'Release 1.2.0' }] } };
         }
         if (method === 'mergePull') {
           // Simulate ApprovalQueue guard inside agy-daddy.github
@@ -98,9 +100,9 @@ test('main MCP server connects to live plugin bridge, executes lifecycle tools, 
             err.code = 'APPROVAL_REJECTED';
             throw err;
           }
-          return { ok: true, merged: true };
+          return { ok: true, value: { ok: true, merged: true } };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     },
     workspace: {
@@ -211,18 +213,20 @@ test('MCP server forwards autoCloseIssue and mergeMethod/method correctly', asyn
     },
     services: {
       async provide() {},
-      async call(_svc, method, params) {
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
         captured.push({ method, params });
         if (method === 'getIssue') {
-          return { ok: true, issue: { number: 8, title: 'MCP PR body', body: 'Desc', state: 'open' } };
+          return { ok: true, value: { ok: true, issue: { number: 8, title: 'MCP PR body', body: 'Desc', state: 'open' } } };
         }
         if (method === 'createPull') {
-          return { ok: true, pull: { number: 22, body: params.body } };
+          return { ok: true, value: { ok: true, pull: { number: 22, body: params.body } } };
         }
         if (method === 'mergePull') {
-          return { ok: true, merged: true, mergeMethod: params.mergeMethod };
+          return { ok: true, value: { ok: true, merged: true, mergeMethod: params.mergeMethod } };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     }
   };
@@ -286,16 +290,18 @@ test('MCP server exposes Issue CRUD and PR review tools plus role-scoped start_s
     },
     services: {
       async provide() {},
-      async call(_svc, method, params) {
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
         captured.push({ method, params });
-        if (method === 'getIssue') return { ok: true, issue: { number: 33, title: 'T', body: 'B', state: 'open' } };
-        if (method === 'createIssue') return { ok: true, number: 33, url: 'https://github.com/agy-daddy/demo/issues/33' };
-        if (method === 'updateIssue') return { ok: true, number: params.number, state: params.state, updated: true };
-        if (method === 'commentIssue') return { ok: true, number: params.number };
-        if (method === 'getPullDiff') return { ok: true, number: params.number, rawDiff: 'diff --git a/x b/x' };
-        if (method === 'commentPull') return { ok: true, number: params.number };
-        if (method === 'reviewPull') return { ok: true, number: params.number, event: params.event };
-        return { ok: true };
+        if (method === 'getIssue') return { ok: true, value: { ok: true, issue: { number: 33, title: 'T', body: 'B', state: 'open' } } };
+        if (method === 'createIssue') return { ok: true, value: { ok: true, number: 33, url: 'https://github.com/agy-daddy/demo/issues/33' } };
+        if (method === 'updateIssue') return { ok: true, value: { ok: true, number: params.number, state: params.state, updated: true } };
+        if (method === 'commentIssue') return { ok: true, value: { ok: true, number: params.number } };
+        if (method === 'getPullDiff') return { ok: true, value: { ok: true, number: params.number, rawDiff: 'diff --git a/x b/x' } };
+        if (method === 'commentPull') return { ok: true, value: { ok: true, number: params.number } };
+        if (method === 'reviewPull') return { ok: true, value: { ok: true, number: params.number, event: params.event } };
+        return { ok: true, value: { ok: true } };
       }
     }
   };
@@ -356,11 +362,13 @@ test('MCP server exposes all 21 lifecycle tools including failed logs, local mer
     },
     services: {
       async provide() {},
-      async call(_svc, method, params) {
+      async call(_svc, method, args) {
+        assert.ok(Array.isArray(args), 'services.call args must be an array');
+        const params = args[0] || {};
         if (method === 'getFailedCheckLogs') {
-          return { ok: true, number: params.number, runId: params.runId || 101, logs: 'AssertionError' };
+          return { ok: true, value: { ok: true, number: params.number, runId: params.runId || 101, logs: 'AssertionError' } };
         }
-        return { ok: true };
+        return { ok: true, value: { ok: true } };
       }
     }
   };

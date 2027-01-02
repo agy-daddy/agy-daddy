@@ -4878,7 +4878,7 @@ class AgyDaddyDaemon extends EventEmitter {
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const res = updatePluginNativeConfig(pluginId, body?.config || body?.patch || {}, this.options);
-      return { ...res, ...this.buildPluginManagePayload() };
+      return { ...this.buildPluginManagePayload(), ...res, ok: res?.ok !== false };
     });
     this.bridge.registerHostRoute('/host/plugins/native/rules/rollback', async (body, meta) => {
       this.assertHostControlPermissionBoundary('/host/plugins/native/rules/rollback', body, meta);
@@ -4888,7 +4888,7 @@ class AgyDaddyDaemon extends EventEmitter {
         ...this.options,
         backupId: body?.backupId ? String(body.backupId) : undefined
       });
-      return { ...res, ...this.buildPluginManagePayload() };
+      return { ...this.buildPluginManagePayload(), ...res, ok: res?.ok !== false };
     });
     this.bridge.registerHostRoute('/host/plugins/rollback', async (body, meta) => {
       this.assertHostControlPermissionBoundary('/host/plugins/rollback', body, meta);

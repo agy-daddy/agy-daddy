@@ -174,6 +174,7 @@ function buildRecordDigest(record) {
     isMainWorktree: record.isMainWorktree,
     origin: record.origin || 'external',
     sessionId: record.sessionId,
+    sessionIds: Array.isArray(record.sessionIds) ? record.sessionIds : [],
     agentSource: record.agentSource,
     adapterId: record.adapterId || null,
     forkedFrom: record.forkedFrom || null,
@@ -514,6 +515,7 @@ class WorktreeSessionRegistry {
       const prevDigest = this._recordDigests.get(wt.worktreeId);
       const prevRecord = this._records.find((r) => r.id === wt.worktreeId) || null;
 
+      const sessionIds = Array.from(new Set(sessions.map((s) => String(s?.sessionId || '').trim()).filter(Boolean)));
       const candidate = {
         id: wt.worktreeId,
         repoRoot: this._resolveRepoRootForWorktree(wt),
@@ -522,6 +524,7 @@ class WorktreeSessionRegistry {
         isMainWorktree: Boolean(wt.isMain),
         origin: wt.origin || 'external',
         sessionId: winner ? winner.sessionId : null,
+        sessionIds,
         agentSource: winner ? winner.agentSource : 'none',
         ...(winner?.adapterId ? { adapterId: winner.adapterId } : {}),
         ...(winner?.forkedFrom ? { forkedFrom: winner.forkedFrom } : {}),

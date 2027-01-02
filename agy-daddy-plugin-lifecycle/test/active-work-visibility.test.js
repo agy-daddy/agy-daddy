@@ -109,8 +109,8 @@ test('resolveSnapshotContext prioritizes active session repo, then running exter
 
   let extSessions = [];
   const wsItems = [
-    { repoRoot: repoA, worktreePath: repoA, sessionId: 'sess-a', status: 'idle' },
-    { repoRoot: repoB, worktreePath: repoB, sessionId: 'sess-b', status: 'idle' }
+    { repoRoot: repoA, worktreePath: repoA, sessionId: 'sess-a', sessionIds: ['sess-a'], status: 'idle' },
+    { repoRoot: repoB, worktreePath: repoB, sessionId: 'sess-b', sessionIds: ['sess-b', 'sess-b-secondary'], status: 'idle' }
   ];
 
   const host = {
@@ -129,10 +129,13 @@ test('resolveSnapshotContext prioritizes active session repo, then running exter
   const engine = new LifecycleEngine({ host });
   t.after(async () => engine.dispose());
 
-  // 1. Active window sessionId selects repoB even though repoA appears first
+  // 1. Active window sessionId selects repoB even though repoA appears first (both winner and non-winner sessionIds)
   const ctx1 = await engine.resolveSnapshotContext({ sessionId: 'sess-b' });
   assert.equal(ctx1.activeRepoPath, repoB);
   assert.equal(ctx1.repoPaths.length, 2);
+
+  const ctx1Secondary = await engine.resolveSnapshotContext({ sessionId: 'sess-b-secondary' });
+  assert.equal(ctx1Secondary.activeRepoPath, repoB);
 
   // 2. Without sessionId, running external agent in repoB selects repoB
   extSessions = [{ sessionId: 'ext-1', adapterId: 'codex', cwd: repoB, status: 'running' }];
@@ -375,9 +378,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1111
       const repoA = '/Volumes/external/lkl/PMStudio';
       const repoB = '/Volumes/external/Projects/agy-daddy';
 
+      let activeDomSessionId = 'sess-agy';
       const ctx = {
         hostDom: {
-          getSessionId: () => 'sess-agy'
+          getSessionId: () => activeDomSessionId
         },
         settings: {
           get: () => ({ drawerDefaultExpanded: true, maxConcurrency: 2, watchEnabled: false }),
@@ -480,6 +484,13 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1111
       const errorBannerText = shell.querySelector('[role="alert"]')?.textContent || '';
       const switchedRepo = shell.querySelector('[data-action="select-repo"]')?.value || '';
 
+      // Switching Antigravity conversation clears manual repo selection and follows the new session's repo
+      activeDomSessionId = 'sess-agy-new';
+      window.dispatchEvent(new Event('popstate'));
+      await new Promise((r) => setTimeout(r, 40));
+      const followedRepoAfterSessionSwitch = shell.querySelector('[data-action="select-repo"]')?.value || '';
+      const payloadAfterSessionSwitch = snapshotPayloads[snapshotPayloads.length - 1];
+
       inst.dispose();
       return {
         snapshotPayloads,
@@ -489,6 +500,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1111
         pipelineText,
         errorBannerText,
         switchedRepo,
+        followedRepoAfterSessionSwitch,
+        payloadAfterSessionSwitch,
         repoA,
         repoB
       };
@@ -502,7 +515,9 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1111
     assert.match(out.pipelineText, /外部 Agent/);
     assert.match(out.pipelineText, /Running unit tests for host-fs-grants/);
     assert.equal(out.switchedRepo, out.repoA);
-    assert.equal(out.snapshotPayloads[out.snapshotPayloads.length - 1]?.repoPath, out.repoA);
+    assert.equal(out.followedRepoAfterSessionSwitch, out.repoB);
+    assert.equal(out.payloadAfterSessionSwitch?.sessionId, 'sess-agy-new');
+    assert.equal(out.payloadAfterSessionSwitch?.repoPath, undefined);
     assert.match(out.errorBannerText, /agy-daddy\.github/);
   } finally {
     await browser.close();

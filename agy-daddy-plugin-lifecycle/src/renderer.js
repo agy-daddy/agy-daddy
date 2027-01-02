@@ -113,7 +113,9 @@ async function mount(ctx) {
   };
 
   let selectedRepoPath = '';
+  let lastSessionId = '';
   let refreshDebounceTimer = null;
+  let sessionWatchTimer = null;
   let isExpanded = Boolean(settings.drawerDefaultExpanded);
   let activeTab = isExpanded ? 'board' : 'pipeline';
   let activeLane = 'Plan';
@@ -138,18 +140,57 @@ async function mount(ctx) {
     noticeIsError = Boolean(isError);
   };
 
-  async function refreshSnapshot(opts = {}) {
-    if (disposed || !ctx?.bridge?.post) return;
-    const requestedRepoPath = typeof opts.repoPath === 'string'
-      ? opts.repoPath.trim()
-      : selectedRepoPath;
-    let sessionId = '';
+  const getCurrentSessionId = () => {
     try {
       const hostDomAny = /** @type {any} */ (ctx?.hostDom);
       if (typeof hostDomAny?.getSessionId === 'function') {
-        sessionId = String(hostDomAny.getSessionId() || '').trim();
+        return String(hostDomAny.getSessionId() || '').trim();
       }
     } catch {}
+    return '';
+  };
+
+  lastSessionId = getCurrentSessionId();
+
+  const syncActiveSession = ({ forceRefresh = false } = {}) => {
+    if (disposed) return false;
+    const currentSid = getCurrentSessionId();
+    const sessionChanged = Boolean(currentSid && currentSid !== lastSessionId);
+    if (sessionChanged) {
+      lastSessionId = currentSid;
+      selectedRepoPath = '';
+      selectedTaskId = '';
+      openMoveMenuTaskId = '';
+      justMergedTaskId = '';
+      pullChecksCache = new Map();
+      setNotice('');
+      void refreshSnapshot({ repoPath: '', sessionId: currentSid });
+      return true;
+    }
+    if (forceRefresh) {
+      void refreshSnapshot();
+    }
+    return false;
+  };
+
+  async function refreshSnapshot(opts = {}) {
+    if (disposed || !ctx?.bridge?.post) return;
+    const sessionId = typeof opts.sessionId === 'string'
+      ? opts.sessionId.trim()
+      : getCurrentSessionId();
+    if (sessionId && sessionId !== lastSessionId && typeof opts.repoPath !== 'string') {
+      lastSessionId = sessionId;
+      selectedRepoPath = '';
+      selectedTaskId = '';
+      openMoveMenuTaskId = '';
+      justMergedTaskId = '';
+      pullChecksCache = new Map();
+    } else if (sessionId && !lastSessionId) {
+      lastSessionId = sessionId;
+    }
+    const requestedRepoPath = typeof opts.repoPath === 'string'
+      ? opts.repoPath.trim()
+      : selectedRepoPath;
     const payload = {
       ...(requestedRepoPath ? { repoPath: requestedRepoPath } : {}),
       ...(sessionId ? { sessionId } : {})
@@ -639,8 +680,19 @@ async function mount(ctx) {
         panelBodyEl = bodyEl;
         rootEl = null;
         renderPanel();
-        void refreshSnapshot();
+        syncActiveSession({ forceRefresh: true });
+        if (sessionWatchTimer) {
+          clearInterval(sessionWatchTimer);
+          sessionWatchTimer = null;
+        }
+        sessionWatchTimer = setInterval(() => {
+          syncActiveSession();
+        }, 800);
         return () => {
+          if (sessionWatchTimer) {
+            clearInterval(sessionWatchTimer);
+            sessionWatchTimer = null;
+          }
           panelBodyEl = null;
           rootEl = null;
         };
@@ -686,8 +738,20 @@ async function mount(ctx) {
       applyDrawerWidth();
       syncViewportAttrs();
     };
+    const onLocationOrFocus = () => {
+      if (disposed) return;
+      syncActiveSession();
+    };
     win.addEventListener('resize', onResize);
-    disposers.push(() => win.removeEventListener('resize', onResize));
+    win.addEventListener('popstate', onLocationOrFocus);
+    win.addEventListener('hashchange', onLocationOrFocus);
+    win.addEventListener('focus', onLocationOrFocus);
+    disposers.push(() => {
+      win.removeEventListener('resize', onResize);
+      win.removeEventListener('popstate', onLocationOrFocus);
+      win.removeEventListener('hashchange', onLocationOrFocus);
+      win.removeEventListener('focus', onLocationOrFocus);
+    });
   }
 
   if (ctx?.state?.subscribe) {
@@ -726,6 +790,10 @@ async function mount(ctx) {
       if (refreshDebounceTimer) {
         clearTimeout(refreshDebounceTimer);
         refreshDebounceTimer = null;
+      }
+      if (sessionWatchTimer) {
+        clearInterval(sessionWatchTimer);
+        sessionWatchTimer = null;
       }
       for (const fn of disposers) {
         try { if (typeof fn === 'function') fn(); } catch {}
